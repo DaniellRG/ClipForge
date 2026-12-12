@@ -4,11 +4,13 @@ Editor de video local con línea de tiempo, IA para sugerir clips (Shorts / Reel
 
 ## Instalar (Windows)
 1. Instalá **Python 3.10+** (marcá *Add to PATH*).
-2. Doble clic en `install.bat` (crea el entorno, instala la IA y FFmpeg con winget).
-3. Doble clic en `run.bat` → se abre http://127.0.0.1:8000
+2. Doble clic en `install.bat` (crea el entorno, instala la IA y FFmpeg con winget). Solo dice **Listo** si todo quedó bien; si falta la parte de IA avisa que el editor funciona pero sin transcripción ni YouTube.
+3. Doble clic en `run.bat` → el navegador se abre en http://127.0.0.1:8000 cuando el servidor ya responde.
+
+Si el puerto 8000 está ocupado por otro programa, `run.bat` lo explica; podés usar otro con `set CLIPFORGE_PORT=8010` antes de abrirlo. Si ClipForge ya estaba abierto, reutiliza esa ventana.
 
 Tus datos (medios, proyectos, exportados) quedan en `C:\Users\TU_USUARIO\ClipForgeStudioData`
-(se cambia con la variable `CLIPFORGE_STORAGE`). `update.bat` actualiza yt-dlp si YouTube falla.
+(se cambia con la variable `CLIPFORGE_STORAGE`). `update.bat` actualiza los componentes (incluido yt-dlp) si YouTube falla.
 
 ## Pantalla
 - **Izquierda (rail):** Medios · Texto · Subtítulos · IA · Formas · Escenas · Efectos · Plantillas.
@@ -44,4 +46,8 @@ Espacio reproducir · S dividir · Supr eliminar (Shift cierra hueco) · Ctrl+Z/
 - Si movés un medio importado, usá **Relocalizar medio** para vincularlo de nuevo sin reimportarlo.
 - Limitaciones: la viñeta solo se ve al exportar.
 - Si “Reencuadre IA” dice que OpenCV es incompatible: cerrá run.bat y ejecutá `fix-opencv.bat`.
-- Linux/Mac: `./run.sh` tras `pip install -r requirements.txt -r requirements-ai.txt`.
+- Linux/Mac: `./run.sh` tras crear `.venv` e instalar `requirements.txt` y `requirements-ai.txt`.
+- Trabajos largos (importar, transcribir, exportar, YouTube): se pueden **cancelar** desde su tarjeta de progreso o desde el diálogo de exportación. Una exportación cancelada o fallida no deja archivos a medias; las fallidas se pueden reintentar una sola vez desde *Videos exportados*.
+- Si abrís el mismo proyecto en dos pestañas, la que guarda con datos viejos no pisa a la otra: avisa y ofrece recargar. Tus cambios siguen en la copia de recuperación local.
+- Seguridad: el servidor escucha solo en `127.0.0.1` y no tiene usuarios ni contraseña, así que rechaza pedidos que vengan de otras páginas web (cabeceras `Origin`/`Sec-Fetch-Site`) o con otro nombre de host (DNS rebinding). Abrí el editor siempre con `127.0.0.1` o `localhost`.
+- Tests: `.venv\Scripts\python -m pip install -r requirements-dev.txt`, después `cd backend` y `..\.venv\Scripts\python -m pytest`; frontend: `node --test backend/tests/js`. Usan una carpeta temporal, nunca tus datos.

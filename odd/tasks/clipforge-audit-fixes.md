@@ -1,5 +1,5 @@
 # ClipForge audit fixes — objective: repair confirmed findings from the static review.
-# Branch: fix/clipforge-audit-fixes | Delivery: ask-on-risk | Runner: none present; use focused checks and document unavailable runtime checks.
+# Branch: fix/clipforge-audit-fixes | Delivery: ask-on-risk | Runner: `cd backend && ../.venv/Scripts/python.exe -m pytest` and `node --test backend/tests/js` (both use throwaway storage).
 
 ## Specs
 
@@ -84,110 +84,74 @@ The user asked for “cosas que no deben estar” and better project structure. 
 ### S27 — Handoff execution plan for another AI
 The user asked: “realizame un plann detallado de todo el programa de todo lo que has averiguado de todo lo que hay que realizarle de todo lo que hacer etc unn plan detalaldo para pasarcelo a otra IA y eo haga el trabajo de todo tu te encargaras de analizar y comprender todo y encotnrar coasa etc para mejorar la app y medaras plan detallados cada vez que te lo pida para pasarcelo a la otra IA y ella se encargara de hacer todo lo pesado todo todo”. Acceptance: give another AI an actionable, staged plan for understanding and improving the whole app, using the existing findings and exact acceptance criteria, including tests, safe execution limits, open-source ideas, and handoff evidence. Keep optional product ideas separate from bug fixes and label all unverified behavior.
 
-#### Handoff plan
+### S28 — Full re-analysis, bug fixing and vulnerability review
+The user asked (2026-12-12): “si claro, también realiza un plan detallado de todo lo encontrado y para solucionar todo de una buena ves annaliza el proeycto y comprendelo encuentra cosas que no cuadren errores bugs y arreglalos  mira que todo este bien revisa si tiene vulnerabilidades”. Acceptance: baseline commit, runnable test suite, fixes for confirmed defects with tests, a vulnerability review with fixes for demonstrated issues, and an updated detailed plan.
 
-**Objective:** Finish the existing ClipForge Studio audit repairs, prove behavior with focused tests and safe local runtime checks, improve the editor only where a concrete usability or reliability issue is found, and return a verified implementation report.
+### S29 — New defects found in the 2026-12-12 review
+Source-confirmed and now tested: (a) unauthenticated localhost API reachable from other web pages (multipart upload/relink, GET-triggered yt-dlp fetches) and via DNS rebinding; (b) project colours reach the FFmpeg filtergraph unescaped; (c) arbitrary Whisper model names accepted; (d) proxies of path imports and files of YouTube downloads leaked on asset deletion; (e) failed relink left the uploaded file; (f) a failed FFmpeg thumbnail/sprite could be cached as a broken image; (g) frontend autosaved every 60 s even when idle, overwriting other tabs; (h) one failed poll aborted job tracking; (i) Escape closed every stacked dialog.
 
-**Prompt to the receiving AI:** “Read all of `odd/tasks/clipforge-audit-fixes.md` before editing. Follow S27’s handoff plan in order and use S2-S24 as the acceptance criteria for each existing finding. First reconcile the current workspace and findings against the actual source; preserve all untracked work. Implement and verify the safe, authorized repairs task by task. Follow the stated sandbox, model, test, data-preservation, and delivery constraints. Keep optional improvements separate, and report evidence and blockers instead of claiming unrun behavior.”
+#### Handoff plan (rewritten 2026-12-12 after verified fixes)
 
-**System map for the executor:** This is a local desktop-oriented editor served in the browser. `backend/app/main.py` owns Flask routes and app startup; `db.py` owns SQLite schema and transactions; `jobs.py` runs long work on daemon threads behind one process-local lock; `ingest.py`, `media.py`, `ffmpeg_utils.py`, `ai.py`, `faces.py`, `subs_ass.py`, and `timeline_render.py` implement importing, analysis, AI, captions, and rendering. `config.py` places app data outside the repository by default. `static/index.html` declares the four-panel editor (library, inspector, preview, timeline); ten plain JavaScript modules under `static/js/` handle state, API calls, panels, preview, commands, and timeline; `static/css/app.css` defines the visual layout. `install.bat`, `run.bat`, `run.sh`, and the two requirements files define local setup. Read the current source and README before changing any behavior; this map is an entry point, not proof that runtime behavior works.
+**Current state (evidence in Tasks and Log):** baseline commit `35de345`; fixes in `a1f8257` (backend), `c4660da` (frontend), `269d8f7` (installer/startup), plus docs. 47 pytest tests and 4 Node tests pass and run in seconds with isolated storage. H-01..H-22 are implemented; most are now behavior-verified by tests (see Tasks). What is NOT yet proven: real browser flows with real media, and the residual items below.
 
-**Execution rules:**
-- Work in the existing `fix/clipforge-audit-fixes` workspace. It has no commits and application files are currently untracked; preserve all existing files and changes, and establish a safe snapshot before editing. Do not reset, clean, or replace the workspace.
-- Read this entire task document before implementation. Treat S1-S27 as scope and use the acceptance text under S2-S24 for each H-01..H-22 finding. Do not silently expand those requirements.
-- Use test-first for each behavior with a meaningful deterministic test: write the failing test, observe RED, implement the smallest fix, observe GREEN, and run the relevant suite. Create the smallest useful test setup if absent, isolated from normal installs where practical.
-- Test HTTP responses, SQLite rollback/concurrency, filesystem cleanup, subprocess failures, and UI flows using isolated temporary storage and synthetic media. Do not touch personal media or the default user data directory. If the required OS-enforced sandbox is unavailable, do source review and safe static checks only, mark behavior proof blocked, and give the exact safe validation needed; do not claim an unrun test passed.
-- Project instructions prohibit target-code execution without network isolation, an allowlisted empty environment, read-only source exposure, scratch-only writes, and resource limits. Never download models/components, contact YouTube, read browser cookies, use real credentials, or run against a shared/live app as part of tests.
-- Run each focused test and applicable suite once per task; include sibling behavior when shared helpers/routes change. Compare sibling command/API behavior before and after when a shared parser/helper changes. Keep generated media, databases, caches, and temporary test state outside the repository.
-- Do not push or publish. For implementation commits, follow this repository's ODD work-unit rules only after establishing a safe, reviewable baseline; because the current repository has no commits and its application files are untracked, never sweep the entire existing project into a commit as a shortcut. If a safe scoped baseline cannot be established, report that delivery blocker. Do not install system packages or delete user data. Report failed, skipped, and blocked checks with their exact reason.
-- If delegating bounded work, use the same available model `gpt-6-luna` (high reasoning for read-only mapping); do not request unavailable `gpt-6.1-luna` or `gpt-6.1-sol`. Keep shared-file ownership explicit and do not delegate independent verification unless required by the repository's high-risk rule and the verifier is actually available.
+**System map:** `backend/app/main.py` Flask routes, request guard, startup (`run()`); `db.py` SQLite schema/migrations (`init_db`), `ex`/`ex_count`/`q`/`one`, atomic `replace_transcription`; `jobs.py` single-lock job queue with per-job cancel event, `claim_retry`; `ffmpeg_utils.py` tool discovery (`ffbin`/`require_tool`), cancellable `run_ffmpeg`; `ingest.py` import/proxy/relink/YouTube; `media.py` thumbnails/sprites/waveform/scenes with atomic cache writes; `ai.py` Whisper, Argos translation, clip scoring; `timeline_render.py` project JSON → FFmpeg filtergraph; `subs_ass.py` captions; `faces.py` OpenCV reframe. Frontend `static/js`: `store.js` state + save (revision, dirty flag, serialized), `api.js` fetch + job polling/cancel, `util.js` DOM helper `h()` (text-safe), modal, task cards; `dialogs.js`, `library.js`, `inspector.js`, `timeline.js`, `preview.js`, `actions.js`, `main.js`.
 
-**Phase 1 — Establish baseline and test map**
-1. Read this task document, README, requirements, startup scripts, and backend/frontend modules in the system map. Check Git state before writing; preserve the untracked workspace and `.gitignore`.
-2. Record Python/Node versions, installed dependencies, FFmpeg/ffprobe availability using non-mutating checks, and whether a compliant sandbox/test browser exists. Do not install anything during reconnaissance.
-3. Inventory tests and map endpoints/jobs/UI actions to owning modules. Create a ledger for H-01..H-22 with `implemented-static`, `behavior-verified`, `partial`, `pending`, or `needs-validation`; S2-S24 are the acceptance source. Existing checkpoint: 14 findings have implementation changes; H-07, H-10, H-20 are partial; H-03, H-06, H-08, H-12, H-18 and S24/T23 are pending. Reconcile against current files before relying on those counts.
-4. Add the smallest useful automated test setup if absent and prove it runs without touching real app data or downloading dependencies. Record the runner and fixtures.
+**Rules for whoever continues (human or AI):**
+- Read this whole file first. Work on branch `fix/clipforge-audit-fixes`; one Conventional Commit per coherent unit; never push without the owner's OK.
+- Test-first: write the failing test, see it fail, fix, see it pass, run both suites. Tests must use `backend/tests/conftest.py` (sets `CLIPFORGE_STORAGE` to a temp dir) — never the real `~/ClipForgeStudioData`.
+- No network in tests (no YouTube, no model downloads, no winget). Fake subprocesses/FFmpeg as the existing tests do.
+- Any change to the request guard, DB schema, job queue/saves, or installer is high risk: add tests for races/bypasses and get an independent review.
 
-**Phase 2 — Verify existing repairs**
-1. Cover H-01/H-14/H-15/H-17/H-19 in focused JS tests: volume automation preview/seek; project FPS as export default with explicit override; Unicode whole-word hook matching and substring negatives; local recovery draft on close/reload; malformed/failed waveform response becomes stable unavailable state.
-2. Cover H-02/H-04/H-05/H-07/H-09/H-10/H-11/H-16/H-20/H-21 through Flask, SQLite, filesystem and subprocess fakes: referenced-media deletion guard and missing-media export error; invalid project body and unknown ID; no published partial export; failed import cleanup without deleting external sources; failed analysis does not cache; transcription rollback preserves old data; missing executable gives actionable error; owned cache cleanup; malformed input returns 4xx without traceback disclosure; temporary WAV cleanup on both outcomes.
-3. Cover H-13/H-22 structurally and in a browser when available: export deletion confirmation/error display; README accurately describes current features, downloads, network, and cookie handling.
-4. Assert full observable effects (response/exit code, saved rows, files, and UI state), not only function return. Keep unrun runtime cases partial.
+**Remaining work, in priority order:**
 
-**Phase 3 — Prevent lost project edits (H-03, high risk: persisted data/concurrency)**
-1. Add an isolated stale-client test: save revision A, save newer B, then submit A; B stays intact and stale client receives a conflict response.
-2. Choose a backward-compatible revision strategy from current data shape (for example, a revision column plus conditional update); define existing-database migration/default behavior before coding. Keep API and browser save state synchronized and display a recoverable conflict message.
-3. Verify simultaneous requests on a temporary SQLite database, old-schema migration, normal sequential saves, and new-project saves. Run required independent verification for the named data/concurrency risk if available.
+1. *Independent-verifier findings* on commits `a1f8257..269d8f7` — see Log (L46+). Fix confirmed blockers first.
+2. *End-to-end in a real browser* with synthetic media (e.g. `ffmpeg -f lavfi -i testsrc=d=10 -f lavfi -i sine=d=10 test.mp4`) and `CLIPFORGE_STORAGE` pointing to a temp dir: import → edit → save → reopen; same project in two tabs (second tab must get the conflict dialog); export → cancel mid-render (no file in exports, job "Cancelado"); failed export → retry once (second retry refused); delete asset used by a project (refused) and unused (proxy removed); relink a missing file. Consider adding Playwright for these as automated tests.
+3. *Frontend residuals (confirmed by read-only audit, not yet fixed):*
+   - `actions.js:116,127,187` mutate a `clip` captured before an `await`; after undo/redo `S.p` is replaced and the change is lost. Re-resolve with `clipById(id)` after the await.
+   - `preview.js:339,351` push an undo snapshot on every pointerdown even without movement (undo fills with no-ops). Snapshot on first actual move.
+   - `timeline.js:121-136` ruler scrub has no `pointercancel` handler (rAF loop may never stop).
+   - `library.js:90` SRT export Blob URL never revoked; `library.js:142,281` re-fetches AI clips on every render.
+   - Recovery-draft key `cfs.project-recovery.<id>` is shared by tabs of the same project; consider including a tab id. No `pagehide` flush of a pending save (draft covers it partly).
+4. *Accessibility:* labels are siblings, not associated (`inspector.js:21`, `dialogs.js:5`) → use `<label>` wrapping or `for`/`id`; media-card delete button only visible on hover (`library.js:41-44`); `div.tog` toggles (`dialogs.js:418`) and the command bar (`index.html:17`) should be buttons with `aria-pressed`/names; add a focus trap and initial focus to `modal()`. Single CSS breakpoint (`max-width:1200px`) — propose a narrow-width layout before redesigning.
+5. *Backend residuals (low):* `media.peaks/scenes` and `ffmpeg_utils.silences` use `subprocess.run`, so cancellation waits until they end; legacy `ingest.yt_download` writes into IMPORTS and can leave `.part` files when cancelled; `projects_list` returns 500 if a stored project has corrupt JSON; job `error` text may include local file paths (only visible to the local user).
+6. *Security register (S24) — status after review:* cross-site requests and DNS rebinding were real for an unauthenticated localhost API → fixed and tested. Accepted/by design, documented in README: yt-dlp may download the EJS component from GitHub; browser cookies are read only when the user picks a browser; "import by path" reads any local file the local user names; uploads have no size cap (local use). Not verified: behaviour if someone binds the server to `0.0.0.0` (unsupported; Host guard would reject non-loopback names).
+7. *Optional product ideas (only after 1-6):* autosave snapshots/restore (Kdenlive), configurable scene detection (PySceneDetect), EDL/CSV/OTIO import/export (LosslessCut), automatic silence editing (auto-editor), a jobs panel listing queued/running/failed jobs with cancel/retry. Each needs its own short spec and tests.
 
-**Phase 4 — Cancel long jobs and make retries coherent (H-06, H-08; high risk: async ordering)**
-1. Define job terminal states and cancellation semantics: queued/running, repeated requests, completion race, queue release, shutdown.
-2. Add a per-job cancellation signal through existing progress callbacks and supported long operations/FFmpeg process ownership. Stop only owned processes and temporary outputs.
-3. Test cancel-before-start/during/after completion, next job proceeds, no partial final export, and successful retry retires old retry entry exactly once; repeated retry cannot launch duplicates. Bound retained retry data and document its retention rule.
-4. Run required independent concurrency verification if available; otherwise leave the affected items partial.
-
-**Phase 5 — Reliable Windows install/startup (H-12, H-18; high risk: installer/environment)**
-1. Make `install.bat` use `.venv` interpreter/pip via script-relative paths, check every required install exit code (including AI install), verify imports and FFmpeg, and print success only when required steps succeed. Preserve clear Spanish guidance.
-2. Make `run.bat` start the server, poll loopback health with a bounded timeout, open browser only after readiness, and explain port/startup failures. Do not silently switch ports without communicating the selected URL.
-3. Validate using fake executables or disposable Windows environment, never unattended winget installation. Cover missing Python, venv/pip failure, missing FFmpeg, occupied port, slow startup, crash, and ready path. Require independent high-risk verification if available.
-
-**Phase 6 — Input validation, errors, import/export boundaries**
-1. Finish H-20 endpoint matrix: malformed JSON, missing/null fields, wrong types, non-finite numbers, integer boundaries, unknown IDs, valid legacy payloads. Return stable 4xx errors; keep unexpected exceptions server-side.
-2. Verify H-04/H-07 preserve valid API behavior and H-02/H-05 fail safely without damaging source media or publishing incomplete exports.
-3. Inspect `get_job()` and polling: `jobs.py` stores `str(e)` in the error field. Establish with isolated evidence whether responses reveal local paths/secrets; call it a confirmed disclosure only if a concrete boundary/result is demonstrated. Otherwise record the missing fact, not a vulnerability claim.
-
-**Phase 7 — Interface, accessibility, responsive behavior**
-1. Inspect every screen/dialog at desktop and narrow widths, including empty/loading/error/selection/long-media states. Use synthetic content only.
-2. Check keyboard-only editing/dialog operation, focus order/visibility, button names, labels, dialog semantics, contrast, zoom/reflow, and reduced motion. Add one regression test per concrete defect and fix in its owning component.
-3. CSS currently has one `max-width:1200px` breakpoint and markup has few ARIA labels. Treat redesign as a design decision: propose bounded changes and tradeoffs before substantially changing layout.
-4. Fix evidenced usability/accessibility defects; do not add panels or mechanics just because another editor has them.
-
-**Phase 8 — Security and operational review (S24/T23)**
-1. Trace bind address, CORS/routes, file-path inputs, upload limits, errors, cookie handoff, yt-dlp EJS/runtime downloads, subprocess arguments, and path authorization.
-2. Separate source facts from deployment assumptions. Loopback default alone is not a vulnerability. Cookie use and remote component downloads require accurate disclosure and safe fixtures, never real browser profiles or external calls.
-3. Produce a concise risk register with evidence, affected principal/resource, missing environment fact, severity only for reproduced issues, and safe validation. Fix only demonstrated issues.
-
-**Phase 9 — Optional product improvements, after bug fixes**
-1. Compare requirements and licenses before adopting dependencies or code; use open-source projects as design references.
-2. Backlog candidates: autosave snapshots/restore (Kdenlive: https://github.com/KDE/documentation-docs-kdenlive-org/blob/master/project_and_asset_management.rst); optional configurable/adaptive scene detection (PySceneDetect: https://github.com/Breakthrough/PySceneDetect); EDL/CSV/OTIO time-range import/export (LosslessCut: https://github.com/mifi/lossless-cut); automatic silence editing concepts (auto-editor: https://github.com/WyattBlue/auto-editor); clear job queue/cancel/retry/partial-result states; responsive keyboard-accessible project bin/timeline.
-3. Rank by user value and cost. Give each new mechanic a separate short spec, acceptance criteria, and tests. Preserve local-first behavior and disclose network actions in UI/docs.
-
-**Phase 10 — Closeout**
-1. Run the full applicable suite once, static checks, and smoke flow with synthetic media: launch → import → edit → save/reopen → preview → export → cancel/fail/retry → delete/relink. Report sandbox/dependency blockers honestly.
-2. Review every item against S2-S27. Report status/evidence, exact commands/results, files touched, migrations, UI steps/screenshots, remaining risks, and skipped/blocked checks.
-3. Update this logbook and its Engram mirror at each task transition. Leave workspace intact; no publish/push is implied.
-
-**Recommended order:** phases 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8; phase 9 only after repair work; phase 10 last. If isolation or verifier capability blocks a high-risk item, record it and continue independent safe work.
-
-**Completion definition:** every H-01..H-22 item is behavior-verified against its acceptance criteria or explicitly marked blocked/needs-validation with the missing capability and safe next check. No confirmed failure is omitted, and no optional idea is represented as implemented.
+**Completion definition:** items 1-4 done with tests, item 2 executed and recorded with evidence, every H-01..H-22 marked behavior-verified or with the exact missing check.
 
 ## Tasks
 
-- T1 — S2 — inline — complete; fixed shared preview interpolation; checks: Node syntax checks passed for `store.js` and `preview.js`; browser behavior pending.
-- T2 — S3 — inline — complete; Node and Python syntax checks passed; runtime export/delete scenarios remain untested.
-- T3 — S4 — inline — pending.
-- T4 — S5 — inline — complete; Python AST syntax check passed; Flask endpoint behavior remains untested.
-- T5 — S6 — inline — complete; Python AST syntax check passed; FFmpeg failure path remains unexecuted.
-- T6 — S7 — inline — pending.
-- T7 — S8 — inline — partial; cleanup changes are in place and AST parsing passed, but import failure/runtime paths are unverified.
-- T8 — S9 — inline — pending.
-- T9 — S10 — inline — complete; Python AST checks passed; FFmpeg failure handling untested at runtime.
-- T10 — S11 — inline — partial; atomic replacement is implemented and AST checks passed, but rollback behavior has not been exercised.
-- T11 — S12 — inline — complete; Python AST checks passed; missing-tool execution not simulated.
-- T12 — S13 — inline — pending.
-- T13 — S14 — inline — complete; JS syntax check passed.
-- T14 — S15 — inline — complete; export dialog JS syntax check passed.
-- T15 — S16 — inline — complete; whole-word regex check passed for positive and substring-negative cases.
-- T16 — S17 — inline — complete; AST syntax check passed and both normal deletion and YouTube discard call the shared cache cleanup.
-- T17 — S18 — inline — complete; JS syntax check passed and actual draft persistence path confirmed.
-- T18 — S19 — inline — pending.
-- T19 — S20 — inline — complete; `node --check` passed for `timeline.js`.
-- T20 — S21 — inline — partial; syntax/source checks passed, but Flask request-response cases are untested.
-- T21 — S22 — inline — complete; Python AST syntax check passed.
-- T22 — S23 — inline — complete; README reviewed against current UI and code references.
-- T23 — S24 — inline — pending.
-- T24 — S25 — delegated read-only map + inline research — partial; architecture/UI map, six pending-task source traces, OSS comparisons, and syntax parsing completed; no app runtime or browser behavior executed, so the overall review and behavior proof remain incomplete.
-- T25 — S26 — inline — complete; `git check-ignore` confirmed local env/agent/cache files are ignored while source and task documentation remain visible.
-- T26 — S27 — inline plan authoring — complete; detailed phased handoff plan added in S27 and checked against current findings, architecture, and execution constraints.
+Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
+
+- T1 — S2 — inline — verified (static + `volumeAt` now shared by preview and timeline, `c4660da`); browser playback pending.
+- T2 — S3 — inline — verified: `test_asset_used_by_project_cannot_be_deleted`, `test_export_with_missing_asset_fails_clearly`.
+- T3 — S4 — inline — verified (`a1f8257`, `c4660da`): revision column + compare-and-set PUT (`test_projects.py`), frontend sends revision, stops on 409 (`tests/js/save.test.mjs`), real-server smoke 200→409.
+- T4 — S5 — inline — verified: `test_invalid_payload_is_rejected_and_data_preserved`, `test_unknown_project_is_not_found`, `test_create_with_invalid_data_is_rejected`.
+- T5 — S6 — inline — verified: `test_failed_export_leaves_no_output`.
+- T6 — S7 — inline — verified (`a1f8257`, `c4660da`): queued/running cancel, queue released, FFmpeg child killed (`test_jobs.py`); cancel buttons in task cards and export dialog. Residual: `subprocess.run` analyses not interruptible.
+- T7 — S8 — inline — verified: upload/path/relink failure cleanup tests.
+- T8 — S9 — inline — verified (`a1f8257`): retry claims old job once (409 on repeat), retry data cleared on success and at startup.
+- T9 — S10 — inline — verified: waveform and thumbnail failures are not cached.
+- T10 — S11 — inline — verified: `test_transcription_replace_rolls_back_for_missing_asset`.
+- T11 — S12 — inline — verified: `test_missing_ffmpeg_gives_actionable_error`.
+- T12 — S13 — inline — verified (`269d8f7`): installer run in a scratch dir — missing Python → error exit 1; incomplete base install → error exit 1; AI missing → warning exit 2; never prints "Listo" on failure. Full success path on a clean PC not run.
+- T13 — S14 — inline — static (confirmation dialog); browser pending.
+- T14 — S15 — inline — static; browser pending.
+- T15 — S16 — inline — verified: parametrized `test_hook_words_match_whole_words_only`.
+- T16 — S17 — inline — verified: cache/proxy removal tests.
+- T17 — S18 — inline — static; recovery draft path unchanged.
+- T18 — S19 — inline — verified (`269d8f7`): `test_startup.py` + run.bat against an occupied port.
+- T19 — S20 — inline — static; browser pending.
+- T20 — S21 — inline — verified: malformed JSON, non-finite sprite numbers, rename type, model/language validation.
+- T21 — S22 — inline — static (try/finally).
+- T22 — S23 — inline — complete; README updated again for cancel, conflicts, ports, security, tests.
+- T23 — S24 — inline — partial: cross-site/DNS-rebinding fixed and tested; remaining items classified in the handoff plan, item 6.
+- T24 — S25 — delegated read-only frontend audit + inline backend review — complete for this pass; residuals listed in handoff items 3-5.
+- T25 — S26 — inline — complete.
+- T26 — S27 — inline — complete; plan rewritten 2026-12-12.
+- T27 — S28 — inline — verified (`a1f8257`): request guard (`test_security.py`), hex-only filter colours, Whisper model allow-list.
+- T28 — S29 — inline — verified: app-owned proxies/YouTube downloads deleted with their asset; failed relink upload removed; atomic thumbnail/sprite/waveform caches.
+- T29 — S28 — delegated independent verifier — pending (see Log).
 
 ## Log
 
@@ -314,3 +278,15 @@ Confirmed `.venv`, `.atl`, `.env`, and log files match the intended ignore rules
 
 ### L41 — Detailed AI handoff plan
 Added S27 and T26 with a ten-phase implementation handoff for another AI: baseline/test map; verification of existing fixes; project concurrency; cancellable jobs/retries; Windows install/startup; API/import/export validation; UI/accessibility; bounded security review; optional roadmap informed by LosslessCut, PySceneDetect, auto-editor, and Kdenlive; and evidence-based closeout. The plan incorporates sandbox, model availability, no-commit/publish, and no-unverified-claims constraints. No source code or runtime tests were run for this planning task.
+
+### L42 — User request (2026-12-12)
+“si claro, también realiza un plan detallado de todo lo encontrado y para solucionar todo de una buena ves annaliza el proeycto y comprendelo encuentra cosas que no cuadren errores bugs y arreglalos  mira que todo este bien revisa si tiene vulnerabilidades”
+
+### L43 — Baseline and test harness
+Created baseline commit `35de345` (repo-local git identity set because none existed). Installed pytest into `.venv` (`requirements-dev.txt`). Added `backend/tests` with isolated storage. First run: 21 tests passed (proving H-02, H-04, H-05, H-07, H-09, H-10, H-11, H-15, H-20 at runtime for the first time) and 18 failed on the new findings (RED).
+
+### L44 — Fixes
+Backend `a1f8257`: request guard, revisions, job cancel, retry claim, input validation, ownership-based file cleanup, atomic caches. Frontend `c4660da`: serialized dirty-only saves with revision and 409 handling, cancel buttons, resilient polling, modal fixes; Node tests failed on the previous frontend (RED, checked against `git archive HEAD`) and pass now. Setup `269d8f7`: installer validated, readiness-based browser opening, port conflict message. Full suites: 47 pytest + 4 Node passed (3 consecutive pytest runs stable). Real waitress server smoke on port 8765 with temp storage: same-origin requests 200, stale PUT 409, cross-site upload 403, rebinding Host 403.
+
+### L45 — Risk
+Risk: items 1 (projects.revision migration), 2 (request guard), 4 (job cancel/save concurrency), 5 (installer). Independent verifier launched on `35de345..269d8f7`.
