@@ -73,7 +73,7 @@ function bind() {
   document.addEventListener('keydown', e => {
     const tag = (e.target.tagName || '').toLowerCase(), typing = ['input', 'textarea', 'select'].includes(tag) && e.target.type !== 'range';
     const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow().then(() => toast('Guardado', 'ok')); return; }
+    if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow().then(ok => ok && toast('Guardado', 'ok')); return; }
     if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(commands()); return; }
     if (typing || document.querySelector('#modal-root .mask')) return;
     if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }

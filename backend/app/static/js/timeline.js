@@ -1,4 +1,4 @@
-import { S, on, emit, change, snapshot, touch, select, clipById, trackById, assetById, endOf, duration, srcSpan, kindOf, isMedia,
+import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, trackById, assetById, endOf, duration, srcSpan, kindOf, isMedia,
   freeStart, splitClip, removeClip, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings } from './store.js';
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
@@ -263,15 +263,6 @@ function clipEl(c, tr) {
   return el;
 }
 
-function volumeAt(keys, time, fallback) {
-  if (!keys || !keys.length) return fallback;
-  const sorted = [...keys].sort((a, b) => a[0] - b[0]);
-  const right = sorted.findIndex(k => k[0] >= time);
-  if (right < 0) return sorted[sorted.length - 1][1];
-  if (right === 0) return sorted[0][1];
-  const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
-  return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
-}
 
 // ---------- arrastre de clips ----------
 function snapTargets(excludeId) {

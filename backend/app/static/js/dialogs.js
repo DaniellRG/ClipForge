@@ -1,5 +1,5 @@
 import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
-import { api, pollJob, runJob } from './api.js';
+import { api, pollJob, runJob, cancelJob } from './api.js';
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid } from './util.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, h('label', {}, label), el);
@@ -31,14 +31,17 @@ export function openExport() {
       try {
         await saveNow();
         const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, data: S.p } });
+        const stop = h('button', { class: 'btn sm', onClick: () => { stop.disabled = true; cancelJob(job_id).catch(er => toast(er.message, 'err')); } }, 'Cancelar exportación');
+        out.replaceChildren(stop);
         const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
+        out.replaceChildren();
         msg.textContent = 'Listo.';
         out.append(h('video', { src: `/api/exports/${r.export_id}/stream`, controls: true, style: { maxHeight: '300px', maxWidth: '100%', borderRadius: '8px', background: '#000' } }),
           r.warning ? h('p', { class: 'hint' }, '⚠ ' + r.warning) : null,
           h('div', { class: 'row mt' }, h('a', { class: 'btn pri', href: `/api/exports/${r.export_id}/download` }, icon('download'), 'Descargar'),
             h('button', { class: 'btn', onClick: () => api('/api/open-exports-folder', { body: {} }).catch(er => toast(er.message, 'err')) }, icon('folder'), 'Abrir carpeta')));
         hydrate(out);
-      } catch (er) { msg.textContent = ''; toast(er.message, 'err'); }
+      } catch (er) { out.replaceChildren(); msg.textContent = er.cancelled ? 'Exportación cancelada.' : ''; if (!er.cancelled) toast(er.message, 'err'); }
       busy = false; e.target.disabled = false; return false;
     } }] });
 }
@@ -59,7 +62,7 @@ export async function openDownloads() {
           const progress = task('Reintentando exportación…');
           try {
             const { job_id } = await api(`/api/jobs/${r.id}/retry`, { method: 'POST', body: {} });
-            await pollJob(job_id, j => progress.update(j.progress, j.message));
+            await pollJob(job_id, j => progress.update(j.progress, j.message), progress);
             progress.done(); toast('Exportación recuperada.', 'ok'); await draw();
           } catch (er) { progress.done(); toast(er.message, 'err'); e.target.disabled = false; }
         } }, 'Reintentar'))));
@@ -90,9 +93,9 @@ export async function openProjects() {
     const rows = await api('/api/projects');
     list.replaceChildren(...rows.map(r => h('div', { class: 'it' },
       h('div', { class: 't' }, h('b', {}, (r.id === S.pid ? '● ' : '') + r.name), h('span', { class: 'small muted' }, `${r.aspect || ''} · ${r.clips} clips · ${r.updated_at}`)),
-      r.id === S.pid ? null : h('button', { class: 'btn sm', onClick: async () => { await openProject(r.id); m.close(); } }, 'Abrir'),
-      h('button', { class: 'btn sm', title: 'Renombrar', onClick: async () => { const n = prompt('Nombre', r.name); if (!n) return; if (r.id === S.pid) { change(p => { p.name = n; }); } else { const d = await api('/api/projects/' + r.id); d.data.name = n; await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data } }); } draw(); emit('project', {}); } }, 'Renombrar'),
-      h('button', { class: 'btn sm danger', onClick: async () => { if (r.id === S.pid) return toast('No podés borrar el proyecto abierto.'); if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } } }, icon('trash'))))); hydrate(list);
+      r.id === S.pid ? null : h('button', { class: 'btn sm', onClick: async () => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } } }, 'Abrir'),
+      h('button', { class: 'btn sm', title: 'Renombrar', onClick: async () => { const n = prompt('Nombre', r.name); if (!n) return; if (r.id === S.pid) { change(p => { p.name = n; }); } else { try { const d = await api('/api/projects/' + r.id); d.data.name = n; await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data, revision: d.revision } }); } catch (e) { return toast(e.message, 'err'); } } draw(); emit('project', {}); } }, 'Renombrar'),
+      h('button', { class: 'btn sm danger', onClick: async () => { if (r.id === S.pid) return toast('No podés borrar el proyecto abierto.'); if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) { try { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); } } } }, icon('trash'))))); hydrate(list);
   };
   const chips = h('div', { class: 'seg' }, Object.keys(ASPECTS).map(a => h('button', { class: 'chip' + (a === asp ? ' on' : ''), onClick: e => { asp = a; chips.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === e.currentTarget)); } }, a)));
   m = modal({ title: 'Proyectos', wide: true, body: h('div', {}, h('div', { class: 'row mb' }, chips, h('button', { class: 'btn pri', onClick: async () => { await saveNow(); await newProject('Proyecto sin título', asp); m.close(); } }, icon('plus'), 'Nuevo proyecto')), list) });
@@ -134,8 +137,8 @@ export function openYoutube() {
     { label: 'Descargar', primary: true, onClick: async () => {
       if (!meta) { toast('Primero tocá “Buscar”.'); return false; }
       const t = task('Descargando de YouTube');
-      api('/api/assets/import-youtube', { body: { url: url.value.trim(), height } }).then(({ job_id }) => pollJob(job_id, j => t.update(j.progress, j.message)))
-        .then(async r => { await loadAssets(); const a = assetById(r.asset_id); toast('Descargado: ' + a.name, 'ok'); }).catch(e => toast(e.message, 'err')).finally(() => t.done());
+      api('/api/assets/import-youtube', { body: { url: url.value.trim(), height } }).then(({ job_id }) => pollJob(job_id, j => t.update(j.progress, j.message), t))
+        .then(async r => { await loadAssets(); const a = assetById(r.asset_id); toast('Descargado: ' + (a ? a.name : 'video'), 'ok'); }).catch(e => toast(e.message, e.cancelled ? '' : 'err')).finally(() => t.done());
     } }] });
   url.focus();
 }

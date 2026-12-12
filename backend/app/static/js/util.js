@@ -83,9 +83,9 @@ export function toast(msg, kind = '', ms = 3200) {
 export function modal({ title, body, actions = [], wide = false, onClose } = {}) {
   const root = document.getElementById('modal-root');
   const close = () => { mask.remove(); onClose && onClose(); document.removeEventListener('keydown', esc, true); };
-  const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const m = h('div', { class: 'modal' + (wide ? ' wide' : '') },
-    h('div', { class: 'mh' }, h('h3', {}, title || ''), h('button', { class: 'x', onClick: close }, icon('x'))),
+  const esc = e => { if (e.key === 'Escape' && root.lastElementChild === mask) { e.stopPropagation(); close(); } };
+  const m = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Diálogo' },
+    h('div', { class: 'mh' }, h('h3', {}, title || ''), h('button', { class: 'x', title: 'Cerrar', 'aria-label': 'Cerrar', onClick: close }, icon('x'))),
     h('div', { class: 'mb' }, body),
     actions.length ? h('div', { class: 'mf' }, actions.map(a => h('button', {
       class: 'btn' + (a.primary ? ' pri' : ''), onClick: async e => { const r = a.onClick ? await a.onClick(e, close) : undefined; if (r !== false && !a.keepOpen) close(); }
@@ -116,5 +116,12 @@ export function task(label) {
   const bar = h('div'), msg = h('div', { class: 'small muted' }, 'En cola…');
   const el = h('div', { class: 'toast', style: { width: '100%' } }, h('div', { style: { marginBottom: '6px' } }, label), h('div', { class: 'prog' }, bar), msg);
   tasksEl.append(el);
-  return { update(p, m) { if (p != null) bar.style.width = Math.min(100, p) + '%'; if (m) msg.textContent = m; }, done() { el.remove(); } };
+  return {
+    update(p, m) { if (p != null) bar.style.width = Math.min(100, p) + '%'; if (m) msg.textContent = m; },
+    cancelable(onCancel) {
+      const b = h('button', { class: 'btn sm', style: { marginTop: '6px' }, onClick: () => { b.disabled = true; msg.textContent = 'Cancelando…'; onCancel(); } }, 'Cancelar');
+      el.append(b);
+    },
+    done() { el.remove(); },
+  };
 }

@@ -38,27 +38,46 @@ export const mainVideoTrack = () => [...S.p.tracks].reverse().find(t => t.kind =
 export const fps = () => (S.p && S.p.fps) || 30;
 
 // ---------- guardado ----------
-let timer, draftRevision = 0, recoveryWarned = false;
+let timer, draftRevision = 0, recoveryWarned = false, dirty = false, saving = Promise.resolve(true);
 const recoveryKey = id => `cfs.project-recovery.${id}`;
 function writeRecoveryDraft() {
   if (!S.pid || !S.p) return;
   try { localStorage.setItem(recoveryKey(S.pid), JSON.stringify({ revision: ++draftRevision, data: S.p })); }
   catch (e) { if (!recoveryWarned) { toast('No pude guardar la copia de recuperación local; revisá el espacio del navegador.', 'err', 6000); recoveryWarned = true; } }
 }
-export function scheduleSave() { clearTimeout(timer); writeRecoveryDraft(); emit('saving'); timer = setTimeout(saveNow, 900); }
-export async function saveNow() {
+export function scheduleSave() { dirty = true; clearTimeout(timer); writeRecoveryDraft(); emit('saving'); timer = setTimeout(saveNow, 900); }
+// Saves run one at a time and only when something changed, so an idle tab never overwrites newer work.
+// Resolves true when the server has the current project.
+export function saveNow() {
   clearTimeout(timer);
-  if (!S.pid || !S.p) return;
+  saving = saving.then(doSave, doSave);
+  return saving;
+}
+async function doSave() {
+  if (!S.pid || !S.p) return true;
+  if (S.conflict) return false;
+  if (!dirty) return true;
   const id = S.pid, data = clone(S.p);
+  dirty = false;
   let savedRevision = null;
   try { savedRevision = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null')?.revision ?? null; } catch (e) { /* draft corrupto: servidor sigue siendo fuente de guardado */ }
   try {
-    await api(`/api/projects/${id}`, { method: 'PUT', body: { data } });
+    const r = await api(`/api/projects/${id}`, { method: 'PUT', body: { data, revision: S.rev } });
+    if (S.pid === id) S.rev = r.revision;
     let current = null;
     try { current = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null'); } catch (e) { /* borrar solo se hace si el borrador sigue siendo válido */ }
     if (current && current.revision === savedRevision) localStorage.removeItem(recoveryKey(id));
     emit('saved');
-  } catch (e) { toast('No pude guardar: ' + e.message, 'err'); }
+    return true;
+  } catch (e) {
+    if (S.pid === id) dirty = true;
+    if (e.status === 409 && S.pid === id) {
+      S.conflict = true;
+      confirmBox('Proyecto modificado en otra ventana', e.message + ' Tus cambios de esta pestaña quedan en la copia de recuperación local.', 'Recargar')
+        .then(ok => { if (ok && S.pid === id) openProject(id); });
+    } else toast('No pude guardar: ' + e.message, 'err');
+    return false;
+  }
 }
 
 // ---------- cambios con deshacer ----------
@@ -78,8 +97,9 @@ export function migrate(p) {
   return p;
 }
 export async function openProject(id) {
-  if (S.p) await saveNow();
+  if (S.p && !S.conflict) await saveNow();
   const r = await api('/api/projects/' + id);
+  S.conflict = false; S.rev = r.revision; dirty = false;
   let data = r.data, recovered = false;
   try {
     const draft = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null');

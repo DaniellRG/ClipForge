@@ -13,10 +13,10 @@ export async function uploadFile(file) {
     const form = new FormData(); form.append('file', file, file.name); form.append('name', file.name.replace(/\.[^.]+$/, ''));
     t.update(3, 'Subiendo…');
     const { job_id } = await api('/api/assets/upload', { form });
-    const res = await pollJob(job_id, j => t.update(j.progress, j.message));
+    const res = await pollJob(job_id, j => t.update(j.progress, j.message), t);
     await loadAssets();
     return assetById(res.asset_id);
-  } catch (e) { toast(e.message, 'err'); return null; } finally { t.done(); }
+  } catch (e) { toast(e.message, e.cancelled ? '' : 'err'); return null; } finally { t.done(); }
 }
 export async function importMany(files, addToTimeline = true) {
   for (const f of files) {
@@ -104,7 +104,7 @@ export async function autoCaptions() {
 export async function removeSilences(clip) {
   clip = clip || selClip();
   if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
-  const a = assetById(clip.asset); if (!a.has_audio) return toast('Ese video no tiene audio.');
+  const a = assetById(clip.asset); if (!a) return toast('El medio de ese clip ya no está en la biblioteca.', 'err'); if (!a.has_audio) return toast('Ese video no tiene audio.');
   let sil;
   try { sil = await api(`/api/assets/${a.id}/silences`, { body: { noise_db: -35, min_dur: .6 } }); } catch (e) { return toast(e.message, 'err'); }
   const sp = clip.speed || 1, pad = .12, lo = clip.in, hi = clip.in + srcSpan(clip), cuts = [];
@@ -137,12 +137,12 @@ export async function detectScenes(asset) {
 export function splitAtScenes(clip, times) {
   const pts = times.filter(t => t > clip.in + .3 && t < clip.in + srcSpan(clip) - .3).map(t => clip.start + (t - clip.in) / (clip.speed || 1)).sort((a, b) => b - a);
   if (!pts.length) return toast('No hay cortes de escena dentro de este clip.');
-  import('./store.js').then(({ splitClip, snapshot }) => {
+  import('./store.js').then(({ splitClip, snapshot, touch }) => {
     snapshot();
     let id = clip.id;
     // dividir de atrás hacia adelante sobre el mismo clip
     for (const t of pts) splitClip(id, t, true);
-    emit('project', {}); toast(`${pts.length} cortes hechos.`, 'ok');
+    touch(); toast(`${pts.length} cortes hechos.`, 'ok');
   });
 }
 
