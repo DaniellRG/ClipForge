@@ -1,1 +1,2 @@
 pytest>=8
+playwright>=1.40  # only for backend/tests/e2e (uses the installed Microsoft Edge)

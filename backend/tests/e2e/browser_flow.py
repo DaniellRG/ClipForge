@@ -1,0 +1,218 @@
+"""End-to-end smoke test in a real browser (Edge) with synthetic media.
+
+Opt-in, not part of the default suite: needs FFmpeg, Microsoft Edge and `pip install playwright`.
+Run from the repository root:
+    .venv/Scripts/python.exe backend/tests/e2e/browser_flow.py [screenshot_dir]
+It starts its own server on port 8770 with a throwaway CLIPFORGE_STORAGE; it never touches real data.
+Exit code 0 only if every step passed.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[3]
+BACKEND = ROOT / "backend"
+PORT = 8770
+BASE = f"http://127.0.0.1:{PORT}"
+SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+results = []
+
+
+def step(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""), flush=True)
+
+
+def api(path, method="GET", body=None):
+    req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+
+
+def wait_for(fn, timeout=30, every=0.25):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        value = fn()
+        if value:
+            return value
+        time.sleep(every)
+    return None
+
+
+def shot(page, name):
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(SHOTS / f"{name}.png"))
+
+
+def make_media(ffmpeg, folder):
+    clip = folder / "synthetic.mp4"
+    subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=40", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(clip)], check=True)
+    return clip
+
+
+def main():
+    sys.path.insert(0, str(BACKEND))
+    from app.ffmpeg_utils import ffbin
+    ffmpeg = ffbin("ffmpeg")
+    if not ffmpeg:
+        print("SKIP: FFmpeg not found")
+        return 2
+    scratch = Path(tempfile.mkdtemp(prefix="clipforge-e2e-"))
+    storage = scratch / "storage"
+    media = make_media(ffmpeg, scratch)
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", PORT)) == 0:
+            print(f"Port {PORT} busy")
+            return 2
+    env = dict(os.environ, CLIPFORGE_STORAGE=str(storage), CLIPFORGE_PORT=str(PORT))
+    server = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=BACKEND, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    js_errors, http_errors = [], []
+    try:
+        step("server ready", wait_for(lambda: api("/api/health")[0] == 200 if _up() else False, 30))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="msedge", headless=True)
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = ctx.new_page()
+            page.on("pageerror", lambda e: js_errors.append(f"A: {e}"))
+            page.on("response", lambda r: r.status >= 400 and http_errors.append(f"{r.status} {r.request.method} {r.url.replace(BASE, '')}"))
+            page.goto(BASE)
+            page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+            pid = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.pid)"), 15)
+            step("editor loads and opens a project", pid, f"project {pid}")
+            shot(page, "01-empty")
+
+            # --- import through the real file input ---
+            page.set_input_files("#file-input", str(media))
+            asset = wait_for(lambda: next(iter(api("/api/assets")[1]), None), 60)
+            step("import synthetic video", asset and not asset["missing"], asset and f"asset {asset['id']} {asset['duration_ms']} ms")
+            page.wait_for_selector(".card", timeout=15000)
+
+            # --- add to timeline with the card button, autosave, reload ---
+            page.locator(".card").first.hover()
+            page.click(".card button.add")
+            saved = wait_for(lambda: api(f"/api/projects/{pid}")[1]["data"]["clips"], 10)
+            step("clip added and autosaved", saved, f"{len(saved or [])} clip(s) on server")
+            shot(page, "02-clip-on-timeline")
+            page.reload()
+            clips = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.p && m.S.p.clips.length)"), 15)
+            step("project survives reload", clips == len(saved or []), f"{clips} clip(s) after reload")
+
+            # --- two tabs: the stale one must not overwrite ---
+            page_b = ctx.new_page()
+            page_b.on("pageerror", lambda e: js_errors.append(f"B: {e}"))
+            page_b.goto(BASE)
+            wait_for(lambda: page_b.evaluate("import('/js/store.js').then(m => m.S.pid)"), 15)
+            page_b.evaluate("import('/js/store.js').then(async m => { m.change(p => { p.name = 'Edited in tab B'; }); return m.saveNow(); })")
+            name_after_b = api(f"/api/projects/{pid}")[1]["name"]
+            ok_a = page.evaluate("import('/js/store.js').then(async m => { m.change(p => { p.name = 'Stale tab A'; }); return m.saveNow(); })")
+            dialog = page.locator(".modal", has_text="otra ventana")
+            dialog_visible = wait_for(lambda: dialog.count() > 0, 5)
+            name_final = api(f"/api/projects/{pid}")[1]["name"]
+            step("stale tab gets a conflict instead of overwriting",
+                 name_after_b == "Edited in tab B" and ok_a is False and dialog_visible and name_final == "Edited in tab B",
+                 f"server name={name_final!r}, tab A save={ok_a}, dialog={bool(dialog_visible)}")
+            shot(page, "03-conflict-dialog")
+            page.locator(".modal", has_text="otra ventana").get_by_role("button", name="Recargar").click()
+            reloaded = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.conflict === false && m.S.p.name)"), 10)
+            if page.locator(".modal", has_text="Recuperar").count():
+                page.locator(".modal", has_text="Recuperar").get_by_role("button", name="Cancelar").click()
+                reloaded = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.p.name)"), 10)
+            step("reload after conflict shows the newer project", reloaded == "Edited in tab B", f"tab A now {reloaded!r}")
+            page_b.close()
+
+            # --- export, then cancel a second export ---
+            page.click("#btn-export")
+            page.select_option(".modal select >> nth=0", "720")
+            page.locator(".modal").get_by_role("button", name="Exportar", exact=True).click()
+            done = wait_for(lambda: page.locator(".modal video").count() > 0, 120)
+            exports = api("/api/exports")[1]
+            step("export finishes and is listed", done and len(exports) == 1 and exports[0]["exists"],
+                 exports and f"{exports[0]['name']} {exports[0]['width']}x{exports[0]['height']}")
+            shot(page, "04-export-done")
+            page.select_option(".modal select >> nth=0", "2160")
+            page.locator(".modal").get_by_role("button", name="Exportar", exact=True).click()
+            page.get_by_role("button", name="Cancelar exportación").click(timeout=15000)
+            cancelled = wait_for(lambda: page.locator(".modal", has_text="Exportación cancelada").count() > 0, 60)
+            exports_dir = storage / "exports"
+            leftovers = [p.name for p in exports_dir.iterdir()] if exports_dir.exists() else []
+            step("cancelled export leaves only the finished file", cancelled and len(leftovers) == 1, f"files: {leftovers}")
+            shot(page, "05-export-cancelled")
+            page.keyboard.press("Escape")
+
+            # --- deleting an asset used by the project is refused ---
+            card = page.locator(".card").first
+            card.hover()
+            card.locator("button.del").click(force=True)
+            refused = wait_for(lambda: page.locator(".toast", has_text="usado").count() > 0, 5)
+            step("asset used by the open project cannot be removed", refused and api("/api/assets")[1])
+
+            # --- missing source → relink ---
+            # Simulate the user moving the source file away while the editor is closed
+            # (Windows refuses to delete a file the browser is still streaming).
+            page.goto("about:blank")
+
+            def remove_sources():
+                try:
+                    for f in (storage / "imports").iterdir():
+                        f.unlink()
+                    return True
+                except PermissionError:
+                    return False
+            step("source file can be removed once the editor is closed", wait_for(remove_sources, 20))
+            page.goto(BASE)
+            page.wait_for_selector(".card button:has-text('Relocalizar')", timeout=15000)
+            shot(page, "06-missing-media")
+            with page.expect_file_chooser() as fc:
+                page.click(".card button:has-text('Relocalizar')")
+            fc.value.set_files(str(media))
+            relinked = wait_for(lambda: not api("/api/assets")[1][0]["missing"], 60)
+            step("relink a missing source", relinked)
+
+            browser.close()
+        step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
+        # Expected: the deliberate stale save (409) and media requests while the source was missing (404).
+        expected = lambda e: e.startswith("409 PUT /api/projects/") or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
+        unexpected = [e for e in http_errors if not expected(e)]
+        step("no unexpected HTTP errors", not unexpected, "; ".join(unexpected[:5]) or f"{len(http_errors)} expected")
+        print("HTTP errors seen:", http_errors)
+    finally:
+        server.terminate()
+        try:
+            out = server.communicate(timeout=10)[0]
+        except subprocess.TimeoutExpired:
+            server.kill()
+            out = server.communicate()[0]
+        tracebacks = out.count("Traceback")
+        print(f"server log: {tracebacks} traceback(s)")
+        if tracebacks:
+            print(out[-3000:])
+        shutil.rmtree(scratch, ignore_errors=True)
+    failed = [r for r in results if not r[1]]
+    print(f"\n{len(results) - len(failed)}/{len(results)} steps passed")
+    return 1 if failed else 0
+
+
+def _up():
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", PORT)) == 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

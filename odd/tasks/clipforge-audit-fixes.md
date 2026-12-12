@@ -105,7 +105,8 @@ Source-confirmed and now tested: (a) unauthenticated localhost API reachable fro
 **Remaining work, in priority order:**
 
 1. *Independent-verifier nits still open* (L46): `_hostname` accepts `localhost:80:80` (harmless); string revisions like "1" accepted; a cancelled yt-dlp batch download stops only at the next progress update; a stalled FFmpeg with no progress output cannot be cancelled; `retry_job` leaves the old job `retried` if `start_job` itself raises.
-2. *End-to-end in a real browser* with synthetic media (e.g. `ffmpeg -f lavfi -i testsrc=d=10 -f lavfi -i sine=d=10 test.mp4`) and `CLIPFORGE_STORAGE` pointing to a temp dir: import → edit → save → reopen; same project in two tabs (second tab must get the conflict dialog); export → cancel mid-render (no file in exports, job "Cancelado"); failed export → retry once (second retry refused); delete asset used by a project (refused) and unused (proxy removed); relink a missing file. Consider adding Playwright for these as automated tests.
+2. *End-to-end in a real browser* — DONE (L48): `backend/tests/e2e/browser_flow.py`, 14/14 steps, two consecutive runs. Still not covered: YouTube flows (network), transcription/translation (model downloads), retry of a failed export through the UI (covered by API tests).
+   - Media-card "+" and delete buttons appear only on hover (keyboard users cannot reach them) — part of item 4.
 3. *Frontend residuals (confirmed by read-only audit, not yet fixed):*
    - `actions.js:116,127,187` mutate a `clip` captured before an `await`; after undo/redo `S.p` is replaced and the change is lost. Re-resolve with `clipById(id)` after the await.
    - `preview.js:339,351` push an undo snapshot on every pointerdown even without movement (undo fills with no-ops). Snapshot on first actual move.
@@ -293,3 +294,9 @@ Risk: items 1 (projects.revision migration), 2 (request guard), 4 (job cancel/sa
 
 ### L46 — Independent verification
 Verifier (read-only, scratch dirs only) re-ran both suites (47 + 4 pass) and probed: Host/Origin/Sec-Fetch-Site bypass attempts all 403; migration idempotent on a baseline-schema DB; 8 concurrent retries → one 200; 8 concurrent PUTs with the same revision → one 200. Verdict: no blockers. Should-fix confirmed and now fixed with RED→GREEN tests: (1) importing `app.main` ran job recovery, so a second run.bat marked the running instance's jobs as interrupted → recovery moved to `db.recover_interrupted_jobs()` called by `run()` only after the port check; (2) a job cancelled while queued skipped its cleanup, leaking the relink/upload file → `start_job(cleanup=...)` runs on failure and cancellation. Ctrl+S now explains the conflict state. Suites: 51 pytest + 4 Node pass. Installer verified by reading plus the scratch runs in L44; full clean-PC success path not run.
+
+### L47 — User request (2026-12-12)
+“si claro dale” — run the end-to-end browser check.
+
+### L48 — Browser end-to-end
+No in-app browser tool in this session, so used Playwright (Python, added to requirements-dev) driving the installed Microsoft Edge headless; server started on port 8770 with throwaway CLIPFORGE_STORAGE and a 40 s synthetic FFmpeg clip. 14/14 steps passed in two consecutive runs: load, import via the real file input, add to timeline + autosave, reload, two-tab conflict (stale tab refused, dialog shown, reload shows newer data), real 720p export listed, 4K export cancelled leaving no partial file, refusal to delete an in-use asset, relink after the source disappears, no page exceptions, only expected HTTP errors (deliberate 409, 404 media while missing). A `GET /null` seen during development came from the test's own `wait_for_function(... && window.fetch)` (Playwright invoked the returned function), proven with a CDP initiator trace — not an app bug. Observations: importing also auto-adds the clip to the timeline; media-card buttons are hover-only.
