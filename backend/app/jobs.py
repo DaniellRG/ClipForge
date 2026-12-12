@@ -53,12 +53,13 @@ def start_job(type_, fn, retry_data=None, cleanup=None):
                 ex("UPDATE jobs SET status='done', progress=100, message='Listo', result=?, retry_data=NULL WHERE id=?",
                    (json.dumps(res), jid))
             except Exception as e:
+                if not event.is_set():
+                    traceback.print_exc()
+                run_cleanup()  # before publishing the terminal state, so pollers never see leftovers
                 if event.is_set():
                     ex("UPDATE jobs SET status='cancelled', message='Cancelado', retry_data=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?", (jid,))
                 else:
-                    traceback.print_exc()
                     ex("UPDATE jobs SET status='failed', error=?, message='Error' WHERE id=?", (str(e), jid))
-                run_cleanup()
             finally:
                 _CURRENT.event = None
                 _CANCEL.pop(jid, None)
