@@ -25,7 +25,7 @@ function pMedia() {
     const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
       h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? icon('wave') : null),
       h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
-      h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
+      h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', 'aria-label': `Agregar ${a.name} a la línea de tiempo`, onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
       a.missing ? (() => {
         const input = h('input', { type: 'file', accept: '.mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp', style: { display: 'none' }, onChange: async e => {
           const file = e.target.files[0]; e.target.value = ''; if (!file) return;
@@ -39,7 +39,7 @@ function pMedia() {
         } });
         return h('div', {}, h('button', { class: 'btn sm', onClick: e => { e.stopPropagation(); input.click(); } }, 'Relocalizar'), input);
       })() : null,
-      h('button', { title: 'Quitar de la biblioteca', style: { position: 'absolute', left: '5px', bottom: '28px', width: '22px', height: '22px', borderRadius: '50%', background: 'rgba(0,0,0,.7)', color: '#fff', display: 'none', alignItems: 'center', justifyContent: 'center' }, class: 'del',
+      h('button', { title: 'Quitar de la biblioteca', 'aria-label': `Quitar ${a.name} de la biblioteca`, style: { position: 'absolute', left: '5px', bottom: '28px', width: '22px', height: '22px', borderRadius: '50%', background: 'rgba(0,0,0,.7)', color: '#fff', alignItems: 'center', justifyContent: 'center' }, class: 'del',
         onClick: async e => {
           e.stopPropagation();
           if (S.p.clips.some(c => c.asset === a.id)) return toast('Ese medio está usado en este proyecto.');
@@ -48,7 +48,7 @@ function pMedia() {
           catch (error) { toast(error.message, 'err'); }
         } }, icon('x')),
       h('div', { class: 'nm' }, a.name));
-    card.addEventListener('mouseenter', () => card.querySelector('.del').style.display = 'flex'); card.addEventListener('mouseleave', () => card.querySelector('.del').style.display = 'none');
+    card.querySelector('.del').classList.add('reveal');
     if (!a.missing) {
       card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-cf-asset', String(a.id)); e.dataTransfer.effectAllowed = 'copy'; });
       card.addEventListener('dblclick', () => addAssetClip(a));
@@ -87,7 +87,9 @@ function toSrt() {
   if (!caps.length) return toast('No hay subtítulos para exportar.');
   const f = t => { const ms = Math.round(t * 1000); const p = (n, l = 2) => String(n).padStart(l, '0'); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
   const txt = caps.map((c, i) => `${i + 1}\n${f(c.start)} --> ${f(c.start + c.dur)}\n${c.caption.words.map(w => w[0]).join(' ')}\n`).join('\n');
-  const a = h('a', { href: URL.createObjectURL(new Blob([txt], { type: 'text/plain' })), download: (S.p.name || 'subtitulos') + '.srt' }); a.click();
+  const url = URL.createObjectURL(new Blob([txt], { type: 'text/plain' }));
+  const a = h('a', { href: url, download: (S.p.name || 'subtitulos') + '.srt' }); a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 async function pSubs() {
   const wrap = h('div', {});
@@ -137,9 +139,13 @@ async function pAI() {
   wrap.append(sec('Resultados', res));
   const out = h('div', { class: 'col mt' });
   wrap.append(out);
-  const load = async () => {
+  // refresh=false reuses the list already fetched for this video (re-renders happen on every selection change).
+  const load = async (refresh = true) => {
     if (!aiState.asset) return;
-    aiState.clips = await api(`/api/assets/${aiState.asset}/ai-clips`);
+    if (refresh || aiState.loadedFor !== aiState.asset) {
+      aiState.clips = await api(`/api/assets/${aiState.asset}/ai-clips`);
+      aiState.loadedFor = aiState.asset;
+    }
     res.replaceChildren(...(aiState.clips.length ? aiState.clips.map(c => {
       const col = c.total >= 75 ? 'var(--ok)' : c.total >= 55 ? 'var(--accent)' : '#888';
       return h('div', { class: 'it' }, h('input', { type: 'checkbox', checked: aiState.picked.has(c.id), onChange: e => { e.target.checked ? aiState.picked.add(c.id) : aiState.picked.delete(c.id); updBtn(); } }),
@@ -177,7 +183,7 @@ async function pAI() {
     h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'),
       h('button', { class: 'btn sm', onClick: () => reframe('follow') }, 'Reencuadre: seguir a quien habla'), h('button', { class: 'btn sm', onClick: () => reframe('person') }, 'Reencuadre: persona fija'),
       h('button', { class: 'btn sm', onClick: () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); } }, 'Ideas de gancho'))));
-  load().catch(e => toast(e.message, 'err'));
+  load(false).catch(e => toast(e.message, 'err'));
   return [head('IA'), body(wrap)];
 
   async function findClips() {

@@ -1,8 +1,8 @@
 import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
-import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid } from './util.js';
+import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
 
-const field = (label, el) => h('div', { class: 'f nov' }, h('label', {}, label), el);
+const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
 
 // ---------- formato ----------
@@ -416,7 +416,7 @@ export function openRecord(onFile) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('Tu navegador no permite grabar pantalla.', 'err');
   let mic = true, sys = true, rec = null, chunks = [], streams = [];
   const status = h('p', { class: 'hint' }, 'Elegí qué grabar y tocá Empezar. Se guarda en tu biblioteca.');
-  const tog = (label, get, set) => { const t = h('div', { class: 'tog' + (get() ? ' on' : ''), onClick: () => { set(!get()); t.classList.toggle('on', get()); } }); return h('div', { class: 'sw mb' }, t, label); };
+  const tog = (label, get, set) => { const flip = () => { set(!get()); t.classList.toggle('on', get()); t.setAttribute('aria-checked', String(get())); }; const t = h('div', { class: 'tog' + (get() ? ' on' : ''), role: 'switch', tabindex: '0', 'aria-checked': String(get()), 'aria-label': label, onClick: flip, onKeydown: e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } } }); return h('div', { class: 'sw mb' }, t, label); };
   const stop = () => { if (rec && rec.state !== 'inactive') rec.stop(); };
   const m = modal({ title: 'Grabar pantalla', body: h('div', {}, tog('Micrófono', () => mic, v => mic = v), tog('Audio del sistema / pestaña', () => sys, v => sys = v), status), onClose: stop, actions: [{ label: 'Cancelar' },
     { label: 'Empezar a grabar', primary: true, keepOpen: true, onClick: async (e) => {

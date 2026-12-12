@@ -132,8 +132,13 @@ export function renderTimeline() {
       requestAnimationFrame(loop);
     };
     const mv = ev => { cx = ev.clientX; };
-    const up = () => { run = false; window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    const up = () => {
+      run = false;
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up); window.removeEventListener('blur', up);
+    };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up); window.addEventListener('blur', up);
     loop();
   });
   inner.append(h('div', { class: 'tl-row ruler' }, h('div', { class: 'tl-head' }), rb));

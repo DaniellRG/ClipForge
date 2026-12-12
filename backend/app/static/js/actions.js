@@ -124,7 +124,10 @@ export async function reframe(mode = 'follow', clip) {
   let r;
   try { r = await runJob('Buscando personas…', `/api/assets/${clip.asset}/reframe`, { start: clip.in, end: clip.in + srcSpan(clip), mode, person: 0 }); } catch (e) { return; }
   if (!r.keys) return toast(r.message || 'No detecté rostros.', 'err');
-  change(() => { clip.keys = r.keys; clip.fit = 'fill'; clip.crop = null; });
+  // The project may have been replaced by undo/redo while the job ran: re-resolve the clip by id.
+  const current = clipById(clip.id);
+  if (!current) return toast('El clip ya no está en la línea de tiempo.', 'err');
+  change(() => { current.keys = r.keys; current.fit = 'fill'; current.crop = null; });
   toast(`Reencuadre listo (${r.persons} persona${r.persons > 1 ? 's' : ''}).`, 'ok');
 }
 export function clearReframe(clip) { change(() => { clip.keys = null; }); }

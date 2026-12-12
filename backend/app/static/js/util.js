@@ -82,8 +82,25 @@ export function toast(msg, kind = '', ms = 3200) {
 
 export function modal({ title, body, actions = [], wide = false, onClose } = {}) {
   const root = document.getElementById('modal-root');
-  const close = () => { mask.remove(); onClose && onClose(); document.removeEventListener('keydown', esc, true); };
-  const esc = e => { if (e.key === 'Escape' && root.lastElementChild === mask) { e.stopPropagation(); close(); } };
+  const opener = document.activeElement;
+  let closed = false;
+  const close = () => {
+    if (closed) return; closed = true;
+    mask.remove(); onClose && onClose(); document.removeEventListener('keydown', esc, true);
+    if (opener && opener.isConnected && opener.focus) opener.focus();  // give focus back to what opened the dialog
+  };
+  const FOCUSABLE = 'button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,a[href],[tabindex="0"]';
+  const esc = e => {
+    if (root.lastElementChild !== mask) return;  // only the top dialog reacts
+    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    if (e.key === 'Tab') {  // keep keyboard focus inside the dialog
+      const items = [...m.querySelectorAll(FOCUSABLE)].filter(x => x.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !m.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !m.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    }
+  };
   const m = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Diálogo' },
     h('div', { class: 'mh' }, h('h3', {}, title || ''), h('button', { class: 'x', title: 'Cerrar', 'aria-label': 'Cerrar', onClick: close }, icon('x'))),
     h('div', { class: 'mb' }, body),
@@ -94,6 +111,12 @@ export function modal({ title, body, actions = [], wide = false, onClose } = {})
   root.append(mask);
   document.addEventListener('keydown', esc, true);
   hydrate(mask);
+  // Initial focus: a field if there is one, else the primary action (callers may already have focused something).
+  setTimeout(() => {
+    if (closed || m.contains(document.activeElement)) return;
+    const target = m.querySelector('.mb input:not([type=hidden]),.mb select,.mb textarea') || m.querySelector('.mf .pri') || m.querySelector(FOCUSABLE);
+    target && target.focus();
+  });
   return { close, el: m };
 }
 
@@ -104,6 +127,14 @@ export function confirmBox(title, text, okLabel = 'Aceptar') {
       actions: [{ label: 'Cancelar', onClick: () => { done = true; res(false); } }, { label: okLabel, primary: true, onClick: () => { done = true; res(true); } }],
       onClose: () => { if (!done) res(false); } });
   });
+}
+
+// Label bound to the first form control inside ctl (screen readers announce it; clicking focuses the control).
+export function labelFor(text, ctl) {
+  const input = ctl && (ctl.matches && ctl.matches('input,select,textarea') ? ctl : ctl.querySelector && ctl.querySelector('input,select,textarea'));
+  const label = h('label', {}, text);
+  if (input) { if (!input.id) input.id = 'f-' + uid(); label.htmlFor = input.id; }
+  return label;
 }
 
 // --- panel de tareas en segundo plano ---

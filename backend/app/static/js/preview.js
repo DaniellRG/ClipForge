@@ -336,7 +336,6 @@ stage.addEventListener('pointerdown', e => {
   if (!c) { select(null); updateSel(); return; }
   select(c.id); updateSel();
   if ((trackById(c.track) || {}).locked) return;
-  snapshot();
   drag = { mode: 'move', id: c.id, x0: e.clientX, y0: e.clientY, cx: c.x, cy: c.y };
   window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
 });
@@ -347,7 +346,6 @@ selbox.addEventListener('pointerdown', e => {
   e.stopPropagation(); e.preventDefault();
   const c = clipById(S.sel); if (!c || (trackById(c.track) || {}).locked) return;
   const r = selbox.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  snapshot();
   drag = { mode: 'resize', k, id: c.id, x0: e.clientX, y0: e.clientY, cx, cy, d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, rw: r.width, rh: r.height,
     c0: { x: c.x, y: c.y, scale: c.scale || 1, sx: c.sx ?? 1, sy: c.sy ?? 1, frame: { w: (c.frame || {}).w ?? 1, h: (c.frame || {}).h ?? 1 }, shape: c.shape ? { ...c.shape } : null } };
   window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
@@ -371,6 +369,7 @@ function stretch(c, d, axis, sign, delta) {
 function onMove(e) {
   if (!drag) return;
   const c = clipById(drag.id); if (!c) return;
+  if (!drag.snapped) { snapshot(); drag.snapped = true; }  // undo entry only once something actually changes
   if (drag.mode === 'move') {
     let x = drag.cx + (e.clientX - drag.x0) / SW, y = drag.cy + (e.clientY - drag.y0) / SH;
     if (Math.abs(x - .5) < .012) x = .5;

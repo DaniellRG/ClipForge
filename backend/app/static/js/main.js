@@ -56,6 +56,7 @@ function bind() {
   $('#btn-save').onclick = () => saveNow().then(() => toast('Proyecto guardado', 'ok'));
   $('#btn-aspect').onclick = openAspect;
   $('#btn-search').onclick = () => openPalette(commands());
+  $('#btn-search').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPalette(commands()); } };
   $('#btn-downloads').onclick = openDownloads; $('#btn-settings').onclick = openSettings; $('#btn-help').onclick = openHelp;
   $('#btn-ai').onclick = () => setTab('ai'); $('#btn-export').onclick = openExport;
   $('#tp-play').onclick = toggle; $('#tp-start').onclick = () => seek(0); $('#tp-end').onclick = () => seek(duration());

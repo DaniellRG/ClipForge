@@ -1,5 +1,5 @@
 import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow } from './store.js';
-import { $, h, icon, hydrate, toast } from './util.js';
+import { $, h, icon, hydrate, toast, labelFor } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
 import { reframe, clearReframe, autoCaptions, removeSilences } from './actions.js';
 import { api } from './api.js';
@@ -21,7 +21,7 @@ function apply(fn) {
   if (!snapped) { snapshot(); snapped = true; }
   fn(c); touch('inspector');
 }
-function row(label, ctl, val) { return h('div', { class: 'f' + (val === undefined ? ' nov' : '') }, h('label', {}, label), ctl, val === undefined ? null : val); }
+function row(label, ctl, val) { return h('div', { class: 'f' + (val === undefined ? ' nov' : '') }, labelFor(label, ctl), ctl, val === undefined ? null : val); }
 export function slider(label, min, max, step, get, set, fmt = v => v.toFixed(2)) {
   const v = h('span', { class: 'v' }, fmt(get()));
   const i = h('input', { type: 'range', min, max, step, value: get(), onInput: e => { const x = +e.target.value; set(x); v.textContent = fmt(x); } });

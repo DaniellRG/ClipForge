@@ -19,6 +19,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / "backend"
 PORT = 8770
@@ -136,6 +138,56 @@ def main():
                 reloaded = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.p.name)"), 10)
             step("reload after conflict shows the newer project", reloaded == "Edited in tab B", f"tab A now {reloaded!r}")
             page_b.close()
+
+            # --- editing UX: a click without dragging must not create an undo step; a drag creates one ---
+            undo_len = "import('/js/store.js').then(m => m.S.undo.length)"
+            box = page.locator("#stage").bounding_box()
+            cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+            before = page.evaluate(undo_len)
+            page.mouse.click(cx, cy)
+            after_click = page.evaluate(undo_len)
+            page.mouse.move(cx, cy); page.mouse.down(); page.mouse.move(cx + 40, cy + 10, steps=4); page.mouse.up()
+            after_drag = page.evaluate(undo_len)
+            step("stage click adds no undo step, drag adds one", after_click == before and after_drag == before + 1,
+                 f"undo {before} → click {after_click} → drag {after_drag}")
+
+            # --- accessibility: keyboard reach, labels, dialog focus ---
+            page.keyboard.press("Escape")
+            add_btn = page.locator(".card button.add").first
+            add_btn.focus()
+            page.wait_for_timeout(250)  # opacity transition
+            shown = lambda sel: page.evaluate(f"getComputedStyle(document.querySelector('{sel}')).opacity") == "1"
+            step("media-card buttons are focusable and appear with keyboard focus",
+                 page.evaluate("document.activeElement === document.querySelector('.card button.add')")
+                 and shown(".card button.add") and shown(".card button.del"))
+            page.focus("#btn-export")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".modal")
+            try:
+                page.wait_for_function("document.querySelector('.modal').contains(document.activeElement)", timeout=2000)
+                focus_inside = True
+            except Exception:
+                focus_inside = False
+            labelled = page.get_by_label("Calidad").count() == 1
+            for _ in range(12):
+                page.keyboard.press("Tab")
+            still_inside = page.evaluate("document.querySelector('.modal').contains(document.activeElement)")
+            page.keyboard.press("Escape")
+            back = page.evaluate("document.activeElement && document.activeElement.id")
+            step("dialog focus: starts inside, Tab stays inside, Escape returns to the opener",
+                 focus_inside and labelled and still_inside and back == "btn-export",
+                 f"inside={focus_inside} label={labelled} trapped={still_inside} back={back!r}")
+
+            # --- AI tab does not refetch suggestions on every selection change ---
+            ai_calls = []
+            page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))
+            page.evaluate("import('/js/library.js').then(m => m.setTab('ai'))")
+            page.wait_for_timeout(500)
+            first_load = len(ai_calls)
+            page.evaluate("import('/js/store.js').then(async m => { const id = m.S.p.clips[0].id; for (let i = 0; i < 5; i++) { m.select(null); m.select(id); await new Promise(r => setTimeout(r, 50)); } })")
+            page.wait_for_timeout(500)
+            step("AI tab fetches suggestions once, not on every selection", first_load == 1 and len(ai_calls) == 1, f"{len(ai_calls)} request(s)")
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- export, then cancel a second export ---
             page.click("#btn-export")
