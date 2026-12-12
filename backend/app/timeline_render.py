@@ -1,5 +1,5 @@
 """Convierte el proyecto (pistas + clips) en un comando FFmpeg y lo renderiza."""
-import math, shutil
+import math, re, shutil
 from pathlib import Path
 from . import faces
 from .config import TEMP
@@ -31,8 +31,9 @@ def project_duration(proj):
 
 
 def _col(h):
-    h = (h or "#000000").lstrip("#")
-    return "0x" + (h if len(h) == 6 else "000000")
+    """Hex colour for FFmpeg filters; anything else falls back to black so project data cannot inject filter syntax."""
+    h = str(h or "#000000").lstrip("#")
+    return "0x" + (h if re.fullmatch(r"[0-9a-fA-F]{6}", h) else "000000")
 
 
 def _atempo(sp):

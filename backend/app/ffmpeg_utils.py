@@ -98,13 +98,21 @@ def probe(path):
 
 def run_ffmpeg(args, duration_s=None, on_progress=None, cwd=None):
     cmd = [require_tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"] + args
+    from .jobs import check_cancelled
     with tempfile.TemporaryFile() as errf:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True, cwd=cwd, creationflags=NOWIN)
-        for line in proc.stdout:
-            m = re.match(r"out_time_(?:us|ms)=(\d+)", line.strip())
-            if m and duration_s and on_progress:
-                on_progress(min(0.99, int(m.group(1)) / 1e6 / duration_s))
-        proc.wait()
+        try:
+            # "-progress pipe:1" prints a line block about twice a second: a natural cancellation checkpoint.
+            for line in proc.stdout:
+                check_cancelled()
+                m = re.match(r"out_time_(?:us|ms)=(\d+)", line.strip())
+                if m and duration_s and on_progress:
+                    on_progress(min(0.99, int(m.group(1)) / 1e6 / duration_s))
+            proc.wait()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
         if proc.returncode != 0:
             errf.seek(0)
             raise RuntimeError("FFmpeg falló: " + errf.read().decode("utf-8", "ignore")[-600:])

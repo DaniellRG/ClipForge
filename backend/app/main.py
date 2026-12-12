@@ -1,12 +1,13 @@
 import json, math, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
+from urllib.parse import urlparse
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
 
 from . import ai, faces, ingest, media, projects
-from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
-from .db import ex, init_db, one, q
+from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
+from .db import ex, ex_count, init_db, one, q
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
-from .jobs import get_job, set_retry_data, start_job
+from .jobs import cancel_job, claim_retry, get_job, set_retry_data, start_job
 from .timeline_render import ASPECTS, render_project
 
 STATIC = Path(__file__).parent / "static"
@@ -79,6 +80,35 @@ def _pub(a):
     a.pop("path", None)
     a.pop("proxy_path", None)
     return a
+
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _hostname(host):
+    host = (host or "").strip().lower()
+    if host.startswith("["):
+        return host[:host.find("]") + 1] if "]" in host else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+@app.before_request
+def guard_local_origin():
+    """The API has no login: only the editor page served from this machine may call it.
+    Blocks DNS rebinding (foreign Host header) and cross-site requests from other web pages."""
+    if _hostname(request.host) not in LOOPBACK_HOSTS:
+        return err("Host no permitido.", 403)
+    if not request.path.startswith("/api/"):
+        return None
+    if request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        return err("Solicitud de otro sitio bloqueada.", 403)
+    origin = request.headers.get("Origin")
+    if origin and request.method not in SAFE_METHODS:
+        parsed = urlparse(origin)
+        if parsed.netloc.lower() != request.host.lower() or _hostname(parsed.netloc) not in LOOPBACK_HOSTS:
+            return err("Solicitud de otro sitio bloqueada.", 403)
+    return None
 
 
 @app.errorhandler(Exception)
@@ -240,8 +270,14 @@ def relink_asset(aid):
         return err(f"Formato no soportado ({ext})")
     dest = IMPORTS / f"relink_{aid}_{uuid.uuid4().hex[:8]}{ext}"
     f.save(dest)
-    jid = start_job("relink", lambda upd: ingest.relink_asset(aid, dest, upd))
-    return jsonify({"job_id": jid})
+
+    def run(upd):
+        try:
+            return ingest.relink_asset(aid, dest, upd)
+        except Exception:
+            dest.unlink(missing_ok=True)  # the uploaded replacement was never adopted
+            raise
+    return jsonify({"job_id": start_job("relink", run)})
 
 
 @app.post("/api/assets/import-path")
@@ -354,9 +390,11 @@ def youtube_clips_ai():
 @app.patch("/api/assets/<int:aid>")
 def patch_asset(aid):
     need_asset(aid)
-    name = (request.json or {}).get("name")
-    if name:
-        ex("UPDATE assets SET name=? WHERE id=?", (name, aid))
+    name = json_object().get("name")
+    if name is not None and (not isinstance(name, str) or len(name) > 240):
+        raise InvalidRequest("El nombre debe ser texto de hasta 240 caracteres.")
+    if name and name.strip():
+        ex("UPDATE assets SET name=? WHERE id=?", (name.strip(), aid))
     return jsonify({"ok": True})
 
 
@@ -372,15 +410,27 @@ def del_asset(aid):
     for t in ("words", "segments", "ai_clips"):
         ex(f"DELETE FROM {t} WHERE asset_id=?", (aid,))
     ex("DELETE FROM assets WHERE id=?", (aid,))
-    if a["source_type"] == "upload":  # solo borramos copias que hizo la app
-        for k in ("path", "proxy_path"):
-            try:
-                if a[k] and Path(a[k]).is_relative_to(STORAGE):
-                    Path(a[k]).unlink(missing_ok=True)
-            except Exception:
-                pass
+    _remove_owned_media(a)
     _clear_asset_cache(aid)
     return jsonify({"ok": True})
+
+
+def _remove_owned_media(asset):
+    """Delete only files the app created: uploads/downloads in IMPORTS and proxies in PROXIES.
+    A file the user imported by path is never touched, even if it is the asset's "proxy" (simple H.264 sources)."""
+    owned = []
+    if asset.get("source_type") in ("upload", "youtube"):
+        owned.append((asset.get("path"), IMPORTS))
+    owned.append((asset.get("proxy_path"), PROXIES))
+    for value, root in owned:
+        if not value:
+            continue
+        try:
+            path = Path(value).resolve()
+            if path.is_relative_to(root.resolve()):
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
 
 
 @app.get("/api/assets/<int:aid>/media")
@@ -406,9 +456,10 @@ def asset_sprite(aid):
     a = need_asset(aid)
     if a["kind"] != "video":
         abort(404)
-    return send_file(media.sprite(a, request.args.get("start", 0, type=float),
-                                  request.args.get("duration", type=float),
-                                  request.args.get("step", type=float)), max_age=3600)
+    def arg(key, default=None):
+        value = request.args.get(key)
+        return default if value is None else request_number(value, key)
+    return send_file(media.sprite(a, arg("start", 0), arg("duration"), arg("step")), max_age=3600)
 
 
 @app.get("/api/assets/<int:aid>/peaks")
@@ -420,11 +471,32 @@ def asset_peaks(aid):
 
 
 # ---------------- IA ----------------
+WHISPER_MODELS = {"tiny", "base", "small", "medium"}
+
+
+def _whisper_model(value):
+    """Only known model names: an arbitrary string would let faster-whisper download any Hugging Face repo or read a local path."""
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or value not in WHISPER_MODELS:
+        raise InvalidRequest("El modelo de transcripción no es compatible.")
+    return value
+
+
+def _whisper_language(value):
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z]{2,3}", value):
+        raise InvalidRequest("El idioma de transcripción no es válido.")
+    return value
+
+
 @app.post("/api/assets/<int:aid>/transcribe")
 def transcribe(aid):
     need_asset(aid)
-    b = request.json or {}
-    jid = start_job("transcribe", lambda upd: ai.transcribe(aid, upd, b.get("language"), b.get("model")))
+    b = json_object()
+    language, model = _whisper_language(b.get("language")), _whisper_model(b.get("model"))
+    jid = start_job("transcribe", lambda upd: ai.transcribe(aid, upd, language, model))
     return jsonify({"job_id": jid})
 
 
@@ -433,8 +505,8 @@ def detect_asset_language(aid):
     a = need_asset(aid)
     if not a["transcribed"]:
         return err("Primero transcribí el audio.")
-    b = request.json or {}
-    jid = start_job("language", lambda upd: ai.detect_language(aid, upd, b.get("model")))
+    model = _whisper_model(json_object().get("model"))
+    jid = start_job("language", lambda upd: ai.detect_language(aid, upd, model))
     return jsonify({"job_id": jid})
 
 
@@ -788,11 +860,30 @@ def projects_list():
     return jsonify(out)
 
 
+def _project_payload(body, required=True):
+    """Validate a project body; returns (name, data). data is None when optional and absent."""
+    data = body.get("data")
+    if data is None and not required:
+        return None, None
+    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list) or not isinstance(data.get("clips"), list):
+        raise InvalidRequest("El proyecto debe incluir las listas de pistas y clips.")
+    name = data.get("name") or body.get("name") or "Proyecto"
+    if not isinstance(name, str):
+        raise InvalidRequest("El nombre del proyecto debe ser texto.")
+    return name, data
+
+
 @app.post("/api/projects")
 def project_new():
-    b = request.json or {}
-    p = b.get("data") or projects.default_project(b.get("name") or "Proyecto sin título", b.get("aspect", "9:16"))
-    pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (p.get("name", "Proyecto"), json.dumps(p)))
+    b = json_object()
+    name, p = _project_payload(b, required=False)
+    if p is None:
+        name = b.get("name") or "Proyecto sin título"
+        aspect = b.get("aspect", "9:16")
+        if not isinstance(name, str) or aspect not in ASPECTS:
+            raise InvalidRequest("El nombre o el formato del proyecto no son válidos.")
+        p = projects.default_project(name, aspect)
+    pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (name, json.dumps(p)))
     return jsonify({"id": pid})
 
 
@@ -801,7 +892,7 @@ def project_get(pid):
     r = one("SELECT * FROM projects WHERE id=?", (pid,))
     if not r:
         return err("Proyecto no encontrado", 404)
-    return jsonify({"id": pid, "name": r["name"], "data": json.loads(r["data"])})
+    return jsonify({"id": pid, "name": r["name"], "data": json.loads(r["data"]), "revision": r["revision"]})
 
 
 @app.put("/api/projects/<int:pid>")
@@ -809,16 +900,25 @@ def project_put(pid):
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return err("El cuerpo debe ser un objeto JSON.", 400)
-    data = body.get("data")
-    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list) or not isinstance(data.get("clips"), list):
-        return err("El proyecto debe incluir las listas de pistas y clips.", 400)
-    name = data.get("name") or body.get("name") or "Proyecto"
-    if not isinstance(name, str):
-        return err("El nombre del proyecto debe ser texto.", 400)
-    if not one("SELECT id FROM projects WHERE id=?", (pid,)):
+    name, data = _project_payload(body)
+    current = one("SELECT revision FROM projects WHERE id=?", (pid,))
+    if not current:
         return err("Proyecto no encontrado", 404)
-    ex("UPDATE projects SET name=?, data=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (name, json.dumps(data), pid))
-    return jsonify({"ok": True})
+    revision = body.get("revision")
+    if revision is None:  # older clients: last write wins, as before
+        ex("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+           (name, json.dumps(data), pid))
+    else:
+        revision = request_integer(revision, "La revisión")
+        changed = ex_count("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP "
+                           "WHERE id=? AND revision=?", (name, json.dumps(data), pid, revision))
+        if not changed:
+            latest = one("SELECT revision FROM projects WHERE id=?", (pid,))
+            if not latest:
+                return err("Proyecto no encontrado", 404)
+            return jsonify({"error": "Este proyecto se guardó desde otra pestaña o ventana. Recargalo para no pisar esos cambios.",
+                            "conflict": True, "revision": latest["revision"]}), 409
+    return jsonify({"ok": True, "revision": one("SELECT revision FROM projects WHERE id=?", (pid,))["revision"]})
 
 
 @app.delete("/api/projects/<int:pid>")
@@ -889,21 +989,38 @@ def retryable_jobs():
 @app.post("/api/jobs/<int:jid>/retry")
 def retry_job(jid):
     job = one("SELECT status,retry_data FROM jobs WHERE id=?", (jid,))
-    if not job or job["status"] not in ("failed", "interrupted") or not job["retry_data"]:
+    if not job:
+        return err("No existe", 404)
+    if job["status"] == "retried":
+        return err("Este trabajo ya se reintentó.", 409)
+    if job["status"] not in ("failed", "interrupted") or not job["retry_data"]:
         return err("Este trabajo no tiene una exportación para reintentar.")
     try:
         retry = json.loads(job["retry_data"])
         if retry.get("kind") == "export":
             pid, proj, opts = retry["project_id"], retry["project"], retry["options"]
-            new_id = start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)
+            fn = lambda upd: _do_export(pid, proj, opts, upd)
         elif retry.get("kind") == "aibatch" and retry.get("options", {}).get("ids"):
             options = retry["options"]
-            new_id = start_job("aibatch", lambda upd: _run_ai_batch(options, upd), retry)
+            fn = lambda upd: _run_ai_batch(options, upd)
         else:
             return err("No puedo reconstruir los datos de este trabajo.")
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, AttributeError):
         return err("Los datos guardados para este trabajo no son válidos.")
-    return jsonify({"job_id": new_id})
+    if not claim_retry(jid):  # a concurrent request already retried it
+        return err("Este trabajo ya se reintentó.", 409)
+    ex("UPDATE jobs SET retry_data=NULL WHERE id=?", (jid,))  # the new job carries the payload now
+    return jsonify({"job_id": start_job(retry["kind"], fn, retry)})
+
+
+@app.post("/api/jobs/<int:jid>/cancel")
+def cancel_job_route(jid):
+    state = cancel_job(jid)
+    if state is None:
+        return err("No existe", 404)
+    if state == "finished":
+        return err("Este trabajo ya terminó.", 409)
+    return jsonify({"ok": True, "state": state})
 
 
 @app.get("/api/exports")

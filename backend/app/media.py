@@ -1,7 +1,17 @@
 """Utilidades de medios: miniaturas, sprite de la línea de tiempo, ondas de audio, escenas."""
-import re, subprocess, math
+import re, subprocess, math, uuid
 from .config import CACHE, THUMBS
 from .ffmpeg_utils import NOWIN, run_ffmpeg, check_ffmpeg_result, require_tool
+
+
+def _render_cached(out, args):
+    """Render to a temporary name and publish atomically, so a failed FFmpeg run never leaves a cached broken image."""
+    tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:8]}.tmp{out.suffix}")
+    try:
+        run_ffmpeg(args + [str(tmp)])
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def thumb(asset, at_s=None):
@@ -12,7 +22,7 @@ def thumb(asset, at_s=None):
     if asset["kind"] == "audio":
         return None
     t = at_s if at_s is not None else min(1.0, (asset["duration_ms"] or 0) / 2000)
-    run_ffmpeg(["-ss", f"{t:.2f}", "-i", src, "-frames:v", "1", "-vf", "scale=320:-2", str(out)])
+    _render_cached(out, ["-ss", f"{t:.2f}", "-i", src, "-frames:v", "1", "-vf", "scale=320:-2"])
     return out
 
 
@@ -36,9 +46,9 @@ def sprite(asset, start_s=0, duration_s=None, step_s=None):
         return out
     n = math.ceil(duration_s / step_s)
     src = asset["path"]
-    run_ffmpeg(["-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", src, "-an", "-vf",
-                f"fps=1/{step_s:.3f},scale=192:108:force_original_aspect_ratio=increase,crop=192:108,tile={n}x1",
-                "-frames:v", "1", "-q:v", "5", str(out)])
+    _render_cached(out, ["-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", src, "-an", "-vf",
+                         f"fps=1/{step_s:.3f},scale=192:108:force_original_aspect_ratio=increase,crop=192:108,tile={n}x1",
+                         "-frames:v", "1", "-q:v", "5"])
     return out
 
 
@@ -62,7 +72,9 @@ def peaks(asset, per_sec=20):
         m = np.minimum(1.0, m * 1.6)
         data = {"per_sec": per_sec, "peaks": [int(round(float(x) * 99)) for x in m]}
     txt = json.dumps(data)
-    out.write_text(txt)
+    tmp = out.with_name(f".{out.name}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(txt)
+    tmp.replace(out)
     return txt
 
 

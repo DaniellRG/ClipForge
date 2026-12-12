@@ -49,6 +49,11 @@ def init_db():
         job_columns = {row[1] for row in c.execute("PRAGMA table_info(jobs)")}
         if "retry_data" not in job_columns:
             c.execute("ALTER TABLE jobs ADD COLUMN retry_data TEXT")
+        project_columns = {row[1] for row in c.execute("PRAGMA table_info(projects)")}
+        if "revision" not in project_columns:
+            c.execute("ALTER TABLE projects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+        # Retry payloads are only useful while a job can still be retried.
+        c.execute("UPDATE jobs SET retry_data=NULL WHERE status NOT IN ('failed','interrupted','queued','running')")
         c.execute("UPDATE jobs SET status='interrupted',message='Interrumpido al cerrar la aplicación' WHERE status IN ('queued','running')")
         c.commit()
 
@@ -70,6 +75,14 @@ def ex(sql, args=()):
         cur = c.execute(sql, args)
         c.commit()
         return cur.lastrowid
+
+
+def ex_count(sql, args=()):
+    """Execute a write and return how many rows it changed (for compare-and-set updates)."""
+    with closing(_conn()) as c:
+        cur = c.execute(sql, args)
+        c.commit()
+        return cur.rowcount
 
 
 def replace_transcription(asset_id, segments, words, detected_language):
