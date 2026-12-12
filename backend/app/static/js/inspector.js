@@ -1,0 +1,207 @@
+import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow } from './store.js';
+import { $, h, icon, hydrate, toast } from './util.js';
+import { cropDialog, openHooks } from './dialogs.js';
+import { reframe, clearReframe, autoCaptions, removeSilences } from './actions.js';
+import { api } from './api.js';
+
+const root = $('#inspector');
+export const FONTS = ['Arial', 'Arial Black', 'Impact', 'Segoe UI', 'Segoe UI Black', 'Bahnschrift', 'Comic Sans MS', 'Georgia', 'Times New Roman', 'Verdana', 'Trebuchet MS', 'Tahoma', 'Courier New', 'Segoe Print'];
+export const LOOKS = {
+  none: { n: 'Original', fx: {} }, vivid: { n: 'Vivo', fx: { sat: 1.4, contrast: 1.1 } }, warm: { n: 'Cálido', fx: { warm: .6, sat: 1.1 } },
+  cool: { n: 'Frío', fx: { warm: -.6 } }, bw: { n: 'Blanco y negro', fx: { gray: 1, contrast: 1.15 } }, cine: { n: 'Cine', fx: { contrast: 1.2, sat: .85, bright: -.04, vignette: 1 } },
+  dark: { n: 'Oscuro', fx: { bright: -.15, contrast: 1.2 } }, soft: { n: 'Suave', fx: { blur: .25, bright: .04, sat: 1.1 } }, pop: { n: 'Pop', fx: { sat: 1.7, contrast: 1.15, bright: .03 } },
+};
+let tab = {}, snapped = false;
+const reset = () => { snapped = false; };
+document.addEventListener('change', reset, true); document.addEventListener('pointerup', () => setTimeout(reset, 0), true);
+
+// ---------- helpers de campos ----------
+function apply(fn) {
+  const c = selClip(); if (!c) return;
+  if (!snapped) { snapshot(); snapped = true; }
+  fn(c); touch('inspector');
+}
+function row(label, ctl, val) { return h('div', { class: 'f' + (val === undefined ? ' nov' : '') }, h('label', {}, label), ctl, val === undefined ? null : val); }
+export function slider(label, min, max, step, get, set, fmt = v => v.toFixed(2)) {
+  const v = h('span', { class: 'v' }, fmt(get()));
+  const i = h('input', { type: 'range', min, max, step, value: get(), onInput: e => { const x = +e.target.value; set(x); v.textContent = fmt(x); } });
+  i.addEventListener('dblclick', () => { }); return row(label, i, v);
+}
+export function toggle(label, get, set) {
+  const t = h('div', { class: 'tog' + (get() ? ' on' : ''), onClick: () => { const n = !t.classList.contains('on'); t.classList.toggle('on', n); set(n); } });
+  return row(label, h('div', { class: 'sw' }, t));
+}
+export function color(label, get, set) { return row(label, h('input', { type: 'color', value: get() || '#ffffff', onInput: e => set(e.target.value) })); }
+export function select(label, opts, get, set) {
+  return row(label, h('select', { onChange: e => set(e.target.value) }, opts.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: String(v) === String(get()) }, l); })));
+}
+const pct = v => Math.round(v * 100) + '%';
+const chips = (items, active, fn) => h('div', { class: 'seg', style: { marginBottom: '10px' } }, items.map(([v, l]) => h('button', { class: 'chip' + (String(active) === String(v) ? ' on' : ''), onClick: () => fn(v) }, l)));
+
+// ---------- estilo global de subtítulos (se reutiliza en la biblioteca) ----------
+export function captionControls(rerender) {
+  const cs = () => S.p.captionStyle;
+  const set = (k, v) => { change(p => { p.captionStyle[k] = v; p.captionStyle.preset = 'custom'; }, { snap: !snapped, src: 'inspector' }); snapped = true; };
+  const box = h('div', {});
+  const presets = (S.presets && S.presets.caption) || {};
+  box.append(h('div', { class: 'seg', style: { marginBottom: '12px' } }, Object.entries(presets).map(([k, p]) =>
+    h('button', { class: 'chip' + (cs().preset === k ? ' on' : ''), onClick: () => { change(pp => { const size = pp.captionStyle.size; pp.captionStyle = { ...p, preset: k, word: true, keywords: true, size }; delete pp.captionStyle.label; }); rerender && rerender(); } }, p.label))));
+  box.append(
+    select('Fuente', FONTS, () => cs().font, v => set('font', v)),
+    slider('Tamaño', .02, .1, .001, () => cs().size ?? .045, v => set('size', v), v => (v * 100).toFixed(1)),
+    color('Texto', () => cs().base, v => set('base', v)), color('Palabra activa', () => cs().hl || '#ffe14a', v => set('hl', v)),
+    color('Palabras clave', () => cs().key || '#7cff6b', v => set('key', v)), color('Contorno', () => cs().out, v => set('out', v)),
+    slider('Grosor borde', 0, .25, .005, () => cs().ow ?? .08, v => set('ow', v)),
+    toggle('Resaltar palabra', () => cs().word !== false, v => set('word', v)), toggle('Resaltar claves', () => cs().keywords !== false, v => set('keywords', v)),
+    toggle('MAYÚSCULAS', () => !!cs().upper, v => set('upper', v)), toggle('Caja de fondo', () => !!cs().box, v => set('box', v)), toggle('Animación pop', () => !!cs().anim, v => set('anim', v)));
+  box.append(h('button', { class: 'btn sm mt', onClick: async () => {
+    const name = prompt('Nombre para este estilo de subtítulos');
+    if (!name || !name.trim()) return;
+    const brandName = prompt('Marca de texto opcional para tus clips (dejalo vacío si no querés agregar una)', '');
+    try {
+      const style = { ...cs(), ...(brandName && brandName.trim() ? { brand: { text: brandName.trim(), color: '#FFFFFF' } } : {}) };
+      await api('/api/caption-styles', { method: 'POST', body: { name: name.trim(), style } });
+      S.presets = await api('/api/presets');
+      toast('Estilo guardado y disponible para tus tandas.', 'ok');
+      rerender && rerender();
+    } catch (e) { toast(e.message, 'err'); }
+  } }, 'Guardar estilo reutilizable'));
+  return box;
+}
+
+// ---------- secciones ----------
+function positionRows(c) {
+  return [slider('Posición X', 0, 1, .005, () => c.x, v => apply(k => { k.x = v; }), pct), slider('Posición Y', 0, 1, .005, () => c.y, v => apply(k => { k.y = v; }), pct),
+    slider('Escala', .1, 4, .01, () => c.scale || 1, v => apply(k => { k.scale = v; }), v => v.toFixed(2) + '×'), slider('Rotación', -180, 180, 1, () => c.rot || 0, v => apply(k => { k.rot = v; }), v => Math.round(v) + '°'),
+    slider('Opacidad', 0, 1, .01, () => c.opacity ?? 1, v => apply(k => { k.opacity = v; }), pct), ...stretchRows(c)];
+}
+function stretchRows(c) {
+  if (c.type === 'video' || c.type === 'image') {
+    const fr = k => (c.frame && c.frame[k]) ?? 1;
+    const set = (k, v) => apply(x => { x.frame = { w: fr('w'), h: fr('h'), ...(x.frame || {}) }; x.frame[k] = v; });
+    return [slider('Ancho del marco', .05, 3, .01, () => fr('w'), v => set('w', v), pct), slider('Alto del marco', .05, 3, .01, () => fr('h'), v => set('h', v), pct)];
+  }
+  if (c.type === 'text' || c.type === 'caption')
+    return [slider('Estirar ancho', .2, 4, .01, () => c.sx ?? 1, v => apply(k => { k.sx = v; }), v => v.toFixed(2) + '×'), slider('Estirar alto', .2, 4, .01, () => c.sy ?? 1, v => apply(k => { k.sy = v; }), v => v.toFixed(2) + '×')];
+  return [];
+}
+function fadeRows(c) {
+  return [slider('Entrada', 0, 2, .05, () => c.fadeIn || 0, v => apply(k => { k.fadeIn = v; }), v => v.toFixed(1) + 's'), slider('Salida', 0, 2, .05, () => c.fadeOut || 0, v => apply(k => { k.fadeOut = v; }), v => v.toFixed(1) + 's')];
+}
+function tabVideo(c) {
+  const a = assetById(c.asset), box = h('div', {});
+  box.append(chips([['fill', 'Llenar'], ['fit', 'Ajustar']], c.fit, v => { change(() => { c.fit = v; }); }),
+    ...positionRows(c), h('div', { class: 'sec' }, h('h4', {}, 'Recorte y encuadre')));
+  const [W, H] = canvasDims(), fr = c.frame || {};
+  box.append(h('div', { class: 'seg' },
+    h('button', { class: 'btn sm', onClick: async () => { try { const r = await cropDialog(a, c.in + (Math.max(0, S.t - c.start)) * (c.speed || 1), (W * (fr.w ?? 1)) / (H * (fr.h ?? 1)), 'Elegí la zona que se verá'); change(() => { c.crop = r; c.keys = null; }); } catch (e) { /* cancelado */ } } }, icon('crop'), 'Recortar…'),
+    c.crop ? h('button', { class: 'btn sm', onClick: () => change(() => { c.crop = null; }) }, 'Quitar recorte') : null,
+    c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => reframe('follow', c) }, icon('sparkle'), c.keys ? 'Repetir reencuadre IA' : 'Reencuadre IA') : null,
+    c.keys ? h('button', { class: 'btn sm', onClick: () => clearReframe(c) }, 'Quitar reencuadre') : null));
+  if (c.keys) box.append(h('p', { class: 'hint mt' }, '✓ Reencuadre automático activo: la cámara virtual sigue a la persona.'));
+  if (c.type === 'video') {
+    const chromaSet = (key, value) => apply(x => {
+      x.chroma = { enabled: false, color: '#00ff00', similarity: .12, blend: .08, ...(x.chroma || {}), [key]: value };
+    });
+    box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fondo verde')),
+      toggle('Quitar fondo verde', () => !!c.chroma?.enabled, v => chromaSet('enabled', v)),
+      color('Color a quitar', () => c.chroma?.color || '#00ff00', v => chromaSet('color', v)),
+      slider('Tolerancia', .01, .5, .005, () => c.chroma?.similarity ?? .12, v => chromaSet('similarity', v), v => v.toFixed(2)),
+      slider('Suavidad del borde', 0, .5, .005, () => c.chroma?.blend ?? .08, v => chromaSet('blend', v), v => v.toFixed(2)),
+      h('p', { class: 'hint' }, 'El verde se vuelve transparente y deja ver las pistas inferiores. Ajusta la tolerancia para limpiar el fondo y la suavidad para los bordes.'));
+  }
+  box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), ...fadeRows(c),
+    h('button', { class: 'btn sm mt', onClick: () => change(() => { Object.assign(c, { x: .5, y: .5, scale: 1, rot: 0, opacity: 1, crop: null, keys: null, frame: null, sx: 1, sy: 1, fadeIn: 0, fadeOut: 0 }); }) }, 'Restablecer transformación'));
+  return box;
+}
+function tabSpeed(c) {
+  const set = v => apply(k => { const oldDur = k.dur, span = srcSpan(k); k.speed = v; k.dur = Math.max(.1, span / v); if (k.volKeys && oldDur > 0) k.volKeys = k.volKeys.map(([t, level]) => [t * k.dur / oldDur, level]); });
+  const box = h('div', {}, slider('Velocidad', .25, 4, .05, () => c.speed || 1, set, v => v.toFixed(2) + '×'),
+    h('div', { class: 'seg' }, [.5, .75, 1, 1.25, 1.5, 2, 3].map(v => h('button', { class: 'chip' + ((c.speed || 1) === v ? ' on' : ''), onClick: () => { change(() => { const span = srcSpan(c); c.speed = v; c.dur = Math.max(.1, span / v); }); } }, v + '×'))),
+    h('p', { class: 'hint mt' }, 'La duración del clip se ajusta sola. El audio también cambia de velocidad.'));
+  return box;
+}
+function tabLook(c) {
+  c.fx = c.fx || {};
+  const f = c.fx, set = (k, v) => apply(x => { x.fx = { ...x.fx, [k]: v }; });
+  return h('div', {}, h('div', { class: 'seg', style: { marginBottom: '12px' } }, Object.entries(LOOKS).map(([k, l]) => h('button', { class: 'chip', onClick: () => change(() => { c.fx = { ...l.fx }; }) }, l.n))),
+    slider('Brillo', -.5, .5, .01, () => f.bright || 0, v => set('bright', v), v => v.toFixed(2)), slider('Contraste', .4, 2, .01, () => f.contrast ?? 1, v => set('contrast', v)),
+    slider('Saturación', 0, 2.5, .01, () => f.sat ?? 1, v => set('sat', v)), slider('Temperatura', -1, 1, .01, () => f.warm || 0, v => set('warm', v)),
+    slider('Desenfoque', 0, 4, .05, () => f.blur || 0, v => set('blur', v)), toggle('Blanco y negro', () => !!f.gray, v => set('gray', v ? 1 : 0)),
+    toggle('Viñeta (solo al exportar)', () => !!f.vignette, v => set('vignette', v ? 1 : 0)));
+}
+function tabAudio(c) {
+  return h('div', {}, slider('Volumen', 0, 2, .01, () => c.vol ?? 1, v => apply(k => { k.vol = v; }), pct),
+    h('button', { class: 'btn sm mt', onClick: () => change(() => {
+      const t = Math.max(0, Math.min(c.dur, S.t - c.start));
+      const keys = (c.volKeys || []).map(k => [...k]);
+      const valueAt = time => {
+        if (!keys.length) return c.vol ?? 1;
+        const sorted = [...keys].sort((a, b) => a[0] - b[0]);
+        const right = sorted.findIndex(k => k[0] >= time);
+        if (right < 0) return sorted.at(-1)[1];
+        if (right === 0) return sorted[0][1];
+        const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
+        return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
+      };
+      if (!keys.length) keys.push([0, c.vol ?? 1], [c.dur, c.vol ?? 1]);
+      const existing = keys.findIndex(k => Math.abs(k[0] - t) < .03);
+      if (existing >= 0) keys[existing] = [t, valueAt(t)]; else keys.push([t, valueAt(t)]);
+      c.volKeys = keys.sort((a, b) => a[0] - b[0]);
+    }) }, 'Agregar punto en el cursor'),
+    toggle('Silenciar este clip', () => !!c.mute, v => apply(k => { k.mute = v; })),
+    ...(c.type === 'audio' ? [...fadeRows(c), toggle('Bajar durante la voz', () => !!c.duck, v => apply(k => { k.duck = v; }))] : []),
+    h('p', { class: 'hint' }, 'Arrastrá los puntos de la línea de volumen para automatizarlo. En la exportación, “Bajar durante la voz” usa el audio de los otros clips como referencia. Máximo en vista previa: 100%.'),
+    c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeSilences(c) }, icon('sparkle'), 'Quitar silencios') : null);
+}
+function tabText(c) {
+  const t = c.text, set = (k, v) => apply(x => { x.text[k] = v; });
+  return h('div', {}, h('textarea', { onInput: e => set('content', e.target.value) }, t.content), h('div', { style: { height: '10px' } }),
+    select('Fuente', FONTS, () => t.font, v => set('font', v)), slider('Tamaño', .02, .2, .002, () => t.size, v => set('size', v), v => (v * 100).toFixed(1)),
+    color('Color', () => t.color, v => set('color', v)), toggle('Negrita', () => t.bold !== false, v => set('bold', v)), toggle('Cursiva', () => !!t.italic, v => set('italic', v)), toggle('MAYÚSCULAS', () => !!t.upper, v => set('upper', v)),
+    color('Contorno', () => t.stroke || '#000000', v => set('stroke', v)), slider('Grosor', 0, .25, .005, () => t.strokeW || 0, v => set('strokeW', v)),
+    color('Fondo', () => t.bg || '#000000', v => set('bg', v)), slider('Op. fondo', 0, 1, .01, () => t.bgOpacity || 0, v => set('bgOpacity', v), pct),
+    slider('Sombra', 0, .15, .005, () => t.shadow || 0, v => set('shadow', v)), select('Animación', [['none', 'Ninguna'], ['pop', 'Pop'], ['fade', 'Aparecer']], () => t.anim || 'none', v => set('anim', v)));
+}
+function tabCaption(c) {
+  const ta = h('textarea', { onChange: e => {
+    const words = e.target.value.trim().split(/\s+/).filter(Boolean), old = c.caption.words;
+    change(() => { c.caption.words = words.map((w, i) => words.length === old.length ? [w, old[i][1], old[i][2]] : [w, +(i * c.dur / words.length).toFixed(3), +((i + 1) * c.dur / words.length).toFixed(3)]); });
+  } }, c.caption.words.map(w => w[0]).join(' '));
+  return h('div', {}, h('p', { class: 'hint' }, 'Corregí el texto de esta línea. El estilo (colores, fuente) se cambia en la pestaña Estilo y vale para todos.'), ta, h('div', { style: { height: '10px' } }), ...positionRows(c).slice(0, 3));
+}
+function tabShape(c) {
+  const s = c.shape, set = (k, v) => apply(x => { x.shape[k] = v; });
+  return h('div', {}, color('Color', () => s.color, v => set('color', v)), slider('Ancho', .02, 1, .005, () => s.w, v => set('w', v), pct), slider('Alto', .005, 1, .005, () => s.h, v => set('h', v), pct), ...positionRows(c).slice(0, 2), slider('Opacidad', 0, 1, .01, () => c.opacity ?? 1, v => apply(k => { k.opacity = v; }), pct));
+}
+
+// ---------- panel principal ----------
+function projectPanel() {
+  const p = S.p;
+  return h('div', { class: 'pb' }, h('div', { class: 'empty', style: { height: 'auto', padding: '10px 0 22px' } }, h('div', { class: 'ico' }, icon('film2')), h('h3', {}, 'Aquí está vacío'), h('span', { class: 'small' }, 'Seleccioná un clip en la línea de tiempo para editarlo'),
+    h('div', { class: 'seg', style: { justifyContent: 'center' } }, [['subs', 'Captions'], ['ai', 'IA'], ['fx', 'Look'], ['text', 'Texto'], ['tpl', 'Fondo']].map(([k, l]) => h('button', { class: 'chip', onClick: () => emit('goto-tab', { tab: k }) }, l)))),
+    h('div', { class: 'sec' }, h('h4', {}, 'Proyecto')),
+    row('Nombre', h('input', { type: 'text', value: p.name || '', onChange: e => change(x => { x.name = e.target.value; }) })),
+    select('Formato', Object.keys(ASPECTS), () => p.aspect, v => change(x => { x.aspect = v; })), color('Fondo', () => p.bg, v => { p.bg = v; touch('inspector'); }),
+    select('FPS', [24, 30, 60], () => p.fps, v => change(x => { x.fps = +v; })));
+}
+const TABS = {
+  video: [['video', 'Vídeo'], ['speed', 'Velocidad'], ['look', 'Look'], ['audio', 'Audio']], image: [['video', 'Imagen'], ['look', 'Look']], audio: [['audio', 'Audio'], ['speed', 'Velocidad']],
+  text: [['text', 'Texto'], ['pos', 'Posición']], caption: [['cap', 'Línea'], ['style', 'Estilo']], shape: [['shape', 'Forma']],
+};
+export function renderInspector() {
+  root.replaceChildren();
+  if (!S.p) return;
+  const c = selClip();
+  if (!c) { root.append(projectPanel()); hydrate(root); return; }
+  const tabs = TABS[c.type], cur = (tab[c.type] && tabs.some(t => t[0] === tab[c.type])) ? tab[c.type] : tabs[0][0];
+  const body = h('div', { class: 'pb' });
+  const fn = { video: tabVideo, speed: tabSpeed, look: tabLook, audio: tabAudio, text: tabText, pos: x => h('div', {}, ...positionRows(x)), cap: tabCaption, style: () => captionControls(renderInspector), shape: tabShape }[cur];
+  body.append(fn(c));
+  root.append(h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: k === cur ? 'on' : '', onClick: () => { tab[c.type] = k; renderInspector(); } }, l))), body);
+  hydrate(root);
+}
+on('select', renderInspector);
+on('assets', () => { if (selClip()) renderInspector(); });
+on('inspect-refresh', renderInspector);
+on('project', d => { if (d.src !== 'inspector' && d.src !== 'timeline' && d.src !== 'preview') renderInspector(); else if (d.src === 'timeline' && selClip()) { /* sin reconstruir mientras se arrastra */ } });

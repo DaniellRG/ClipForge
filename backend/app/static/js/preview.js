@@ -1,0 +1,396 @@
+import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
+import { $, clamp, h, toast } from './util.js';
+
+const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
+stage.append(h('div', { class: 'guides' }));
+let SW = 100, SH = 100, lastAspect = null;
+const nodes = new Map();
+let warnedNoWebGL = false;
+
+export function fit() {
+  if (!S.p) return;
+  const [cw, ch] = canvasDims();
+  const r = wrap.getBoundingClientRect();
+  const s = Math.min((r.width - 28) / cw, (r.height - 28) / ch);
+  SW = Math.max(60, Math.floor(cw * s)); SH = Math.max(60, Math.floor(ch * s));
+  stage.style.width = SW + 'px'; stage.style.height = SH + 'px';
+  lastAspect = S.p.aspect;
+  render();
+}
+new ResizeObserver(() => fit()).observe(wrap);
+
+// ---------- helpers de estilo ----------
+const hexToRgb = hx => { hx = (hx || '#000000').replace('#', ''); if (hx.length === 3) hx = hx.split('').map(x => x + x).join(''); return [parseInt(hx.slice(0, 2), 16) || 0, parseInt(hx.slice(2, 4), 16) || 0, parseInt(hx.slice(4, 6), 16) || 0]; };
+const rgba = (hx, a) => { const [r, g, b] = hexToRgb(hx); return `rgba(${r},${g},${b},${a})`; };
+const KEYWORDS = new Set(['nunca', 'siempre', 'error', 'errores', 'secreto', 'gratis', 'increíble', 'importante', 'dinero', 'clave', 'truco', 'mejor', 'peor', 'cuidado', 'ojo', 'never', 'always', 'secret', 'free', 'mistake', 'best', 'worst', 'money', 'important']);
+const isKey = w => /\d/.test(w) || KEYWORDS.has(w.toLowerCase().replace(/\W/g, '')) || (w.length > 3 && w === w.toUpperCase() && /[A-ZÁÉÍÓÚÑ]/.test(w));
+
+export function cssFilter(fx = {}) {
+  const f = [];
+  const k = SH / 1080; // desenfoque relativo
+  if (fx.bright) f.push(`brightness(${1 + fx.bright})`);
+  if (fx.contrast != null && fx.contrast !== 1) f.push(`contrast(${fx.contrast})`);
+  if (fx.sat != null && fx.sat !== 1) f.push(`saturate(${fx.sat})`);
+  if (fx.gray) f.push('grayscale(1)');
+  if (fx.warm > 0) f.push(`sepia(${(fx.warm * .45).toFixed(2)}) saturate(1.1)`);
+  if (fx.warm < 0) f.push(`hue-rotate(${(fx.warm * 25).toFixed(0)}deg)`);
+  if (fx.blur) f.push(`blur(${(fx.blur / 100 * SH).toFixed(1)}px)`);
+  return f.join(' ') || 'none';
+}
+function keyAt(keys, t) {
+  if (!keys || !keys.length) return .5;
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) { const [t0, x0] = keys[i - 1], [t1, x1] = keys[i]; return t1 > t0 ? x0 + (x1 - x0) * (t - t0) / (t1 - t0) : x1; }
+  return keys[keys.length - 1][1];
+}
+const fadeGain = (c, t) => {
+  let f = 1;
+  if (c.fadeIn > 0) f = Math.min(f, (t - c.start) / c.fadeIn);
+  if (c.fadeOut > 0) f = Math.min(f, (endOf(c) - t) / c.fadeOut);
+  return clamp(f, 0, 1);
+};
+const volumeGain = (c, t) => c.volKeys && c.volKeys.length ? volumeAt(c.volKeys, t - c.start, c.vol ?? 1) : (c.vol ?? 1);
+
+// ---------- nodos ----------
+function create(c) {
+  let el, media = null;
+  if (c.type === 'video') {
+    el = h('div', { class: 'lyr media-frame' });
+    media = h('video', { class: 'media-content', playsInline: true, preload: 'auto', src: `/api/assets/${c.asset}/media` });
+    el.append(media);
+  }
+  else if (c.type === 'image') {
+    el = h('div', { class: 'lyr media-frame' });
+    const img = h('img', { class: 'media-content', src: `/api/assets/${c.asset}/thumb` });
+    img.draggable = false; el.append(img);
+  }
+  else if (c.type === 'audio') { el = new Audio(); el.preload = 'auto'; el.src = `/api/assets/${c.asset}/media`; media = el; }
+  else if (c.type === 'shape') { el = h('div', { class: 'lyr' }); }
+  else { el = h('div', { class: 'txt' }); }
+  if (c.type !== 'audio') stage.append(el);
+  const n = { el, media, key: '', keyer: null };
+  if (media && c.type === 'video') {
+    media.addEventListener('seeked', () => { if (n.keyer && !n.keyer.unavailable) drawKeyer(n, n.keyer.clip); });
+    media.addEventListener('loadeddata', () => { if (n.keyer && !n.keyer.unavailable) { drawKeyer(n, n.keyer.clip); render(); } });
+  }
+  return n;
+}
+function destroy(n) {
+  if (n.media) { n.media.pause(); n.media.removeAttribute('src'); n.media.load && n.media.load(); }
+  if (n.keyer && !n.keyer.unavailable) {
+    const k = n.keyer;
+    k.gl.deleteTexture(k.texture); k.gl.deleteBuffer(k.positions); k.gl.deleteBuffer(k.uvs); k.gl.deleteProgram(k.program);
+    k.canvas.remove();
+  }
+  if (n.el.remove) n.el.remove();
+}
+
+function createKeyer(n) {
+  if (n.keyer) return n.keyer.unavailable ? null : n.keyer;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'media-content chroma-content';
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false }) ||
+    canvas.getContext('experimental-webgl', { alpha: true, premultipliedAlpha: false, antialias: false });
+  if (!gl) {
+    n.keyer = { unavailable: true };
+    if (!warnedNoWebGL) { toast('La vista previa de chroma key requiere WebGL. El efecto sí se aplicará al exportar.', 'err'); warnedNoWebGL = true; }
+    return null;
+  }
+  const compile = (type, source) => {
+    const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) { const err = gl.getShaderInfoLog(shader); gl.deleteShader(shader); throw new Error(err || 'No se pudo preparar el chroma key.'); }
+    return shader;
+  };
+  try {
+    const vs = compile(gl.VERTEX_SHADER, 'attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; void main(){ gl_Position=vec4(a_pos,0.0,1.0); v_uv=a_uv; }');
+    const fs = compile(gl.FRAGMENT_SHADER,
+      'precision mediump float; uniform sampler2D u_video; uniform vec3 u_key; uniform float u_similarity; uniform float u_blend; varying vec2 v_uv;'
+      + 'vec2 uv(vec3 c){ return vec2(-0.14713*c.r-0.28886*c.g+0.436*c.b, 0.615*c.r-0.51499*c.g-0.10001*c.b); }'
+      + 'void main(){ vec4 s=texture2D(u_video,v_uv); float d=distance(uv(s.rgb),uv(u_key)); float a=smoothstep(u_similarity,u_similarity+max(u_blend,0.0001),d); gl_FragColor=vec4(s.rgb,s.a*a); }');
+    const program = gl.createProgram(); gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
+    gl.deleteShader(vs); gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'No se pudo preparar el chroma key.');
+    const positions = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, positions);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    const uvs = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, uvs);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,1, 1,1]), gl.STATIC_DRAW);
+    const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const keyer = { canvas, gl, program, texture, positions, uvs,
+      posLoc: gl.getAttribLocation(program, 'a_pos'), uvLoc: gl.getAttribLocation(program, 'a_uv'),
+      videoLoc: gl.getUniformLocation(program, 'u_video'), keyLoc: gl.getUniformLocation(program, 'u_key'),
+      similarityLoc: gl.getUniformLocation(program, 'u_similarity'), blendLoc: gl.getUniformLocation(program, 'u_blend'), clip: null };
+    n.el.append(canvas); n.keyer = keyer;
+    return keyer;
+  } catch (e) {
+    n.keyer = { unavailable: true };
+    if (!warnedNoWebGL) { toast('No se pudo preparar la vista previa del chroma key. El efecto sí se aplicará al exportar.', 'err'); warnedNoWebGL = true; }
+    return null;
+  }
+}
+
+function drawKeyer(n, c) {
+  const k = n.keyer, v = n.media;
+  if (!k || k.unavailable || !c || !v || v.readyState < 2) return;
+  const gl = k.gl, w = v.videoWidth, h = v.videoHeight;
+  if (!w || !h) return;
+  if (k.canvas.width !== w || k.canvas.height !== h) { k.canvas.width = w; k.canvas.height = h; }
+  const color = /^#[\da-f]{6}$/i.test(c.chroma?.color || '') ? c.chroma.color : '#00ff00';
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
+  gl.viewport(0, 0, w, h); gl.useProgram(k.program); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindBuffer(gl.ARRAY_BUFFER, k.positions); gl.enableVertexAttribArray(k.posLoc); gl.vertexAttribPointer(k.posLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, k.uvs); gl.enableVertexAttribArray(k.uvLoc); gl.vertexAttribPointer(k.uvLoc, 2, gl.FLOAT, false, 0, 0);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, k.texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v); }
+  catch (e) { return; }
+  gl.uniform1i(k.videoLoc, 0); gl.uniform3f(k.keyLoc, ...rgb);
+  gl.uniform1f(k.similarityLoc, clamp(Number(c.chroma?.similarity ?? .12), .00001, 1));
+  gl.uniform1f(k.blendLoc, clamp(Number(c.chroma?.blend ?? .08), 0, 1));
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function syncMedia(n, c, tr, t, active) {
+  const m = n.media, sp = clamp(c.speed || 1, .1, 8);
+  const want = c.in + clamp(t - c.start, 0, c.dur) * sp;
+  try {
+    m.playbackRate = sp;
+    m.muted = !!(tr.muted || tr.hidden || c.mute);
+    m.volume = clamp(volumeGain(c, t) * fadeGain(c, t), 0, 1);
+    if (active && S.playing) {
+      if (m.paused) m.play().catch(() => {});
+      if (Math.abs(m.currentTime - want) > .35) m.currentTime = want;
+    } else {
+      if (!m.paused) m.pause();
+      const target = active ? want : (t < c.start ? c.in : c.in + srcSpan(c));
+      if (Math.abs(m.currentTime - target) > .04) m.currentTime = target;
+    }
+  } catch (e) { /* medio aún no listo */ }
+}
+
+function updateVisual(n, c, tr, t, active, z) {
+  const el = n.el, fr = c.frame || {};
+  const bw = SW * (fr.w ?? 1), bh = SH * (fr.h ?? 1);
+  el.style.display = active && !tr.hidden ? 'block' : 'none';
+  el.style.zIndex = z;
+  el.style.width = bw + 'px'; el.style.height = bh + 'px';
+  el.style.left = (c.x * SW - bw / 2) + 'px'; el.style.top = (c.y * SH - bh / 2) + 'px';
+  el.style.transform = `rotate(${c.rot || 0}deg) scale(${c.scale || 1})`;
+  el.style.opacity = (c.opacity ?? 1) * fadeGain(c, t);
+  el.style.filter = cssFilter(c.fx);
+  const a = assetById(c.asset);
+  const video = n.media && c.type === 'video' ? n.media : null;
+  const wantChroma = c.type === 'video' && !!c.chroma?.enabled;
+  const keyer = wantChroma ? createKeyer(n) : null;
+  const keyedFrame = !!(keyer && video && video.readyState >= 2);
+  if (video) video.style.visibility = keyedFrame ? 'hidden' : 'visible';
+  if (n.keyer && !n.keyer.unavailable) n.keyer.canvas.style.display = keyedFrame ? 'block' : 'none';
+  if (keyer) { keyer.clip = c; if (keyedFrame) drawKeyer(n, c); }
+  const content = keyedFrame ? keyer.canvas : el.querySelector('.media-content');
+  if (content) {
+    let crop = c.crop;
+    if (c.keys && c.fit === 'fill' && a && a.width && a.height) {
+      const cw = Math.min(1, (a.height * bw / bh) / a.width);
+      const srcT = c.in + (t - c.start) * (c.speed || 1);
+      crop = { x: clamp(keyAt(c.keys, srcT) - cw / 2, 0, 1 - cw), y: 0, w: cw, h: 1 };
+    }
+    const aw = a?.width || content.videoWidth || content.naturalWidth || 1;
+    const ah = a?.height || content.videoHeight || content.naturalHeight || 1;
+    Object.assign(content.style, { position: 'absolute', maxWidth: 'none', maxHeight: 'none', transform: 'none' });
+    if (crop && aw && ah) {
+      // Scale the source so the selected source rectangle covers the frame,
+      // then center any excess. This replaces object-view-box, unsupported in Firefox.
+      const ratios = [bw / (aw * crop.w), bh / (ah * crop.h)];
+      const scale = c.fit === 'fit' ? Math.min(...ratios) : Math.max(...ratios);
+      const rw = aw * scale, rh = ah * scale;
+      const excessX = (crop.w * rw - bw) / 2, excessY = (crop.h * rh - bh) / 2;
+      Object.assign(content.style, {
+        width: rw + 'px', height: rh + 'px', objectFit: 'fill',
+        left: (-crop.x * rw - excessX) + 'px', top: (-crop.y * rh - excessY) + 'px',
+      });
+    } else {
+      Object.assign(content.style, { width: '100%', height: '100%', left: '0', top: '0', objectFit: c.fit === 'fit' ? 'contain' : 'cover' });
+    }
+  }
+}
+
+function updateShape(n, c, tr, t, active, z) {
+  const el = n.el, s = c.shape || {};
+  const w = SW * (s.w ?? .5) * (c.scale || 1), hh = SH * (s.h ?? .1) * (c.scale || 1);
+  Object.assign(el.style, { display: active && !tr.hidden ? 'block' : 'none', zIndex: z, width: w + 'px', height: hh + 'px', left: (c.x * SW - w / 2) + 'px', top: (c.y * SH - hh / 2) + 'px', background: s.color || '#fff', opacity: c.opacity ?? 1, transform: `rotate(${c.rot || 0}deg)` });
+}
+
+function updateText(n, c, tr, t, active, z) {
+  const el = n.el, tx = c.text || {};
+  const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (c.x * SW) + 'px', top: (c.y * SH) + 'px', maxWidth: (SW * .88) + 'px' };
+  let scale = 1, op = c.opacity ?? 1;
+  if (c.type === 'text') {
+    const fs = SH * (tx.size ?? .05) * (c.scale || 1);
+    Object.assign(el.style, base, {
+      fontSize: fs + 'px', fontFamily: `"${tx.font || 'Arial'}", Arial, sans-serif`, color: tx.color || '#fff', fontWeight: tx.bold === false ? 400 : 800,
+      fontStyle: tx.italic ? 'italic' : 'normal', textTransform: tx.upper ? 'uppercase' : 'none',
+      webkitTextStroke: tx.strokeW ? `${(2 * tx.strokeW * fs).toFixed(1)}px ${tx.stroke || '#000'}` : '0', paintOrder: 'stroke fill',
+      background: tx.bgOpacity > .01 ? rgba(tx.bg, tx.bgOpacity) : 'transparent', padding: tx.bgOpacity > .01 ? '.1em .28em' : '0', borderRadius: tx.bgOpacity > .01 ? '.12em' : '0',
+      textShadow: tx.shadow ? `0 ${(fs * tx.shadow).toFixed(1)}px ${(fs * tx.shadow * 1.6).toFixed(1)}px rgba(0,0,0,.7)` : 'none',
+    });
+    if (el.textContent !== (tx.content || '')) el.textContent = tx.content || '';
+    if (tx.anim === 'pop') scale = .7 + .3 * clamp((t - c.start) / .16, 0, 1);
+    if (tx.anim === 'fade') op *= clamp(Math.min((t - c.start) / .25, (endOf(c) - t) / .25), 0, 1);
+  } else {
+    const cs = { ...(S.p.captionStyle || {}), ...(c.style || {}) };
+    const fs = SH * (cs.size ?? .045) * (c.scale || 1);
+    const words = (c.caption && c.caption.words) || [];
+    Object.assign(el.style, base, {
+      fontSize: fs + 'px', fontFamily: `"${cs.font || 'Arial'}", Arial, sans-serif`, fontWeight: 800, textTransform: cs.upper ? 'uppercase' : 'none',
+      webkitTextStroke: cs.box ? '0' : `${(2 * (cs.ow ?? .08) * fs).toFixed(1)}px ${cs.out || '#000'}`, paintOrder: 'stroke fill', color: cs.base || '#fff',
+      background: cs.box ? rgba(cs.out, .75) : 'transparent', padding: cs.box ? '.1em .3em' : '0', borderRadius: cs.box ? '.15em' : '0',
+      textShadow: cs.glow ? `0 0 ${fs * .25}px ${cs.hl || cs.base}` : (cs.shadow ? `0 ${fs * cs.shadow}px ${fs * cs.shadow * 1.5}px rgba(0,0,0,.6)` : 'none'),
+    });
+    const key = JSON.stringify(words);
+    if (n.key !== key) {
+      n.key = key; el.textContent = '';
+      words.forEach((w, j) => { if (j) el.append(' '); el.append(h('span', { 'data-j': j }, w[0])); });
+    }
+    const rel = t - c.start;
+    let ai = -1; words.forEach((w, j) => { if (w[1] <= rel) ai = j; });
+    const useHl = cs.word !== false && cs.hl, useKey = cs.keywords !== false && cs.key;
+    el.childNodes.forEach(sp => {
+      if (sp.nodeType !== 1) return;
+      const j = +sp.dataset.j, w = words[j][0];
+      sp.style.color = (useHl && j === ai) ? cs.hl : (useKey && isKey(w) ? cs.key : (cs.base || '#fff'));
+    });
+    if (cs.anim && rel < .12) scale = .85 + .15 * clamp(rel / .11, 0, 1);
+  }
+  el.style.opacity = op;
+  el.style.transform = `translate(-50%,-50%) rotate(${c.rot || 0}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
+}
+
+// ---------- render ----------
+export function render() {
+  if (!S.p) return;
+  const t = S.t, order = S.p.tracks.map(x => x.id), live = new Set();
+  for (const c of S.p.clips) {
+    const tr = trackById(c.track); if (!tr) continue;
+    if (!(t >= c.start - 1.2 && t <= endOf(c) + .4)) continue;
+    live.add(c.id);
+    let n = nodes.get(c.id);
+    if (!n) { n = create(c); nodes.set(c.id, n); }
+    const active = t >= c.start - 1e-6 && t < endOf(c);
+    const z = (order.length - order.indexOf(c.track)) * 10;
+    if (c.type === 'video' || c.type === 'image') updateVisual(n, c, tr, t, active, z);
+    else if (c.type === 'shape') updateShape(n, c, tr, t, active, z);
+    else if (c.type === 'text' || c.type === 'caption') updateText(n, c, tr, t, active, z);
+    if (n.media) syncMedia(n, c, tr, t, active);
+  }
+  for (const [id, n] of nodes) if (!live.has(id)) { destroy(n); nodes.delete(id); }
+  updateSel();
+}
+
+function updateSel() {
+  const c = S.sel && clipById(S.sel), n = c && nodes.get(c.id);
+  const ok = c && n && n.el.style && c.type !== 'audio' && n.el.style.display !== 'none' && S.t >= c.start && S.t < endOf(c);
+  if (!ok) { selbox.style.display = 'none'; return; }
+  const r = n.el.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+  Object.assign(selbox.style, { display: 'block', left: (r.left - w.left) + 'px', top: (r.top - w.top) + 'px', width: r.width + 'px', height: r.height + 'px' });
+}
+
+// ---------- reproducción ----------
+let raf = 0, last = 0;
+export function play() {
+  if (S.playing || !S.p) return;
+  if (S.t >= duration() - .05) S.t = 0;
+  S.playing = true; last = performance.now(); emit('play'); loop();
+}
+export function pause() {
+  if (!S.playing) return;
+  S.playing = false; cancelAnimationFrame(raf); render(); emit('play');
+}
+export const toggle = () => S.playing ? pause() : play();
+function loop() {
+  raf = requestAnimationFrame(now => {
+    if (!S.playing) return;
+    const dt = Math.min(.1, (now - last) / 1000); last = now;
+    S.t = Math.min(duration(), S.t + dt);
+    render(); emit('time');
+    if (S.t >= duration() - 1e-3) { pause(); return; }
+    loop();
+  });
+}
+export function seek(t) {
+  S.t = clamp(t, 0, Math.max(duration(), 0));
+  render(); emit('time');
+}
+
+// ---------- interacción en el escenario ----------
+function hitTest(x, y) {
+  const order = S.p.tracks.map(t => t.id);
+  const cands = S.p.clips.filter(c => c.type !== 'audio' && S.t >= c.start && S.t < endOf(c) && nodes.get(c.id) && nodes.get(c.id).el.style.display !== 'none' && !(trackById(c.track) || {}).hidden);
+  cands.sort((a, b) => (order.indexOf(a.track) - order.indexOf(b.track)) - (['text', 'caption'].includes(a.type) ? 100 : 0) + (['text', 'caption'].includes(b.type) ? 100 : 0));
+  for (const c of cands) { const r = nodes.get(c.id).el.getBoundingClientRect(); if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return c; }
+  return null;
+}
+let drag = null;
+stage.addEventListener('pointerdown', e => {
+  if (!S.p) return;
+  const c = hitTest(e.clientX, e.clientY);
+  if (!c) { select(null); updateSel(); return; }
+  select(c.id); updateSel();
+  if ((trackById(c.track) || {}).locked) return;
+  snapshot();
+  drag = { mode: 'move', id: c.id, x0: e.clientX, y0: e.clientY, cx: c.x, cy: c.y };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+});
+const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+selbox.replaceChildren(...HANDLES.map(k => h('i', { class: 'h ' + k, 'data-h': k })));
+selbox.addEventListener('pointerdown', e => {
+  const k = e.target.dataset && e.target.dataset.h; if (!k) return;
+  e.stopPropagation(); e.preventDefault();
+  const c = clipById(S.sel); if (!c || (trackById(c.track) || {}).locked) return;
+  const r = selbox.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  snapshot();
+  drag = { mode: 'resize', k, id: c.id, x0: e.clientX, y0: e.clientY, cx, cy, d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, rw: r.width, rh: r.height,
+    c0: { x: c.x, y: c.y, scale: c.scale || 1, sx: c.sx ?? 1, sy: c.sy ?? 1, frame: { w: (c.frame || {}).w ?? 1, h: (c.frame || {}).h ?? 1 }, shape: c.shape ? { ...c.shape } : null } };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+});
+// Estira un solo eje anclando el borde opuesto. axis 'x' | 'y'; sign +1 (este/sur) o -1 (oeste/norte)
+function stretch(c, d, axis, sign, delta) {
+  const horiz = axis === 'x', S0 = horiz ? SW : SH, c0 = d.c0;
+  const cur = horiz ? d.rw : d.rh, nw = Math.max(18, cur + sign * delta), ratio = nw / cur;
+  if (c.type === 'video' || c.type === 'image') {
+    const base = (horiz ? c0.frame.w : c0.frame.h);
+    c.frame = { ...(c.frame || { w: 1, h: 1 }), w: c.frame ? c.frame.w : 1, h: c.frame ? c.frame.h : 1 };
+    c.frame[horiz ? 'w' : 'h'] = +clamp(base * ratio, .05, 4).toFixed(4);
+  } else if (c.type === 'shape') {
+    c.shape[horiz ? 'w' : 'h'] = +clamp(c0.shape[horiz ? 'w' : 'h'] * ratio, .005, 4).toFixed(4);
+  } else {
+    c[horiz ? 'sx' : 'sy'] = +clamp((horiz ? c0.sx : c0.sy) * ratio, .2, 5).toFixed(3);
+  }
+  const shift = sign * (nw - cur) / 2 / S0;
+  c[horiz ? 'x' : 'y'] = +((horiz ? c0.x : c0.y) + shift).toFixed(4);
+}
+function onMove(e) {
+  if (!drag) return;
+  const c = clipById(drag.id); if (!c) return;
+  if (drag.mode === 'move') {
+    let x = drag.cx + (e.clientX - drag.x0) / SW, y = drag.cy + (e.clientY - drag.y0) / SH;
+    if (Math.abs(x - .5) < .012) x = .5;
+    if (Math.abs(y - .5) < .012) y = .5;
+    c.x = +x.toFixed(4); c.y = +y.toFixed(4);
+  } else if (drag.mode === 'resize') {
+    const k = drag.k, dx = e.clientX - drag.x0, dy = e.clientY - drag.y0, corner = k.length === 2;
+    const c0 = drag.c0;
+    if (corner && !e.shiftKey) {            // esquinas: agrandar/achicar manteniendo la forma
+      c.scale = +clamp(c0.scale * Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.d0, .05, 8).toFixed(3);
+    } else {                                 // bordes (o Shift + esquina): estirar libre
+      Object.assign(c, { x: c0.x, y: c0.y }); c.frame = c.frame ? { ...c.frame, ...c0.frame } : c.frame;
+      if (k.includes('e') || k.includes('w')) stretch(c, drag, 'x', k.includes('e') ? 1 : -1, dx);
+      if (k.includes('n') || k.includes('s')) stretch(c, drag, 'y', k.includes('s') ? 1 : -1, dy);
+    }
+  }
+  touch('preview'); render();
+}
+function onUp() { drag = null; window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); emit('inspect-refresh'); }
+
+on('project', d => { if (S.p && S.p.aspect !== lastAspect) fit(); else render(); });
+on('select', () => updateSel());
+$('#tp-guides').addEventListener('click', e => { stage.classList.toggle('show-guides'); e.currentTarget.classList.toggle('on'); });

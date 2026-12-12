@@ -1,0 +1,195 @@
+import { S, emit, change, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
+import { api, runJob } from './api.js';
+import { toast, uid, clone } from './util.js';
+import { cropDialog } from './dialogs.js';
+
+// ---------- importar ----------
+// (versión real: sube el archivo y espera el trabajo)
+export async function uploadFile(file) {
+  const { task } = await import('./util.js');
+  const { pollJob } = await import('./api.js');
+  const t = task('Importando ' + file.name);
+  try {
+    const form = new FormData(); form.append('file', file, file.name); form.append('name', file.name.replace(/\.[^.]+$/, ''));
+    t.update(3, 'Subiendo…');
+    const { job_id } = await api('/api/assets/upload', { form });
+    const res = await pollJob(job_id, j => t.update(j.progress, j.message));
+    await loadAssets();
+    return assetById(res.asset_id);
+  } catch (e) { toast(e.message, 'err'); return null; } finally { t.done(); }
+}
+export async function importMany(files, addToTimeline = true) {
+  for (const f of files) {
+    const a = await uploadFile(f);
+    if (a && addToTimeline) {
+      const first = !S.p.clips.length;
+      addAssetClip(a);
+      if (first && a.kind === 'video') toast(a.width >= a.height && S.p.aspect === '9:16' ? 'Video horizontal en lienzo vertical: probá Plantillas → Fondo desenfocado, o IA → Reencuadre.' : 'Listo en la línea de tiempo.', 'ok', 5000);
+    }
+  }
+}
+
+// ---------- IA: transcripción y subtítulos ----------
+export async function ensureTranscribed(asset) {
+  if (asset.transcribed) return true;
+  try {
+    await runJob('Transcribiendo “' + asset.name + '”', `/api/assets/${asset.id}/transcribe`, { language: S.settings.lang || null, model: S.settings.whisper });
+    await loadAssets();
+    return true;
+  } catch (e) { return false; }
+}
+export function captionTargets() {
+  const c = selClip();
+  if (c && c.type === 'video') return [c];
+  return S.p.clips.filter(x => x.type === 'video' && (assetById(x.asset) || {}).has_audio);
+}
+export async function autoCaptions() {
+  const targets = captionTargets();
+  if (!targets.length) return toast('Primero poné un video en la línea de tiempo.');
+  const targetLang = S.settings.captionLang || 'same';
+  const made = [];
+  for (const c of targets) {
+    let a = assetById(c.asset);
+    if (!a || !a.has_audio) continue;
+    if (!(await ensureTranscribed(a))) return;
+    a = assetById(c.asset);
+    let sourceLang = a.detected_language || S.settings.lang;
+    if (targetLang !== 'same' && !sourceLang) {
+      try {
+        await runJob('Detectando idioma del audio', `/api/assets/${a.id}/detect-language`, { model: S.settings.whisper });
+        await loadAssets();
+        a = assetById(c.asset);
+        sourceLang = a.detected_language;
+      } catch (e) { return; }
+    }
+    if (targetLang !== 'same' && !sourceLang) {
+      return toast('No pude identificar el idioma. Elegilo en Ajustes > Idioma del audio y volvé a generar los subtítulos.', 'err');
+    }
+    let lines;
+    try { lines = await api(`/api/assets/${a.id}/caption-lines`, { body: { start: c.in, end: c.in + srcSpan(c), vertical: isVertical(S.p.aspect) } }); }
+    catch (e) { return toast(e.message, 'err'); }
+    if (targetLang !== 'same' && targetLang !== sourceLang) {
+      try {
+        const result = await runJob(`Traduciendo subtítulos a ${targetLang === 'es' ? 'español' : 'inglés'}`,
+          `/api/assets/${a.id}/translate-lines`, { source_language: sourceLang, target_language: targetLang,
+            texts: lines.map(ln => ln.words.map(w => w[0]).join(' ')) });
+        lines = lines.map((ln, i) => ({ ...ln, translated: true,
+          words: [[result.texts[i] || ln.words.map(w => w[0]).join(' '), 0, ln.src_end - ln.src_start]] }));
+      } catch (e) { return; }
+    }
+    made.push({ c, lines });
+  }
+  let n = 0;
+  change(p => {
+    const tr = ensureTrack('text', 'Subtítulos');
+    for (const { c, lines } of made) {
+      const sp = c.speed || 1, a0 = c.start, b0 = endOf(c);
+      p.clips = p.clips.filter(x => !(x.type === 'caption' && x.start < b0 && endOf(x) > a0));
+      for (const ln of lines) {
+        const s = c.start + (ln.src_start - c.in) / sp;
+        let d = (ln.src_end - ln.src_start) / sp;
+        if (s < a0 - .01 || s >= b0) continue;
+        d = Math.min(d, b0 - s); if (d < .06) continue;
+        p.clips.push(newClip('caption', { track: tr.id, start: +s.toFixed(3), dur: +d.toFixed(3), y: isVertical(p.aspect) ? .74 : .85,
+          caption: { words: ln.words.map(w => [w[0], +(w[1] / sp).toFixed(3), +(w[2] / sp).toFixed(3)]) },
+          ...(ln.translated ? { style: { word: false, keywords: false } } : {}) }));
+        n++;
+      }
+    }
+  });
+  toast(n ? `${n} subtítulos creados. Tocá uno para corregir el texto.` : 'No encontré voz para subtitular.', n ? 'ok' : '');
+}
+
+// ---------- IA: quitar silencios ----------
+export async function removeSilences(clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  const a = assetById(clip.asset); if (!a.has_audio) return toast('Ese video no tiene audio.');
+  let sil;
+  try { sil = await api(`/api/assets/${a.id}/silences`, { body: { noise_db: -35, min_dur: .6 } }); } catch (e) { return toast(e.message, 'err'); }
+  const sp = clip.speed || 1, pad = .12, lo = clip.in, hi = clip.in + srcSpan(clip), cuts = [];
+  for (const [s, e] of sil) {
+    const a0 = Math.max(s, lo) + pad, b0 = Math.min(e, hi) - pad;
+    if (b0 - a0 > .15) cuts.push([clip.start + (a0 - clip.in) / sp, clip.start + (b0 - clip.in) / sp]);
+  }
+  if (!cuts.length) return toast('No encontré silencios largos.');
+  change(() => { for (const [a0, b0] of cuts.sort((x, y) => y[0] - x[0])) cutRange(a0, b0, { quiet: true }); });
+  toast(`Quité ${cuts.length} silencios (${cuts.reduce((s, c) => s + c[1] - c[0], 0).toFixed(1)} s).`, 'ok');
+}
+
+// ---------- IA: reencuadre automático ----------
+export async function reframe(mode = 'follow', clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  let r;
+  try { r = await runJob('Buscando personas…', `/api/assets/${clip.asset}/reframe`, { start: clip.in, end: clip.in + srcSpan(clip), mode, person: 0 }); } catch (e) { return; }
+  if (!r.keys) return toast(r.message || 'No detecté rostros.', 'err');
+  change(() => { clip.keys = r.keys; clip.fit = 'fill'; clip.crop = null; });
+  toast(`Reencuadre listo (${r.persons} persona${r.persons > 1 ? 's' : ''}).`, 'ok');
+}
+export function clearReframe(clip) { change(() => { clip.keys = null; }); }
+
+// ---------- escenas ----------
+export async function detectScenes(asset) {
+  const r = await runJob('Detectando escenas…', `/api/assets/${asset.id}/scenes`, { threshold: .32 });
+  return r.times;
+}
+export function splitAtScenes(clip, times) {
+  const pts = times.filter(t => t > clip.in + .3 && t < clip.in + srcSpan(clip) - .3).map(t => clip.start + (t - clip.in) / (clip.speed || 1)).sort((a, b) => b - a);
+  if (!pts.length) return toast('No hay cortes de escena dentro de este clip.');
+  import('./store.js').then(({ splitClip, snapshot }) => {
+    snapshot();
+    let id = clip.id;
+    // dividir de atrás hacia adelante sobre el mismo clip
+    for (const t of pts) splitClip(id, t, true);
+    emit('project', {}); toast(`${pts.length} cortes hechos.`, 'ok');
+  });
+}
+
+// ---------- plantillas / layouts ----------
+function resetLook(c) { c.frame = null; c.crop = null; c.keys = null; c.x = .5; c.y = .5; c.scale = 1; c.rot = 0; }
+export async function applyLayout(kind) {
+  const c = selClip();
+  if (!c || c.type !== 'video') return toast('Seleccioná primero un clip de video en la línea de tiempo.');
+  const a = assetById(c.asset);
+  if (kind === 'fill' || kind === 'fit') { change(() => { resetLook(c); c.fit = kind; }); return; }
+  if (kind === 'blur') {
+    change(p => {
+      resetLook(c); c.fit = 'fit';
+      const i = p.tracks.findIndex(t => t.id === c.track);
+      const bt = { id: uid(), kind: 'video', name: 'Fondo' };
+      p.tracks.splice(i + 1, 0, bt);
+      const bg = clone(c); bg.id = uid(); bg.track = bt.id; bg.fit = 'fill'; bg.scale = 1.15; bg.mute = true; bg.fx = { blur: 3, bright: -.08 };
+      p.clips.push(bg);
+    });
+    return;
+  }
+  if (kind === 'stack' || kind === 'two') {
+    const share = kind === 'stack' ? .35 : .5;
+    const [W, H] = canvasDims();
+    const t0 = c.in + Math.min(srcSpan(c) / 2, Math.max(0, (S.t - c.start) * (c.speed || 1)));
+    let A, B;
+    try {
+      A = await cropDialog(a, t0, W / (H * share), kind === 'stack' ? 'Marcá SOLO la cámara / al streamer (llenará toda la parte de arriba)' : 'Marcá la persona de ARRIBA', false, kind === 'stack');
+      B = await cropDialog(a, t0, W / (H * (1 - share)), kind === 'stack' ? 'Marcá el juego (llenará toda la parte de abajo)' : 'Marcá la persona de ABAJO', true);
+    } catch (e) { return; }
+    change(p => {
+      const overlayName = kind === 'stack' ? 'Cámara' : 'Persona 2';
+      const oldTrack = p.tracks.find(t => t.id !== c.track && t.kind === 'video' && t.name === overlayName);
+      if (oldTrack) {
+        const oldClips = p.clips.filter(x => x.track === oldTrack.id);
+        if (oldClips.length === 1 && oldClips[0].asset === c.asset) {
+          p.clips = p.clips.filter(x => x.track !== oldTrack.id);
+          p.tracks = p.tracks.filter(t => t.id !== oldTrack.id);
+        }
+      }
+      resetLook(c); c.fit = 'fill';
+      c.frame = { w: 1, h: 1 - share }; c.y = share + (1 - share) / 2; c.crop = B;
+      const tt = { id: uid(), kind: 'video', name: overlayName };
+      p.tracks.splice(p.tracks.findIndex(t => t.id === c.track), 0, tt);
+      const top = clone(c); top.id = uid(); top.track = tt.id; top.frame = { w: 1, h: share }; top.y = share / 2; top.crop = A; top.mute = true;
+      p.clips.push(top);
+    });
+    toast('Layout aplicado. Podés ajustar cada parte seleccionándola.', 'ok');
+  }
+}

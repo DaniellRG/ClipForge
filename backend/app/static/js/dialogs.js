@@ -1,0 +1,549 @@
+import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
+import { api, pollJob, runJob } from './api.js';
+import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid } from './util.js';
+
+const field = (label, el) => h('div', { class: 'f nov' }, h('label', {}, label), el);
+const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
+
+// ---------- formato ----------
+export function openAspect() {
+  let m;
+  const items = Object.keys(ASPECTS).map(a => h('button', { class: 'chip' + (S.p.aspect === a ? ' on' : ''), onClick: () => { change(p => { p.aspect = a; }); m.close(); } }, a));
+  m = modal({ title: 'Formato del video', body: h('div', {}, h('div', { class: 'seg' }, items), h('p', { class: 'hint mt' }, '9:16 para Shorts, Reels y TikTok · 16:9 para YouTube · 1:1 y 4:5 para el feed de Instagram.')) });
+}
+
+// ---------- exportar ----------
+export function openExport() {
+  if (!S.p.clips.length) return toast('La línea de tiempo está vacía.');
+  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality };
+  const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
+  const out = h('div', { class: 'mt' });
+  const body = h('div', {},
+    field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
+    field('Fotogramas', sel([['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], o.fps, v => { o.fps = v; S.settings.fps = v; saveSettings(); })),
+    field('Compresión', sel([['alta', 'Alta calidad (lento)'], ['media', 'Equilibrada'], ['ligera', 'Rápida (archivo mayor)']], o.quality, v => { o.quality = v; S.settings.quality = v; saveSettings(); })),
+    h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`), prog, msg, out);
+  let busy = false;
+  const m = modal({ title: 'Exportar video', body, actions: [{ label: 'Cerrar' }, {
+    label: 'Exportar', primary: true, keepOpen: true, onClick: async (e) => {
+      if (busy) return false; busy = true; e.target.disabled = true;
+      prog.style.display = 'block'; out.replaceChildren();
+      try {
+        await saveNow();
+        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, data: S.p } });
+        const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
+        msg.textContent = 'Listo.';
+        out.append(h('video', { src: `/api/exports/${r.export_id}/stream`, controls: true, style: { maxHeight: '300px', maxWidth: '100%', borderRadius: '8px', background: '#000' } }),
+          r.warning ? h('p', { class: 'hint' }, '⚠ ' + r.warning) : null,
+          h('div', { class: 'row mt' }, h('a', { class: 'btn pri', href: `/api/exports/${r.export_id}/download` }, icon('download'), 'Descargar'),
+            h('button', { class: 'btn', onClick: () => api('/api/open-exports-folder', { body: {} }).catch(er => toast(er.message, 'err')) }, icon('folder'), 'Abrir carpeta')));
+        hydrate(out);
+      } catch (er) { msg.textContent = ''; toast(er.message, 'err'); }
+      busy = false; e.target.disabled = false; return false;
+    } }] });
+}
+
+// ---------- descargas ----------
+export async function openDownloads() {
+  const list = h('div', { class: 'list' }, h('p', { class: 'hint' }, 'Cargando…'));
+  modal({ title: 'Videos exportados', wide: true, body: list, actions: [{ label: 'Abrir carpeta', keepOpen: true, onClick: () => { api('/api/open-exports-folder', { body: {} }).catch(e => toast(e.message, 'err')); return false; } }, { label: 'Cerrar' }] });
+  const draw = async () => {
+    const [rows, retries] = await Promise.all([api('/api/exports'), api('/api/jobs/retryable')]);
+    const items = [];
+    if (retries.length) {
+      items.push(h('h3', { class: 'sec' }, 'Exportaciones interrumpidas'));
+      items.push(...retries.map(r => h('div', { class: 'it' },
+        h('div', { class: 't' }, h('b', {}, r.message || 'Exportación fallida'), h('span', { class: 'small muted' }, `${r.created_at}${r.error ? ' · ' + r.error : ''}`)),
+        h('button', { class: 'btn sm pri', onClick: async e => {
+          e.target.disabled = true;
+          const progress = task('Reintentando exportación…');
+          try {
+            const { job_id } = await api(`/api/jobs/${r.id}/retry`, { method: 'POST', body: {} });
+            await pollJob(job_id, j => progress.update(j.progress, j.message));
+            progress.done(); toast('Exportación recuperada.', 'ok'); await draw();
+          } catch (er) { progress.done(); toast(er.message, 'err'); e.target.disabled = false; }
+        } }, 'Reintentar'))));
+    }
+    if (rows.length) {
+      items.push(h('h3', { class: 'sec' }, 'Videos exportados'));
+      items.push(...rows.map(r => h('div', { class: 'it' },
+        h('div', { class: 't' }, h('b', {}, r.name), h('span', { class: 'small muted' }, `${r.width}×${r.height} · ${fmtDur(r.duration_ms / 1000)} · ${fmtSize(r.size_bytes)} · ${r.created_at}`)),
+        r.exists ? h('a', { class: 'btn sm', href: `/api/exports/${r.id}/download` }, 'Descargar') : h('span', { class: 'small muted' }, 'archivo borrado'),
+        h('button', { class: 'btn sm danger', onClick: async () => {
+          if (!await confirmBox('Eliminar exportación', `¿Querés eliminar “${r.name}” del disco? Esta acción no se puede deshacer.`, 'Eliminar')) return;
+          try { await api('/api/exports/' + r.id, { method: 'DELETE' }); await draw(); }
+          catch (error) { toast(error.message, 'err'); }
+        } }, icon('trash')))));
+    }
+    if (!items.length) items.push(h('p', { class: 'hint' }, 'Todavía no exportaste nada.'));
+    list.replaceChildren(...items);
+    hydrate(list);
+  };
+  draw().catch(e => toast(e.message, 'err'));
+}
+
+// ---------- proyectos ----------
+export async function openProjects() {
+  const list = h('div', { class: 'list' });
+  let m, asp = '9:16';
+  const draw = async () => {
+    const rows = await api('/api/projects');
+    list.replaceChildren(...rows.map(r => h('div', { class: 'it' },
+      h('div', { class: 't' }, h('b', {}, (r.id === S.pid ? '● ' : '') + r.name), h('span', { class: 'small muted' }, `${r.aspect || ''} · ${r.clips} clips · ${r.updated_at}`)),
+      r.id === S.pid ? null : h('button', { class: 'btn sm', onClick: async () => { await openProject(r.id); m.close(); } }, 'Abrir'),
+      h('button', { class: 'btn sm', title: 'Renombrar', onClick: async () => { const n = prompt('Nombre', r.name); if (!n) return; if (r.id === S.pid) { change(p => { p.name = n; }); } else { const d = await api('/api/projects/' + r.id); d.data.name = n; await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data } }); } draw(); emit('project', {}); } }, 'Renombrar'),
+      h('button', { class: 'btn sm danger', onClick: async () => { if (r.id === S.pid) return toast('No podés borrar el proyecto abierto.'); if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } } }, icon('trash'))))); hydrate(list);
+  };
+  const chips = h('div', { class: 'seg' }, Object.keys(ASPECTS).map(a => h('button', { class: 'chip' + (a === asp ? ' on' : ''), onClick: e => { asp = a; chips.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === e.currentTarget)); } }, a)));
+  m = modal({ title: 'Proyectos', wide: true, body: h('div', {}, h('div', { class: 'row mb' }, chips, h('button', { class: 'btn pri', onClick: async () => { await saveNow(); await newProject('Proyecto sin título', asp); m.close(); } }, icon('plus'), 'Nuevo proyecto')), list) });
+  draw();
+}
+
+// ---------- ajustes ----------
+export function openSettings() {
+  const hl = S.health || {}, mods = hl.modules || {};
+  const st = (ok, name, fix) => h('div', { class: 'row', style: { marginBottom: '4px' } }, h('span', { style: { color: ok ? 'var(--ok)' : 'var(--danger)' } }, ok ? '●' : '●'), h('span', {}, name), ok ? null : h('span', { class: 'small muted' }, fix));
+  modal({ title: 'Ajustes', body: h('div', {},
+    field('Modelo de transcripción', sel([['tiny', 'tiny (muy rápido)'], ['base', 'base (recomendado)'], ['small', 'small (más preciso)'], ['medium', 'medium (lento)']], S.settings.whisper, v => { S.settings.whisper = v; saveSettings(); })),
+    field('Idioma del audio', sel([['', 'Detectar automáticamente'], ['es', 'Español'], ['en', 'Inglés'], ['pt', 'Portugués'], ['fr', 'Francés'], ['it', 'Italiano'], ['de', 'Alemán']], S.settings.lang, v => { S.settings.lang = v; saveSettings(); })),
+    h('div', { class: 'sec' }, h('h4', {}, 'Estado de la instalación'),
+      st(hl.ffmpeg, 'FFmpeg', '— ejecutá install.bat'), st(mods.faster_whisper, 'Transcripción (faster-whisper)', '— pip install faster-whisper'),
+      st(mods.cv2, 'Detección de rostros (OpenCV)', '— cerrá run.bat y ejecutá fix-opencv.bat (necesita OpenCV 4)'), st(mods.yt_dlp, 'YouTube (yt-dlp)', '— ejecutá update.bat')),
+    h('p', { class: 'hint mt' }, 'Tus datos están en: ', h('code', {}, hl.storage || ''))), actions: [{ label: 'Listo', primary: true }] });
+}
+
+// ---------- ayuda ----------
+export function openHelp() {
+  const keys = [['Espacio', 'Reproducir / pausar'], ['S', 'Dividir el clip en el cursor'], ['Supr', 'Eliminar clip seleccionado'], ['Shift + Supr', 'Eliminar y cerrar el hueco'], ['Ctrl + Z / Ctrl + Y', 'Deshacer / rehacer'],
+    ['Ctrl + D', 'Duplicar clip'], ['← / →', 'Un fotograma (Shift = 1 segundo)'], ['Inicio / Fin', 'Ir al principio / final'], ['+ / −', 'Zoom de la línea de tiempo'], ['Ctrl + K', 'Buscar comandos'], ['Ctrl + S', 'Guardar'], ['Ctrl + rueda', 'Zoom con el mouse']];
+  modal({ title: 'Atajos y ayuda', body: h('div', {},
+    h('div', { class: 'list' }, keys.map(([k, d]) => h('div', { class: 'it', style: { padding: '6px 10px' } }, h('kbd', { style: { minWidth: '130px' } }, k), h('span', { class: 't' }, d)))),
+    h('p', { class: 'hint mt' }, 'YouTube: “YouTube” descarga el video completo a Medios. “Clips desde enlace” muestra una vista previa, permite marcar tramos o pedir sugerencias con IA, y descarga solo los clips seleccionados. La IA analiza audio temporalmente. Agregalos a la línea de tiempo para editarlos, reencuadrarlos, subtitularlos o exportarlos.')), actions: [{ label: 'Cerrar', primary: true }] });
+}
+
+// ---------- YouTube ----------
+export function openYoutube() {
+  const url = h('input', { type: 'text', placeholder: 'https://www.youtube.com/watch?v=…' });
+  const info = h('div', { class: 'mt' });
+  let height = 'max', meta = null;
+  const m = modal({ title: 'Importar de YouTube', body: h('div', {}, url, info, h('p', { class: 'hint mt' }, 'Usá solo videos tuyos o con permiso.')), actions: [{ label: 'Cancelar' },
+    { label: 'Buscar', keepOpen: true, onClick: async () => {
+      try { meta = await api('/api/youtube/info?url=' + encodeURIComponent(url.value.trim())); } catch (e) { toast(e.message, 'err'); return false; }
+      info.replaceChildren(h('div', { class: 'it' }, meta.thumbnail ? h('img', { src: meta.thumbnail, style: { width: '110px', borderRadius: '6px' } }) : null, h('div', { class: 't' }, h('b', {}, meta.title), h('span', { class: 'small muted' }, `${meta.uploader || ''} · ${fmtDur(meta.duration)}`))),
+        field('Calidad', sel([['max', 'Máxima'], ...meta.heights.map(x => [x, x + 'p'])], 'max', v => { height = v; }))); return false; } },
+    { label: 'Descargar', primary: true, onClick: async () => {
+      if (!meta) { toast('Primero tocá “Buscar”.'); return false; }
+      const t = task('Descargando de YouTube');
+      api('/api/assets/import-youtube', { body: { url: url.value.trim(), height } }).then(({ job_id }) => pollJob(job_id, j => t.update(j.progress, j.message)))
+        .then(async r => { await loadAssets(); const a = assetById(r.asset_id); toast('Descargado: ' + a.name, 'ok'); }).catch(e => toast(e.message, 'err')).finally(() => t.done());
+    } }] });
+  url.focus();
+}
+
+let youtubePlayerApiPromise;
+function youtubePlayerApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (youtubePlayerApiPromise) return youtubePlayerApiPromise;
+  youtubePlayerApiPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const previous = window.onYouTubeIframeAPIReady;
+    const timeout = setTimeout(() => reject(new Error('YouTube tardó demasiado en cargar el reproductor.')), 15000);
+    window.onYouTubeIframeAPIReady = () => {
+      try { if (previous) previous(); } finally { clearTimeout(timeout); resolve(window.YT); }
+    };
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.onerror = () => { clearTimeout(timeout); reject(new Error('No pude cargar el reproductor de YouTube.')); };
+    document.head.append(script);
+  }).finally(() => { youtubePlayerApiPromise = null; });
+  return youtubePlayerApiPromise;
+}
+
+function youtubeVideoId(raw) {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:') return null;
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    let id = null;
+    if (host === 'youtu.be') id = u.pathname.split('/').filter(Boolean)[0];
+    else if (['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com'].includes(host)) {
+      id = u.searchParams.get('v') || u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/)?.[1];
+    }
+    return id && /^[\w-]{11}$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
+function youtubePlayerError(code) {
+  if (code === 2) return 'El enlace contiene un identificador de video no válido.';
+  if (code === 5) return 'YouTube no pudo reproducir este video en el reproductor integrado.';
+  if (code === 100) return 'El video no existe, es privado o ya fue retirado.';
+  if (code === 101 || code === 150) return 'El propietario no permite reproducir este video dentro de ClipForge.';
+  if (code === 153) return 'YouTube no recibió la identificación de origen requerida. Abrí ClipForge desde su servidor local y revisá que el navegador no bloquee el referer.';
+  return 'YouTube no pudo mostrar este video en la vista previa.';
+}
+
+export function openYoutubeClips() {
+  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'https://www.youtube.com/watch?v=…', 'aria-label': 'Enlace del video de YouTube', style: { width: '100%', background: '#080808', color: '#f2f2f2', borderColor: 'var(--line2)' } });
+  const status = h('p', { class: 'hint mt' }, 'Pegá un enlace de YouTube. Podés marcar varios tramos antes de procesar el video.');
+  const metaBox = h('div', { class: 'it mt', style: { display: 'none' } });
+  const playerBox = h('div', { style: { aspectRatio: '16 / 9', width: '100%', background: '#000', borderRadius: '8px', overflow: 'hidden' } });
+  const timeLabel = h('span', { class: 'small muted' }, '00:00');
+  const pendingLabel = h('span', { class: 'small muted' }, 'Marcá el inicio y el final del tramo.');
+  const rangeList = h('div', { class: 'list mt' });
+  const outputList = h('div', { class: 'list mt' });
+  const count = h('input', { type: 'number', min: '1', max: '20', value: '5', style: { width: '76px' } });
+  const duration = h('input', { type: 'number', min: '5', max: '1800', step: '1', value: '45', style: { width: '76px' }, title: 'Duración objetivo de cada clip' });
+  const durationUnit = h('select', { style: { width: '110px' } }, h('option', { value: 'seconds' }, 'segundos'), h('option', { value: 'minutes' }, 'minutos'));
+  const browser = h('select', { style: { width: '150px' }, 'aria-label': 'Navegador con sesión de YouTube' },
+    h('option', { value: '', selected: true }, 'Sin sesión'),
+    h('option', { value: 'chrome' }, 'Google Chrome'), h('option', { value: 'edge' }, 'Microsoft Edge'),
+    h('option', { value: 'firefox' }, 'Firefox'), h('option', { value: 'brave' }, 'Brave'),
+    h('option', { value: 'opera' }, 'Opera'), h('option', { value: 'vivaldi' }, 'Vivaldi'),
+    h('option', { value: 'chromium' }, 'Chromium'), h('option', { value: 'whale' }, 'Whale'));
+  const previewButton = h('button', { class: 'btn pri', onClick: loadPreview }, icon('yt'), 'Cargar vista previa');
+  const markStart = h('button', { class: 'btn sm', disabled: true, onClick: () => {
+    pendingStart = player && player.getCurrentTime();
+    pendingLabel.textContent = pendingStart == null ? 'No pude leer el tiempo actual.' : `Inicio: ${fmtDur(pendingStart)} · ahora marcá el final.`;
+  } }, 'Marcar inicio');
+  const markEnd = h('button', { class: 'btn sm', disabled: true, onClick: addManualRange }, 'Marcar final y agregar');
+  const createManual = h('button', { class: 'btn pri', disabled: true, onClick: createManualClips }, 'Crear clips marcados');
+  const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Buscar mejores clips con IA');
+  const body = h('div', { class: 'col', style: { gap: '10px', minWidth: 0 } },
+    h('div', { class: 'row' }, url, previewButton), status, metaBox, playerBox,
+    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Sesión para descargas'), browser,
+      h('span', { class: 'small muted' }, 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.')),
+    h('div', { class: 'row', style: { justifyContent: 'space-between' } }, timeLabel, h('span', { class: 'row' }, markStart, markEnd)),
+    pendingLabel, rangeList,
+    h('div', { class: 'row' }, createManual, h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
+    h('div', { class: 'row mt' }, h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.'),
+      h('span', { class: 'small muted' }, 'Cantidad'), count, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit, analyze), outputList,
+    h('p', { class: 'hint mt' }, 'Los clips no llevan subtítulos automáticos. Podés agregarlos después al editarlos.'),
+    h('p', { class: 'hint mt' }, 'Usá solo videos tuyos o con permiso. El video completo no se descarga en este flujo.'));
+  let player = null, meta = null, videoId = null, pendingStart = null, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
+  const m = modal({ title: 'Crear clips desde un enlace de YouTube', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
+
+  function cleanup() {
+    closed = true;
+    clearInterval(clock);
+    clearTimeout(playerReadyTimer);
+    if (player && player.destroy) player.destroy();
+    player = null;
+  }
+  function timeNow() {
+    try { return player && player.getCurrentTime ? player.getCurrentTime() : null; } catch { return null; }
+  }
+  function setBusy(value) {
+    busy = value;
+    url.disabled = value; previewButton.disabled = value; browser.disabled = value;
+    markStart.disabled = value || !player; markEnd.disabled = value || !player;
+    createManual.disabled = value || !ranges.length; analyze.disabled = value; count.disabled = value; duration.disabled = value; durationUnit.disabled = value;
+  }
+  durationUnit.addEventListener('change', () => {
+    if (durationUnit.value === 'minutes') {
+      duration.value = (Number(duration.value || 45) / 60).toFixed(1);
+      duration.min = '0.1'; duration.max = '30'; duration.step = '0.1';
+    } else {
+      duration.value = String(Math.round(Number(duration.value || .8) * 60));
+      duration.min = '5'; duration.max = '1800'; duration.step = '1';
+    }
+  });
+  function drawRanges() {
+    rangeList.replaceChildren(...ranges.map((r, i) => {
+      const start = h('input', { type: 'number', min: '0', step: '.1', value: r.start, style: { width: '86px' }, title: 'Inicio en segundos' });
+      const end = h('input', { type: 'number', min: '0', step: '.1', value: r.end, style: { width: '86px' }, title: 'Final en segundos' });
+      start.addEventListener('change', () => { ranges[i].start = Number(start.value); });
+      end.addEventListener('change', () => { ranges[i].end = Number(end.value); });
+      return h('div', { class: 'it row' }, h('b', {}, `Clip ${i + 1}`), h('span', { class: 'small muted' }, 'Inicio (s)'), start,
+        h('span', { class: 'small muted' }, 'Final (s)'), end,
+        h('button', { class: 'btn sm', onClick: () => { ranges.splice(i, 1); drawRanges(); createManual.disabled = !ranges.length; } }, 'Quitar'));
+    }));
+    createManual.disabled = !ranges.length;
+  }
+  function addManualRange() {
+    const end = timeNow();
+    if (pendingStart == null || end == null || end <= pendingStart) return toast('Marcá primero un inicio y después un final posterior.', 'err');
+    if (meta && end > meta.duration + .1) return toast('El tramo supera la duración del video.', 'err');
+    ranges.push({ start: +pendingStart.toFixed(2), end: +end.toFixed(2) });
+    pendingStart = null; pendingLabel.textContent = 'Tramo agregado. Marcá el inicio del siguiente clip cuando quieras.';
+    drawRanges();
+  }
+  async function loadPreview() {
+    const link = url.value.trim(), requestedId = youtubeVideoId(link);
+    if (!requestedId) return toast('Pegá un enlace válido de un video de YouTube.', 'err');
+    videoId = requestedId;
+    previewButton.disabled = true;
+    status.textContent = 'Cargando información del video…';
+    let iframeInserted = false;
+    try {
+      const result = await api('/api/youtube/clips/info?url=' + encodeURIComponent(link));
+      if (closed || url.value.trim() !== link || videoId !== requestedId) return;
+      meta = result;
+      if (!Number.isFinite(Number(meta.duration)) || Number(meta.duration) <= 0) throw new Error('Este enlace no tiene una duración disponible para crear clips.');
+      meta.duration = Number(meta.duration);
+      metaBox.style.display = 'flex';
+      metaBox.replaceChildren(meta.thumbnail ? h('img', { src: meta.thumbnail, style: { width: '110px', borderRadius: '6px' } }) : null,
+        h('div', { class: 't' }, h('b', {}, meta.title || 'Video de YouTube'), h('span', { class: 'small muted' }, `${meta.uploader || ''} · ${fmtDur(meta.duration)}`)));
+      if (player && player.destroy) player.destroy();
+      const embed = new URL(`https://www.youtube.com/embed/${requestedId}`);
+      embed.searchParams.set('enablejsapi', '1');
+      embed.searchParams.set('controls', '1');
+      embed.searchParams.set('rel', '0');
+      embed.searchParams.set('origin', location.origin);
+      const target = h('iframe', {
+        id: 'yt-clip-player-' + uid(), title: 'Vista previa de YouTube', src: embed.toString(),
+        referrerpolicy: 'strict-origin-when-cross-origin',
+        allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
+        allowfullscreen: true,
+        style: { width: '100%', height: '100%', border: '0', display: 'block' }
+      });
+      playerBox.replaceChildren(target);
+      iframeInserted = true;
+      status.textContent = 'Cargando el reproductor de YouTube…';
+      const YT = await youtubePlayerApi();
+      if (closed || url.value.trim() !== link || videoId !== requestedId) return;
+      playerReady = false; playerFailed = false;
+      player = new YT.Player(target, {
+        events: {
+          onReady: () => {
+            if (!closed) {
+              playerReady = true;
+              clearTimeout(playerReadyTimer);
+              markStart.disabled = false; markEnd.disabled = false;
+              status.textContent = 'Vista previa lista. Marcá inicio y final para crear varios clips manuales.';
+            }
+          },
+          onError: event => {
+            if (closed) return;
+            playerFailed = true;
+            clearTimeout(playerReadyTimer);
+            markStart.disabled = true; markEnd.disabled = true;
+            status.replaceChildren(youtubePlayerError(event.data), ' ', h('a', {
+              href: `https://www.youtube.com/watch?v=${videoId}`, target: '_blank', rel: 'noopener noreferrer'
+            }, 'Abrir en YouTube'));
+          }
+        }
+      });
+      playerReadyTimer = setTimeout(() => {
+        if (closed || playerReady || playerFailed || !player || !player.getIframe || !player.getIframe()) return;
+        markStart.disabled = true; markEnd.disabled = true;
+        status.replaceChildren('YouTube no terminó de cargar la vista previa. ', h('a', {
+          href: `https://www.youtube.com/watch?v=${videoId}`, target: '_blank', rel: 'noopener noreferrer'
+        }, 'Abrir en YouTube'));
+      }, 12000);
+      clearInterval(clock);
+      clock = setInterval(() => { const t = timeNow(); if (t != null) timeLabel.textContent = fmtDur(t); }, 300);
+    } catch (e) {
+      if (!closed && url.value.trim() === link) {
+        status.textContent = iframeInserted
+          ? `El video quedó en vista previa, pero no pude activar el control de tiempos: ${e.message || 'falló el reproductor de YouTube.'}`
+          : `No pude cargar la vista previa: ${e.message || 'falló el reproductor de YouTube.'}`;
+        toast(e.message || 'No pude cargar el video.', 'err');
+      }
+    }
+    finally { previewButton.disabled = false; }
+  }
+  async function showOutputs(result, kind) {
+    await loadAssets();
+    outputs = result.clips || [];
+    selected = new Set(outputs.map((_, i) => i));
+    const addButton = h('button', { class: 'btn pri mt', disabled: !selected.size, onClick: e => {
+      if (!selected.size) return toast('Seleccioná al menos un clip.', 'err');
+      for (const i of selected) { const asset = assetById(outputs[i].asset_id); if (asset) addAssetClip(asset); }
+      toast(`${selected.size} clips agregados a la línea de tiempo.`, 'ok');
+      e.currentTarget.disabled = true;
+    } }, 'Agregar seleccionados a la línea de tiempo');
+    outputList.replaceChildren(result.warning && h('div', { class: 'hint mt', style: { color: 'var(--danger, #ff7777)' } },
+      `Se guardaron ${outputs.length} clips; algunos tramos fallaron: ${result.warning}`),
+      h('div', { class: 'hint mt' }, `${outputs.length} clips listos en la biblioteca. Seleccioná cuáles querés poner en la línea de tiempo.`),
+      ...outputs.map((clip, i) => {
+        const box = h('input', { type: 'checkbox', checked: true });
+        box.addEventListener('change', () => {
+          box.checked ? selected.add(i) : selected.delete(i);
+          addButton.disabled = !selected.size;
+        });
+        const asset = assetById(clip.asset_id);
+        return h('div', { class: 'it row' }, box, h('div', { class: 't' }, h('b', {}, clip.title || (asset && asset.name) || `Clip ${i + 1}`),
+          h('span', { class: 'small muted' }, `${fmtDur(clip.end_ms / 1000 - clip.start_ms / 1000)} · ${fmtDur(clip.start_ms / 1000)}–${fmtDur(clip.end_ms / 1000)} del video${clip.total == null ? '' : ` · puntaje ${clip.total}`}`)),
+          h('span', { class: 'small muted' }, kind === 'ai' && clip.text ? clip.text.slice(0, 100) : 'Editable en la línea de tiempo'));
+      }), addButton);
+  }
+  async function createManualClips() {
+    if (busy) return;
+    const selectedRanges = ranges.map(r => ({ start_ms: Math.round(Number(r.start) * 1000), end_ms: Math.round(Number(r.end) * 1000) }));
+    if (!selectedRanges.length || selectedRanges.some(r => !Number.isFinite(r.start_ms) || !Number.isFinite(r.end_ms) || r.start_ms < 0 || r.end_ms <= r.start_ms || r.end_ms > meta.duration * 1000)) {
+      return toast('Revisá que cada tramo tenga un inicio y un final válidos dentro del video.', 'err');
+    }
+    setBusy(true);
+    try {
+      const result = await runJob('Descargando los clips marcados…', '/api/youtube/clips/manual', { url: url.value.trim(), ranges: selectedRanges, browser: browser.value || null });
+      await showOutputs(result, 'manual');
+      toast('Los tramos se procesaron. El video fuente temporal ya se eliminó.', 'ok');
+    } catch { /* runJob ya muestra el error */ } finally { setBusy(false); }
+  }
+  async function analyzeVideo() {
+    if (busy) return;
+    const n = Number(count.value);
+    if (!meta || !videoId) return toast('Cargá primero la vista previa del video.', 'err');
+    if (!Number.isInteger(n) || n < 1 || n > 20) return toast('Elegí entre 1 y 20 sugerencias.', 'err');
+    const clipDuration = Number(duration.value) * (durationUnit.value === 'minutes' ? 60 : 1);
+    if (!Number.isFinite(clipDuration) || clipDuration < 5 || clipDuration > 1800) return toast('La duración debe estar entre 5 segundos y 30 minutos.', 'err');
+    setBusy(true);
+    outputs = []; selected.clear(); outputList.replaceChildren();
+    try {
+      const result = await runJob('Analizando audio y descargando clips…', '/api/youtube/clips/ai', { url: url.value.trim(), count: n,
+        duration: clipDuration, language: S.settings.lang || null, model: S.settings.whisper, browser: browser.value || null });
+      await showOutputs(result, 'ai');
+      toast(result.warning ? `La IA guardó ${result.clips.length} clips; algunos tramos no se pudieron descargar.` : 'La IA preparó los clips editables y se eliminó el video fuente temporal.', result.warning ? 'err' : 'ok');
+    } catch { /* runJob ya muestra el error */ } finally { setBusy(false); }
+  }
+  url.addEventListener('input', () => {
+    meta = null; videoId = null; pendingStart = null; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
+    clearInterval(clock);
+    clearTimeout(playerReadyTimer);
+    if (player && player.destroy) player.destroy();
+    player = null; playerBox.replaceChildren(); metaBox.replaceChildren(); metaBox.style.display = 'none';
+    timeLabel.textContent = '00:00'; pendingLabel.textContent = 'Marcá el inicio y el final del tramo.';
+    markStart.disabled = true; markEnd.disabled = true; createManual.disabled = true;
+    outputList.replaceChildren(); drawRanges();
+    status.textContent = 'El enlace cambió. Cargá la vista previa antes de marcar o analizar clips.';
+  });
+}
+
+// ---------- grabar pantalla ----------
+export function openRecord(onFile) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('Tu navegador no permite grabar pantalla.', 'err');
+  let mic = true, sys = true, rec = null, chunks = [], streams = [];
+  const status = h('p', { class: 'hint' }, 'Elegí qué grabar y tocá Empezar. Se guarda en tu biblioteca.');
+  const tog = (label, get, set) => { const t = h('div', { class: 'tog' + (get() ? ' on' : ''), onClick: () => { set(!get()); t.classList.toggle('on', get()); } }); return h('div', { class: 'sw mb' }, t, label); };
+  const stop = () => { if (rec && rec.state !== 'inactive') rec.stop(); };
+  const m = modal({ title: 'Grabar pantalla', body: h('div', {}, tog('Micrófono', () => mic, v => mic = v), tog('Audio del sistema / pestaña', () => sys, v => sys = v), status), onClose: stop, actions: [{ label: 'Cancelar' },
+    { label: 'Empezar a grabar', primary: true, keepOpen: true, onClick: async (e) => {
+      try {
+        const disp = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: sys });
+        streams.push(disp);
+        const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination();
+        if (disp.getAudioTracks().length) ctx.createMediaStreamSource(new MediaStream(disp.getAudioTracks())).connect(dest);
+        if (mic) { try { const ms = await navigator.mediaDevices.getUserMedia({ audio: true }); streams.push(ms); ctx.createMediaStreamSource(ms).connect(dest); } catch (er) { toast('No pude usar el micrófono.'); } }
+        const out = new MediaStream([...disp.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+        rec = new MediaRecorder(out, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm' });
+        rec.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+        rec.onstop = async () => {
+          streams.forEach(s => s.getTracks().forEach(t => t.stop())); ctx.close();
+          const f = new File([new Blob(chunks, { type: 'video/webm' })], `grabacion_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`);
+          m.close(); onFile && onFile(f);
+        };
+        disp.getVideoTracks()[0].addEventListener('ended', stop);
+        rec.start(1000);
+        status.textContent = '● Grabando… tocá “Detener” cuando termines.';
+        e.target.textContent = 'Detener y guardar'; e.target.onclick = stop;
+      } catch (er) { toast('No se pudo empezar: ' + er.message, 'err'); }
+      return false;
+    } }] });
+}
+
+// ---------- recorte con rectángulo ----------
+// Devuelve {x,y,w,h} (fracciones del video) o null si "Omitir". `ratio` = ancho/alto de la zona donde se verá (para la opción "mantener proporción").
+export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop = false) {
+  return new Promise((resolve, reject) => {
+    const v = h('video', { src: `/api/assets/${asset.id}/media`, muted: true, preload: 'auto' });
+    v.addEventListener('loadedmetadata', () => { v.currentTime = clamp(t0, 0, (asset.duration_ms || 1000) / 1000 - .1); });
+    const HS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    const rect = h('div', { class: 'rect' }, HS.map(k => h('i', { class: 'ch ' + k, 'data-h': k })));
+    const box = h('div', { class: 'cropbox' }, v, rect);
+    const aw = asset.width || 16, ah = asset.height || 9, MIN = .04;
+    let lock = !!ratio && !fillCrop;
+    let R = { x: .25, y: .2, w: .5, h: .5 };
+    const hFrom = w => w * aw / (ah * (ratio || aw / ah));       // alto (fracción) para un ancho dado, con la proporción de destino
+    const wFrom = hh => hh * ah * (ratio || aw / ah) / aw;
+    const draw = () => Object.assign(rect.style, { left: R.x * 100 + '%', top: R.y * 100 + '%', width: R.w * 100 + '%', height: R.h * 100 + '%' });
+    const fix = () => { // mantiene la proporción de destino y dentro del cuadro
+      if (!lock) return;
+      let w = R.w, hh = hFrom(w);
+      if (hh > 1) { hh = 1; w = wFrom(hh); }
+      R.w = w; R.h = hh; R.x = clamp(R.x, 0, 1 - R.w); R.y = clamp(R.y, 0, 1 - R.h);
+    };
+    fix(); draw();
+    box.addEventListener('pointerdown', e => {
+      const b = box.getBoundingClientRect(), fx = ev => (ev.clientX - b.left) / b.width, fy = ev => (ev.clientY - b.top) / b.height;
+      const k = e.target.dataset && e.target.dataset.h, R0 = { ...R }, px = fx(e), py = fy(e);
+      let mv;
+      if (k) {                                                   // arrastrar una manija
+        mv = ev => {
+          let x1 = R0.x, y1 = R0.y, x2 = R0.x + R0.w, y2 = R0.y + R0.h;
+          const X = clamp(fx(ev), 0, 1), Y = clamp(fy(ev), 0, 1);
+          if (k.includes('w')) x1 = Math.min(X, x2 - MIN); if (k.includes('e')) x2 = Math.max(X, x1 + MIN);
+          if (k.includes('n')) y1 = Math.min(Y, y2 - MIN); if (k.includes('s')) y2 = Math.max(Y, y1 + MIN);
+          if (lock) {                                            // proporción fija: manda el eje que se movió
+            let w = x2 - x1, hh = y2 - y1;
+            if (k === 'n' || k === 's') w = wFrom(hh); else hh = hFrom(w);
+            if (k.length === 2) { /* esquina: manda el ancho */ hh = hFrom(w); }
+            if (k.includes('w')) x1 = x2 - w; else if (k.includes('e')) x2 = x1 + w; else { const cx = (R0.x + R0.w / 2); x1 = cx - w / 2; x2 = cx + w / 2; }
+            if (k.includes('n')) y1 = y2 - hh; else if (k.includes('s')) y2 = y1 + hh; else { const cy = (R0.y + R0.h / 2); y1 = cy - hh / 2; y2 = cy + hh / 2; }
+            if (x1 < 0 || y1 < 0 || x2 > 1 || y2 > 1) return;    // no salir del cuadro
+          }
+          R = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }; draw();
+        };
+      } else if (e.target === rect) {                            // mover
+        const ox = px - R0.x, oy = py - R0.y;
+        mv = ev => { R.x = clamp(fx(ev) - ox, 0, 1 - R.w); R.y = clamp(fy(ev) - oy, 0, 1 - R.h); draw(); };
+      } else {                                                   // dibujar uno nuevo
+        mv = ev => {
+          const X = clamp(fx(ev), 0, 1), Y = clamp(fy(ev), 0, 1);
+          let w = Math.max(MIN, Math.abs(X - px)), hh = Math.max(MIN, Math.abs(Y - py));
+          if (lock) { hh = hFrom(w); const mh = Y >= py ? 1 - py : py; if (hh > mh) { hh = mh; w = wFrom(hh); } }
+          R = { x: X >= px ? px : px - w, y: Y >= py ? py : py - hh, w, h: hh }; if (R.x < 0) R.x = 0; if (R.y < 0) R.y = 0; draw();
+        };
+      }
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', () => window.removeEventListener('pointermove', mv), { once: true });
+    });
+    const slider = h('input', { type: 'range', min: 0, max: Math.max(1, Math.floor((asset.duration_ms || 1000) / 1000)), step: .5, value: t0, onInput: e => { v.currentTime = +e.target.value; } });
+    const lockTog = h('div', { class: 'tog' + (lock ? ' on' : ''), onClick: () => { lock = !lock; lockTog.classList.toggle('on', lock); fix(); draw(); } });
+    // Al aceptar, el recuadro se ajusta a la proporción del destino SIN perder lo marcado (así la persona/juego llena toda su zona)
+    const cover = r => {
+      if (fillCrop || !ratio) return r;
+      let w = r.w, hh = r.h;
+      if ((r.w * aw) / (r.h * ah) > ratio) hh = hFrom(w); else w = wFrom(hh);
+      let x = r.x + (r.w - w) / 2, y = r.y + (r.h - hh) / 2;
+      if (w > 1) { hh /= w; w = 1; } if (hh > 1) { w /= hh; hh = 1; }
+      return { x: clamp(x, 0, 1 - w), y: clamp(y, 0, 1 - hh), w, h: hh };
+    };
+    let finished = false;
+    modal({ title, wide: true, body: h('div', { class: 'col' }, box, h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Momento'), slider),
+      fillCrop
+        ? h('p', { class: 'hint' }, 'Marcá solo la cámara. Al aplicar la plantilla, este recorte se ampliará para llenar toda la franja superior y se recortará lo que sobre.')
+        : h('div', { class: 'sw' }, lockTog, h('span', {}, 'Mantener la proporción de destino'), h('span', { class: 'small muted' }, '(apagado = forma libre; al aceptar se ajusta para que llene toda su zona)')),
+      h('p', { class: 'hint' }, 'Tirá de las esquinas o de los bordes para agrandar, achicar o estirar. Arrastrá dentro del recuadro para moverlo, o dibujá uno nuevo sobre la imagen.')),
+      onClose: () => { if (!finished) reject(new Error('cancelado')); },
+      actions: [{ label: 'Cancelar' }, optional ? { label: 'Omitir (centrar)', onClick: () => { finished = true; resolve(null); } } : null,
+        { label: 'Usar este recuadro', primary: true, onClick: () => { finished = true; const q = cover(R); resolve({ x: +q.x.toFixed(4), y: +q.y.toFixed(4), w: +q.w.toFixed(4), h: +q.h.toFixed(4) }); } }].filter(Boolean) });
+  });
+}
+
+// ---------- ideas de gancho ----------
+export async function openHooks(clip, addText) {
+  let r;
+  try { r = await api(`/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}`); } catch (e) { return toast(e.message, 'err'); }
+  if (!r.options.length) return toast('Necesito la transcripción: usá “Subtítulos automáticos” primero.');
+  let m;
+  m = modal({ title: 'Ideas de título / gancho', body: h('div', { class: 'list' }, r.options.map(o => h('div', { class: 'it', style: { cursor: 'pointer' }, onClick: () => { addText(o); m.close(); } }, h('div', { class: 't' }, h('b', { style: { whiteSpace: 'normal' } }, o)), h('span', { class: 'small muted' }, 'Agregar')))) });
+}
+
+// ---------- paleta de comandos ----------
+export function openPalette(cmds) {
+  const inp = h('input', { type: 'search', placeholder: 'Escribí un comando o el nombre de un medio…' });
+  const list = h('div', { style: { marginTop: '8px', maxHeight: '50vh', overflow: 'auto' } });
+  let idx = 0, shown = [];
+  const m = modal({ title: 'Buscar', body: h('div', { style: { width: 'min(80vw,520px)' } }, inp, list) });
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    const all = [...cmds, ...S.assets.map(a => ({ label: 'Agregar a la línea de tiempo: ' + a.name, run: () => addAssetClip(a) }))];
+    shown = all.filter(c => !q || c.label.toLowerCase().includes(q)).slice(0, 12); idx = Math.min(idx, Math.max(0, shown.length - 1));
+    list.replaceChildren(...shown.map((c, i) => h('div', { class: 'cmd' + (i === idx ? ' on' : ''), onClick: () => { m.close(); c.run(); } }, h('span', {}, c.label), c.key ? h('kbd', { style: { marginLeft: 'auto' } }, c.key) : null)));
+  };
+  inp.addEventListener('input', () => { idx = 0; draw(); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { idx = Math.min(shown.length - 1, idx + 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter' && shown[idx]) { m.close(); shown[idx].run(); }
+  });
+  draw(); inp.focus();
+}

@@ -1,0 +1,968 @@
+import json, math, os, re, shutil, subprocess, sys, tempfile, time, uuid
+from pathlib import Path
+from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
+
+from . import ai, faces, ingest, media, projects
+from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
+from .db import ex, init_db, one, q
+from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
+from .jobs import get_job, set_retry_data, start_job
+from .timeline_render import ASPECTS, render_project
+
+STATIC = Path(__file__).parent / "static"
+app = Flask(__name__, static_folder=str(STATIC), static_url_path="")
+app.config["MAX_CONTENT_LENGTH"] = None
+ensure_dirs()
+init_db()
+from .ffmpeg_utils import ensure_path
+ensure_path()
+ingest.cleanup_youtube_clip_temp()
+
+
+# ---------------- util ----------------
+def err(msg, code=400):
+    return jsonify({"error": msg}), code
+
+
+class InvalidRequest(ValueError):
+    pass
+
+
+def json_object():
+    body = request.get_json(silent=True)
+    if body is None:
+        if request.data:
+            raise InvalidRequest("El cuerpo JSON está vacío o mal formado.")
+        return {}
+    if not isinstance(body, dict):
+        raise InvalidRequest("El cuerpo debe ser un objeto JSON.")
+    return body
+
+
+def request_number(value, label):
+    if isinstance(value, bool):
+        raise InvalidRequest(f"{label} debe ser un número válido.")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise InvalidRequest(f"{label} debe ser un número válido.")
+    if not math.isfinite(number):
+        raise InvalidRequest(f"{label} debe ser un número válido.")
+    return number
+
+
+def request_integer(value, label):
+    number = request_number(value, label)
+    if not number.is_integer():
+        raise InvalidRequest(f"{label} debe ser un número entero.")
+    return int(number)
+
+
+def need_asset(aid):
+    a = one("SELECT * FROM assets WHERE id=?", (aid,))
+    if not a or a.get("source_type") == "youtube_clip_temp":
+        abort(err("Medio no encontrado", 404))
+    return a
+
+
+def asset_map():
+    return {a["id"]: a for a in q("SELECT * FROM assets")}
+
+
+def safe(s):
+    return re.sub(r"[^\w\- ]+", "", s or "", flags=re.U).strip().replace(" ", "_")[:40] or "video"
+
+
+def _pub(a):
+    a = dict(a)
+    a["missing"] = not Path(a.get("path") or "").is_file()
+    a.pop("path", None)
+    a.pop("proxy_path", None)
+    return a
+
+
+@app.errorhandler(Exception)
+def on_error(e):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    import traceback
+    traceback.print_exc()
+    return err("Ocurrió un error interno. Revisá la consola de la aplicación para ver los detalles.", 500)
+
+
+@app.errorhandler(InvalidRequest)
+def on_invalid_request(e):
+    return err(str(e), 400)
+
+
+# ---------------- páginas / estado ----------------
+@app.get("/")
+def index():
+    return send_from_directory(STATIC, "index.html")
+
+
+@app.get("/api/health")
+def health():
+    t = check_tools()
+    mods = {}
+    for m in ("faster_whisper", "yt_dlp", "numpy"):
+        try:
+            __import__(m)
+            mods[m] = True
+        except Exception:
+            mods[m] = False
+    mods["cv2"] = faces.opencv_ok()
+    return jsonify({"ffmpeg": bool(t["ffmpeg"]), "ffprobe": bool(t["ffprobe"]), "modules": mods, "storage": str(STORAGE),
+                    "whisper_model": WHISPER_MODEL, "aspects": list(ASPECTS), "platform": sys.platform})
+
+
+@app.get("/api/presets")
+def presets():
+    saved = [{"id": r["id"], "name": r["name"], "style": json.loads(r["data"])}
+             for r in q("SELECT id,name,data FROM caption_styles ORDER BY name COLLATE NOCASE")]
+    return jsonify({"caption": ai.CAPTION_PRESETS, "caption_default": ai.caption_style("karaoke"), "saved_caption": saved})
+
+
+def _caption_style_payload(body):
+    name, style = body.get("name"), body.get("style")
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+        return None, "El nombre debe tener entre 1 y 80 caracteres."
+    if not isinstance(style, dict) or len(style) > 24:
+        return None, "El diseño de subtítulos no es válido."
+    allowed = {"label", "font", "base", "hl", "key", "out", "ow", "shadow", "upper", "box", "glow", "anim", "preset", "word", "keywords", "size", "brand"}
+    if set(style) - allowed:
+        return None, "El diseño contiene opciones no compatibles."
+    clean = dict(style)
+    for key in ("base", "hl", "key", "out"):
+        value = clean.get(key)
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value)):
+            return None, f"El color {key} no es válido."
+    for key, low, high in (("size", .01, .2), ("ow", 0, .5), ("shadow", 0, .5)):
+        if key in clean:
+            try:
+                clean[key] = max(low, min(high, float(clean[key])))
+            except (TypeError, ValueError):
+                return None, f"El valor {key} no es válido."
+    if "font" in clean and (not isinstance(clean["font"], str) or len(clean["font"]) > 64):
+        return None, "La fuente no es válida."
+    if clean.get("brand") is not None:
+        brand = clean["brand"]
+        if not isinstance(brand, dict) or not isinstance(brand.get("text"), str) or not brand["text"].strip() or len(brand["text"]) > 40:
+            return None, "La marca debe tener entre 1 y 40 caracteres."
+        color = brand.get("color", "#FFFFFF")
+        if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            return None, "El color de la marca no es válido."
+        clean["brand"] = {"text": brand["text"].strip(), "color": color}
+    return (name.strip(), clean), None
+
+
+@app.post("/api/caption-styles")
+def caption_style_create():
+    payload, error = _caption_style_payload(request.json or {})
+    if error:
+        return err(error)
+    name, style = payload
+    ex("INSERT INTO caption_styles(name,data) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data,updated_at=CURRENT_TIMESTAMP",
+       (name, json.dumps(style)))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/caption-styles/<int:sid>")
+def caption_style_delete(sid):
+    ex("DELETE FROM caption_styles WHERE id=?", (sid,))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/jobs/<int:jid>")
+def job(jid):
+    j = get_job(jid)
+    return jsonify(j) if j else err("No existe", 404)
+
+
+# ---------------- biblioteca de medios ----------------
+@app.get("/api/assets")
+def assets():
+    return jsonify([_pub(a) for a in q("SELECT * FROM assets WHERE source_type IS NULL OR source_type!='youtube_clip_temp' ORDER BY id DESC")])
+
+
+def _clear_asset_cache(aid):
+    paths = [THUMBS / f"a{aid}.jpg", CACHE / f"peaks_{aid}.json"]
+    try:
+        paths.extend(CACHE.glob(f"sprite_v4_{aid}_*.jpg"))
+    except OSError:
+        pass
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _projects_using_asset(aid):
+    used_by = []
+    for project in q("SELECT id,name,data FROM projects"):
+        try:
+            data = json.loads(project["data"] or "{}")
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("clips", []), list):
+            return None
+        if any(isinstance(clip, dict) and str(clip.get("asset")) == str(aid) for clip in data.get("clips", [])):
+            used_by.append(project)
+    return used_by
+
+
+@app.post("/api/assets/upload")
+def upload():
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return err("No llegó ningún archivo")
+    ext = Path(f.filename).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        return err(f"Formato no soportado ({ext})")
+    dest = IMPORTS / f"{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
+    f.save(dest)
+    name = request.form.get("name") or Path(f.filename).stem
+    jid = start_job("import", lambda upd: ingest.register_asset(name, dest, "upload", None, upd))
+    return jsonify({"job_id": jid})
+
+
+@app.post("/api/assets/<int:aid>/relink")
+def relink_asset(aid):
+    if not one("SELECT id FROM assets WHERE id=?", (aid,)):
+        return err("Medio no encontrado", 404)
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return err("Elegí un archivo para relocalizar el medio.")
+    ext = Path(f.filename).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        return err(f"Formato no soportado ({ext})")
+    dest = IMPORTS / f"relink_{aid}_{uuid.uuid4().hex[:8]}{ext}"
+    f.save(dest)
+    jid = start_job("relink", lambda upd: ingest.relink_asset(aid, dest, upd))
+    return jsonify({"job_id": jid})
+
+
+@app.post("/api/assets/import-path")
+def import_path():
+    body = json_object()
+    source = body.get("path", "")
+    if not isinstance(source, str):
+        raise InvalidRequest("La ruta del archivo debe ser texto.")
+    p = Path(source.strip().strip('"'))
+    if not p.is_file() or p.suffix.lower() not in ALLOWED_EXT:
+        return err("No encuentro ese archivo o el formato no es compatible.")
+    jid = start_job("import", lambda upd: ingest.register_asset(p.stem, p, "path", str(p), upd))
+    return jsonify({"job_id": jid})
+
+
+@app.get("/api/youtube/info")
+def yt_info():
+    try:
+        return jsonify(ingest.yt_info(request.args["url"]))
+    except ImportError:
+        return err("Falta yt-dlp. Ejecutá install.bat otra vez.")
+    except Exception as e:
+        return err("No pude leer ese link: " + ingest.clean_err(e))
+
+
+@app.get("/api/youtube/clips/info")
+def youtube_clips_info():
+    try:
+        url = ingest.normalize_youtube_url(request.args.get("url", ""))
+        return jsonify(ingest.yt_info(url))
+    except ImportError:
+        return err("Falta yt-dlp. Ejecutá install.bat otra vez.")
+    except Exception as e:
+        return err("No pude leer ese link: " + ingest.clean_err(e))
+
+
+@app.post("/api/assets/import-youtube")
+def import_youtube():
+    body = json_object()
+    url = body.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise InvalidRequest("Pegá un enlace de YouTube válido.")
+    jid = start_job("youtube", lambda upd: ingest.yt_download(url.strip(), body.get("height"), upd))
+    return jsonify({"job_id": jid})
+
+
+def _youtube_clip_ranges(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 20:
+        raise ValueError("Elegí entre 1 y 20 tramos para crear clips.")
+    ranges = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("Hay un tramo de video inválido.")
+        start, end = item.get("start_ms"), item.get("end_ms")
+        if isinstance(start, bool) or isinstance(end, bool):
+            raise ValueError("Los tiempos de los tramos deben ser números válidos.")
+        try:
+            start, end = int(start), int(end)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Los tiempos de los tramos deben ser números válidos.")
+        if start < 0 or end - start < 100:
+            raise ValueError("Cada tramo debe durar al menos 0,1 segundos.")
+        ranges.append({"start_ms": start, "end_ms": end})
+    return ranges
+
+
+@app.post("/api/youtube/clips/manual")
+def youtube_clips_manual():
+    body = request.json or {}
+    if not isinstance(body, dict):
+        return err("Los datos del video no son válidos.")
+    try:
+        url = ingest.normalize_youtube_url(body.get("url"))
+        browser = ingest.normalize_youtube_browser(body.get("browser"))
+        ranges = _youtube_clip_ranges(body.get("ranges"))
+    except ValueError as e:
+        return err(str(e))
+    return jsonify({"job_id": start_job("youtube-clips", lambda upd: _youtube_manual_job(url, ranges, upd, browser))})
+
+
+@app.post("/api/youtube/clips/ai")
+def youtube_clips_ai():
+    body = request.json or {}
+    if not isinstance(body, dict):
+        return err("Los datos del video no son válidos.")
+    try:
+        url = ingest.normalize_youtube_url(body.get("url"))
+        browser = ingest.normalize_youtube_browser(body.get("browser"))
+        if isinstance(body.get("count", 5), bool):
+            raise ValueError("Elegí entre 1 y 20 sugerencias.")
+        count = int(body.get("count", 5))
+        if not 1 <= count <= 20:
+            raise ValueError("Elegí entre 1 y 20 sugerencias.")
+        if isinstance(body.get("duration", 45), bool):
+            raise ValueError("La duración debe estar entre 5 segundos y 30 minutos.")
+        duration_seconds = float(body.get("duration", 45))
+        if not 5 <= duration_seconds <= 1800:
+            raise ValueError("La duración debe estar entre 5 segundos y 30 minutos.")
+    except (ValueError, TypeError, OverflowError) as e:
+        return err(str(e))
+    language = body.get("language")
+    if language is not None and (not isinstance(language, str) or language not in {"es", "en", "pt", "fr", "it", "de"}):
+        return err("El idioma de transcripción no es compatible.")
+    model = body.get("model") or WHISPER_MODEL
+    if not isinstance(model, str) or model not in {"tiny", "base", "small", "medium"}:
+        return err("El modelo de transcripción no es compatible.")
+    return jsonify({"job_id": start_job("youtube-clips-ai", lambda upd: _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser))})
+
+
+@app.patch("/api/assets/<int:aid>")
+def patch_asset(aid):
+    need_asset(aid)
+    name = (request.json or {}).get("name")
+    if name:
+        ex("UPDATE assets SET name=? WHERE id=?", (name, aid))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/assets/<int:aid>")
+def del_asset(aid):
+    a = need_asset(aid)
+    used_by = _projects_using_asset(aid)
+    if used_by is None:
+        return err("No pude comprobar qué proyectos usan este medio; no lo eliminé.", 409)
+    if used_by:
+        names = ", ".join(f"{p['name']} (#{p['id']})" for p in used_by)
+        return err(f"No se eliminó: este medio todavía se usa en {names}. Quitalo de esos proyectos y guardalos primero.", 409)
+    for t in ("words", "segments", "ai_clips"):
+        ex(f"DELETE FROM {t} WHERE asset_id=?", (aid,))
+    ex("DELETE FROM assets WHERE id=?", (aid,))
+    if a["source_type"] == "upload":  # solo borramos copias que hizo la app
+        for k in ("path", "proxy_path"):
+            try:
+                if a[k] and Path(a[k]).is_relative_to(STORAGE):
+                    Path(a[k]).unlink(missing_ok=True)
+            except Exception:
+                pass
+    _clear_asset_cache(aid)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/assets/<int:aid>/media")
+def asset_media(aid):
+    a = need_asset(aid)
+    p = a["proxy_path"] or a["path"]
+    if not p or not Path(p).exists():
+        return err("El archivo ya no existe en disco", 404)
+    return send_file(p, conditional=True, max_age=0)
+
+
+@app.get("/api/assets/<int:aid>/thumb")
+def asset_thumb(aid):
+    a = need_asset(aid)
+    if a["kind"] == "image":
+        return send_file(a["path"], max_age=3600)
+    t = media.thumb(a)
+    return send_file(t, max_age=3600) if t else abort(404)
+
+
+@app.get("/api/assets/<int:aid>/sprite")
+def asset_sprite(aid):
+    a = need_asset(aid)
+    if a["kind"] != "video":
+        abort(404)
+    return send_file(media.sprite(a, request.args.get("start", 0, type=float),
+                                  request.args.get("duration", type=float),
+                                  request.args.get("step", type=float)), max_age=3600)
+
+
+@app.get("/api/assets/<int:aid>/peaks")
+def asset_peaks(aid):
+    a = need_asset(aid)
+    if not a["has_audio"]:
+        return jsonify({"per_sec": 20, "peaks": []})
+    return Response(media.peaks(a), mimetype="application/json")
+
+
+# ---------------- IA ----------------
+@app.post("/api/assets/<int:aid>/transcribe")
+def transcribe(aid):
+    need_asset(aid)
+    b = request.json or {}
+    jid = start_job("transcribe", lambda upd: ai.transcribe(aid, upd, b.get("language"), b.get("model")))
+    return jsonify({"job_id": jid})
+
+
+@app.post("/api/assets/<int:aid>/detect-language")
+def detect_asset_language(aid):
+    a = need_asset(aid)
+    if not a["transcribed"]:
+        return err("Primero transcribí el audio.")
+    b = request.json or {}
+    jid = start_job("language", lambda upd: ai.detect_language(aid, upd, b.get("model")))
+    return jsonify({"job_id": jid})
+
+
+@app.get("/api/assets/<int:aid>/transcript")
+def transcript(aid):
+    need_asset(aid)
+    return jsonify(q("SELECT start_ms,end_ms,text FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,)))
+
+
+@app.post("/api/assets/<int:aid>/translate-lines")
+def translate_caption_lines(aid):
+    need_asset(aid)
+    b = request.json or {}
+    source, target = b.get("source_language"), b.get("target_language")
+    texts = b.get("texts")
+    if source not in ("en", "es") or target not in ("en", "es"):
+        return err("La traducción de subtítulos está disponible entre inglés y español.")
+    if not isinstance(texts, list) or len(texts) > 5000 or any(not isinstance(t, str) or len(t) > 1000 for t in texts):
+        return err("Las frases para traducir no son válidas.")
+    jid = start_job("translation", lambda upd: {"texts": ai.translate_lines(texts, source, target, upd)})
+    return jsonify({"job_id": jid})
+
+
+@app.post("/api/assets/<int:aid>/caption-lines")
+def caption_lines(aid):
+    a = need_asset(aid)
+    b = json_object()
+    if not a["transcribed"]:
+        return err("Este medio todavía no está transcrito.")
+    start = request_number(b.get("start", 0), "El inicio")
+    end = request_number(b.get("end", a["duration_ms"] / 1000), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo de subtítulos no es válido.")
+    lines = ai.caption_lines(aid, int(start * 1000), int(end * 1000),
+                             bool(b.get("vertical", True)))
+    return jsonify(lines)
+
+
+@app.post("/api/assets/<int:aid>/silences")
+def api_silences(aid):
+    a = need_asset(aid)
+    b = json_object()
+    noise_db = request_number(b.get("noise_db", -35), "El nivel de ruido")
+    min_dur = request_number(b.get("min_dur", .5), "La duración mínima")
+    if min_dur <= 0:
+        raise InvalidRequest("La duración mínima debe ser mayor que cero.")
+    s = silences(a["path"], noise_db, min_dur)
+    return jsonify([[round(x, 3), round(y, 3)] for x, y in s])
+
+
+@app.post("/api/assets/<int:aid>/scenes")
+def api_scenes(aid):
+    a = need_asset(aid)
+    if a["kind"] != "video":
+        return err("Solo para videos.")
+    th = request_number(json_object().get("threshold", .32), "El umbral")
+    if not 0 <= th <= 1:
+        raise InvalidRequest("El umbral debe estar entre 0 y 1.")
+    jid = start_job("scenes", lambda upd: {"times": media.scenes(a["proxy_path"] or a["path"], th)})
+    return jsonify({"job_id": jid})
+
+
+@app.post("/api/assets/<int:aid>/reframe")
+def reframe(aid):
+    """Detecta personas en [start,end] y devuelve la trayectoria de la cámara virtual (x normalizada, tiempos absolutos)."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para reencuadrar no es válido.")
+    mode, who = b.get("mode", "follow"), request_integer(b.get("person", 0), "La persona")
+
+    def run(upd):
+        data = faces.analyze(a["proxy_path"] or a["path"], start, end, f"a{aid}", lambda p, m: upd(p, m))
+        if not data["persons"]:
+            return {"keys": None, "persons": 0, "message": "No detecté rostros de frente en este tramo."}
+        keys = faces.keyframes(data, mode, who, end - start)
+        return {"keys": [[round(start + t, 3), round(cx, 4)] for t, cx in keys], "persons": len(data["persons"]),
+                "pct": [p["pct"] for p in data["persons"]]}
+    return jsonify({"job_id": start_job("reframe", run)})
+
+
+@app.get("/api/assets/<int:aid>/hooks")
+def hooks(aid):
+    need_asset(aid)
+    a_ms = int(request_number(request.args.get("start", 0), "El inicio") * 1000)
+    b_ms = int(request_number(request.args.get("end", 60), "El final") * 1000)
+    if a_ms < 0 or b_ms <= a_ms:
+        raise InvalidRequest("El tramo para buscar momentos no es válido.")
+    segs = q("SELECT text FROM segments WHERE asset_id=? AND end_ms>? AND start_ms<? ORDER BY start_ms", (aid, a_ms, b_ms))
+    text = " ".join(s["text"] for s in segs)
+    return jsonify({"text": text, "options": ai.hook_options(text) if text else []})
+
+
+def _score_asset(aid, count, tmin, tmax, upd, replace=True):
+    a = one("SELECT * FROM assets WHERE id=?", (aid,))
+    segs = q("SELECT * FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,))
+    upd(10, "Buscando los mejores momentos…")
+    if replace:
+        ex("DELETE FROM ai_clips WHERE asset_id=?", (aid,))
+    avoid = [(c["start_ms"], c["end_ms"]) for c in q("SELECT start_ms,end_ms FROM ai_clips WHERE asset_id=?", (aid,))]
+    batch = int(time.time())
+    chosen = ai.pick_clips(segs, count, tmin, tmax, avoid) if segs else ai.fallback_windows(a["path"], a["duration_ms"], count, tmin, tmax, avoid)
+    ids = []
+    for c in chosen:
+        title = ai.title_from(c["text"]) if c["text"] else f"Momento {c['start_ms'] // 60000}:{c['start_ms'] // 1000 % 60:02d}"
+        ids.append(ex("""INSERT INTO ai_clips(asset_id,start_ms,end_ms,title,total,label,parts_json,reasons_json,text,batch)
+                         VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                      (aid, c["start_ms"], c["end_ms"], title, c["total"], ai.label_for(c["total"]),
+                       json.dumps(c["parts"]), json.dumps(c["reasons"]), c["text"], batch)))
+    return {"count": len(ids), "transcribed": bool(segs)}
+
+
+def _discard_youtube_clip_asset(aid):
+    asset = one("SELECT * FROM assets WHERE id=? AND source_type='upload'", (aid,))
+    if not asset:
+        return
+    for table in ("words", "segments", "ai_clips"):
+        ex(f"DELETE FROM {table} WHERE asset_id=?", (aid,))
+    ex("DELETE FROM assets WHERE id=?", (aid,))
+    storage_root = STORAGE.resolve()
+    for key in ("path", "proxy_path"):
+        try:
+            path = Path(asset[key]).resolve() if asset.get(key) else None
+            if path and path.is_relative_to(storage_root):
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+    _clear_asset_cache(aid)
+
+
+def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progress_start=0, progress_span=95, browser=None,
+                               batch_extract=False):
+    duration_ms = int(float(source_info.get("duration") or 0) * 1000)
+    if not duration_ms:
+        raise RuntimeError("No pude leer la duración del video de YouTube.")
+    for item in ranges:
+        if item["end_ms"] > duration_ms:
+            raise ValueError("Uno de los tramos termina después del final del video.")
+
+    created_ids, created_paths, results = [], [], []
+    title = str(source_info.get("title") or "Video de YouTube").strip()[:180]
+    try:
+        download_warning = None
+        download_result = ingest.yt_download_ranges(url, ranges, work_dir, upd, progress_start, progress_span * .8,
+                                                    browser=browser, batch_extract=batch_extract)
+        if batch_extract:
+            downloaded, download_warning = download_result
+        else:
+            downloaded = download_result
+        total = len(downloaded)
+        for index, item in enumerate(downloaded):
+            source_path = item["path"]
+            out = IMPORTS / f"youtube_clip_{uuid.uuid4().hex}{source_path.suffix.lower()}"
+            created_paths.append(out)
+            shutil.move(str(source_path), str(out))
+            base = progress_start + progress_span * .8 + progress_span * .2 * index / total
+            span = progress_span * .2 / total
+            upd(base, f"Guardando clip {index + 1} de {total} en Medios…")
+            clip_title = str(item.get("title") or f"{title} — Clip {index + 1}")[:240]
+            result = ingest.register_asset(clip_title, out, "upload", url,
+                lambda progress=None, message=None, b=base, s=span: upd(b + (progress or 0) * s / 100,
+                                                                        message or "Guardando clip editable…"))
+            clip_id = result["asset_id"]
+            created_ids.append(clip_id)
+            results.append({"asset_id": clip_id, "title": clip_title, "start_ms": item["start_ms"], "end_ms": item["end_ms"],
+                            "total": item.get("total"), "text": item.get("text", "")})
+        return {"clips": results, "warning": download_warning}
+    except Exception:
+        for aid in created_ids:
+            _discard_youtube_clip_asset(aid)
+        for path in created_paths:
+            try:
+                orphan = one("SELECT id FROM assets WHERE path=? AND source_type='upload'", (str(path),))
+                if orphan:
+                    _discard_youtube_clip_asset(orphan["id"])
+                if path.resolve().is_relative_to(IMPORTS.resolve()):
+                    path.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
+        raise
+
+
+def _youtube_manual_job(url, ranges, upd, browser=None):
+    with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
+        source_info = ingest.yt_info(url)
+        return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser)
+
+
+def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None):
+    temp_asset_id = None
+    with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
+        try:
+            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser)
+            temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
+            ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
+                          language=language, model=model)
+            target = float(duration_seconds)
+            tmin, tmax = max(5, target - 1), target + 1
+            _score_asset(temp_asset_id, count, tmin, tmax,
+                         lambda progress=None, message=None: upd(73 + (progress or 0) * .07, message or "Buscando los mejores momentos…"))
+            rows = q("SELECT * FROM ai_clips WHERE asset_id=? ORDER BY total DESC", (temp_asset_id,))
+            suggestions = [_aiclip(row) for row in rows]
+            if not suggestions:
+                raise RuntimeError("No encontré momentos para sugerir en ese video.")
+            ranges = [{"start_ms": c["start_ms"], "end_ms": c["end_ms"], "title": c["title"],
+                       "total": c["total"], "text": c["text"]} for c in suggestions]
+            upd(81, "Descargando solo los mejores tramos de video…")
+            return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 81, 17,
+                                               browser=browser, batch_extract=True)
+        finally:
+            if temp_asset_id:
+                ingest.delete_temporary_asset(temp_asset_id)
+
+
+@app.post("/api/assets/<int:aid>/ai-clips")
+def ai_clips_run(aid):
+    need_asset(aid)
+    b = json_object()
+    n = request_integer(b.get("count", 5), "La cantidad de clips")
+    tmin = request_number(b.get("min", 20), "La duración mínima")
+    tmax = request_number(b.get("max", 60), "La duración máxima")
+    if n < 1 or tmin < 0 or tmax <= tmin:
+        raise InvalidRequest("La cantidad y duración de los clips no son válidas.")
+    return jsonify({"job_id": start_job("aiclips", lambda upd: _score_asset(aid, n, tmin, tmax, upd, not b.get("append")))})
+
+
+def _aiclip(r):
+    r = dict(r)
+    r["parts"] = json.loads(r.pop("parts_json") or "{}")
+    r["reasons"] = json.loads(r.pop("reasons_json") or "[]")
+    return r
+
+
+@app.get("/api/assets/<int:aid>/ai-clips")
+def ai_clips_list(aid):
+    return jsonify([_aiclip(r) for r in q("SELECT * FROM ai_clips WHERE asset_id=? ORDER BY total DESC", (aid,))])
+
+
+@app.patch("/api/ai-clips/<int:cid>")
+def ai_clip_patch(cid):
+    b = json_object()
+    clip = one("SELECT * FROM ai_clips WHERE id=?", (cid,))
+    if not clip:
+        return err("No existe", 404)
+    start_ms, end_ms = clip["start_ms"], clip["end_ms"]
+    if "start_ms" in b or "end_ms" in b:
+        asset = one("SELECT duration_ms FROM assets WHERE id=?", (clip["asset_id"],))
+        if not asset:
+            return err("No existe el video de esta sugerencia.", 404)
+        start_ms = request_integer(b.get("start_ms", start_ms), "El inicio")
+        end_ms = request_integer(b.get("end_ms", end_ms), "El final")
+        if start_ms < 0 or end_ms > asset["duration_ms"] or end_ms - start_ms < 100:
+            return err("El inicio y el final tienen que quedar dentro del video y dejar al menos 0,1 s.")
+    title = b.get("title")
+    if title is not None and (not isinstance(title, str) or len(title) > 240):
+        return err("El título no puede superar 240 caracteres.")
+    ex("UPDATE ai_clips SET title=COALESCE(?,title), start_ms=?, end_ms=? WHERE id=?",
+       (title, start_ms, end_ms, cid))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/ai-clips/<int:cid>")
+def ai_clip_del(cid):
+    ex("DELETE FROM ai_clips WHERE id=?", (cid,))
+    return jsonify({"ok": True})
+
+
+def _project_from_aiclip(c, opts, upd=None):
+    a = one("SELECT * FROM assets WHERE id=?", (c["asset_id"],))
+    keys = None
+    layout = opts.get("layout", "fill")
+    if layout == "follow":
+        try:
+            d = faces.analyze(a["proxy_path"] or a["path"], c["start_ms"] / 1000, c["end_ms"] / 1000, f"a{a['id']}", None)
+            if d["persons"]:
+                keys = [[round(c["start_ms"] / 1000 + t, 3), round(cx, 4)] for t, cx in
+                        faces.keyframes(d, "follow", 0, (c["end_ms"] - c["start_ms"]) / 1000)]
+        except Exception:
+            keys = None
+        if not keys:
+            layout = "fill"
+    p = projects.from_range(a, c["start_ms"] / 1000, c["end_ms"] / 1000, opts.get("aspect", "9:16"), layout,
+                            opts.get("style", "karaoke"), c["title"], keys, opts.get("captions", True))
+    if opts.get("captions", True) and isinstance(opts.get("captionStyle"), dict):
+        style = opts["captionStyle"]
+        p["captionStyle"] = style
+        brand = style.get("brand")
+        if isinstance(brand, dict) and brand.get("text"):
+            p["clips"].append({"id": ai.uid(), "track": "tx", "type": "text", "start": 0,
+                               "dur": (c["end_ms"] - c["start_ms"]) / 1000, "x": .94, "y": .07,
+                               "scale": 1, "rot": 0, "opacity": .8,
+                               "text": {"content": brand["text"], "font": "Arial", "size": .025,
+                                        "color": brand.get("color", "#FFFFFF"), "stroke": "#000000",
+                                        "strokeW": .04, "bg": "#000000", "bgOpacity": .25,
+                                        "bold": True, "italic": False, "upper": False, "anim": "none", "shadow": .02}})
+    return p
+
+
+@app.post("/api/ai-clips/<int:cid>/project")
+def aiclip_project(cid):
+    c = one("SELECT * FROM ai_clips WHERE id=?", (cid,))
+    if not c:
+        return err("No existe", 404)
+    b = request.json or {}
+
+    def run(upd):
+        p = _project_from_aiclip(c, b)
+        pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (p["name"], json.dumps(p)))
+        return {"project_id": pid}
+    return jsonify({"job_id": start_job("aiproject", run)})
+
+
+@app.post("/api/ai-clips/export")
+def aiclips_export():
+    """Exporta varios clips de la IA directo (lote)."""
+    b = request.json or {}
+    return jsonify({"job_id": start_job("aibatch", lambda upd: _run_ai_batch(b, upd), {"kind": "aibatch", "options": b})})
+
+
+def _run_ai_batch(b, upd):
+    ids = b.get("ids", [])
+    out = []
+    for i, cid in enumerate(ids):
+        c = one("SELECT * FROM ai_clips WHERE id=?", (cid,))
+        if not c:
+            continue
+        base = i / max(1, len(ids)) * 100
+        span = 100 / max(1, len(ids))
+        upd(base, f"Clip {i + 1} de {len(ids)}: preparando…")
+        p = _project_from_aiclip(c, b)
+        pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (p["name"], json.dumps(p)))
+        result = _do_export(pid, p, b, lambda pr=None, m=None: upd(base + (pr or 0) * span / 100, f"Clip {i + 1} de {len(ids)}: {m or 'renderizando'}"))
+        out.append(result)
+        remaining = [item for item in ids[i + 1:] if one("SELECT id FROM ai_clips WHERE id=?", (item,))]
+        set_retry_data(upd.job_id, {"kind": "aibatch", "options": {**b, "ids": remaining}})
+    return {"exports": out}
+
+
+# ---------------- proyectos ----------------
+@app.get("/api/projects")
+def projects_list():
+    rows = q("SELECT id,name,created_at,updated_at,data FROM projects ORDER BY updated_at DESC")
+    out = []
+    for r in rows:
+        d = json.loads(r.pop("data") or "{}")
+        r["aspect"] = d.get("aspect")
+        r["clips"] = len(d.get("clips", []))
+        out.append(r)
+    return jsonify(out)
+
+
+@app.post("/api/projects")
+def project_new():
+    b = request.json or {}
+    p = b.get("data") or projects.default_project(b.get("name") or "Proyecto sin título", b.get("aspect", "9:16"))
+    pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (p.get("name", "Proyecto"), json.dumps(p)))
+    return jsonify({"id": pid})
+
+
+@app.get("/api/projects/<int:pid>")
+def project_get(pid):
+    r = one("SELECT * FROM projects WHERE id=?", (pid,))
+    if not r:
+        return err("Proyecto no encontrado", 404)
+    return jsonify({"id": pid, "name": r["name"], "data": json.loads(r["data"])})
+
+
+@app.put("/api/projects/<int:pid>")
+def project_put(pid):
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return err("El cuerpo debe ser un objeto JSON.", 400)
+    data = body.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list) or not isinstance(data.get("clips"), list):
+        return err("El proyecto debe incluir las listas de pistas y clips.", 400)
+    name = data.get("name") or body.get("name") or "Proyecto"
+    if not isinstance(name, str):
+        return err("El nombre del proyecto debe ser texto.", 400)
+    if not one("SELECT id FROM projects WHERE id=?", (pid,)):
+        return err("Proyecto no encontrado", 404)
+    ex("UPDATE projects SET name=?, data=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (name, json.dumps(data), pid))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/projects/<int:pid>")
+def project_del(pid):
+    ex("DELETE FROM projects WHERE id=?", (pid,))
+    return jsonify({"ok": True})
+
+
+# ---------------- exportación ----------------
+def _do_export(pid, proj, opts, upd):
+    amap = asset_map()
+    res = str(opts.get("resolution", "1080"))
+    base_name = f"{safe(proj.get('name'))}_{pid}_{res}p_{int(time.time())}.mp4"
+    name, suffix = base_name, 1
+    out = EXPORTS / name
+    while out.exists():
+        name = f"{base_name[:-4]}_{suffix}.mp4"
+        suffix += 1
+        out = EXPORTS / name
+    partial = EXPORTS / f".{name[:-4]}.{time.time_ns()}.partial.mp4"
+    published = False
+    try:
+        r = render_project(proj, amap, opts, upd, partial)
+        partial.replace(out)
+        published = True
+        eid = ex("""INSERT INTO exports(project_id,name,file_path,width,height,fps,duration_ms,size_bytes,warning)
+                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                 (pid, name, str(out), r["width"], r["height"], r["fps"], r["duration_ms"], out.stat().st_size, r["warning"]))
+    except Exception:
+        for path in (partial, out if published else None):
+            if path:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        raise
+    return {"export_id": eid, "name": name, "warning": r["warning"]}
+
+
+@app.post("/api/projects/<int:pid>/export")
+def export(pid):
+    b = request.json or {}
+    r = one("SELECT * FROM projects WHERE id=?", (pid,))
+    if not r:
+        return err("Proyecto no encontrado", 404)
+    proj = b.get("data") or json.loads(r["data"])
+    if not proj.get("clips"):
+        return err("La línea de tiempo está vacía.")
+    opts = {k: v for k, v in b.items() if k != "data"}
+    retry = {"kind": "export", "project_id": pid, "project": proj, "options": opts}
+    return jsonify({"job_id": start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)})
+
+
+@app.get("/api/jobs/retryable")
+def retryable_jobs():
+    rows = q("SELECT id,type,status,message,error,created_at,retry_data FROM jobs WHERE status IN ('failed','interrupted') AND retry_data IS NOT NULL ORDER BY id DESC")
+    out = []
+    for row in rows:
+        try:
+            retry = json.loads(row.pop("retry_data") or "null")
+            if retry and (retry.get("kind") != "aibatch" or retry.get("options", {}).get("ids")):
+                out.append(row)
+        except (TypeError, ValueError):
+            continue
+    return jsonify(out)
+
+
+@app.post("/api/jobs/<int:jid>/retry")
+def retry_job(jid):
+    job = one("SELECT status,retry_data FROM jobs WHERE id=?", (jid,))
+    if not job or job["status"] not in ("failed", "interrupted") or not job["retry_data"]:
+        return err("Este trabajo no tiene una exportación para reintentar.")
+    try:
+        retry = json.loads(job["retry_data"])
+        if retry.get("kind") == "export":
+            pid, proj, opts = retry["project_id"], retry["project"], retry["options"]
+            new_id = start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)
+        elif retry.get("kind") == "aibatch" and retry.get("options", {}).get("ids"):
+            options = retry["options"]
+            new_id = start_job("aibatch", lambda upd: _run_ai_batch(options, upd), retry)
+        else:
+            return err("No puedo reconstruir los datos de este trabajo.")
+    except (KeyError, TypeError, ValueError):
+        return err("Los datos guardados para este trabajo no son válidos.")
+    return jsonify({"job_id": new_id})
+
+
+@app.get("/api/exports")
+def exports_list():
+    rows = q("SELECT * FROM exports ORDER BY id DESC")
+    for r in rows:
+        r["exists"] = Path(r["file_path"]).exists()
+        r.pop("file_path")
+    return jsonify(rows)
+
+
+def _exp(eid):
+    r = one("SELECT * FROM exports WHERE id=?", (eid,))
+    if not r or not Path(r["file_path"]).exists():
+        abort(err("Archivo no encontrado", 404))
+    return r
+
+
+@app.get("/api/exports/<int:eid>/download")
+def export_download(eid):
+    r = _exp(eid)
+    return send_file(r["file_path"], as_attachment=True, download_name=r["name"])
+
+
+@app.get("/api/exports/<int:eid>/stream")
+def export_stream(eid):
+    return send_file(_exp(eid)["file_path"], conditional=True, max_age=0)
+
+
+@app.delete("/api/exports/<int:eid>")
+def export_del(eid):
+    r = one("SELECT * FROM exports WHERE id=?", (eid,))
+    if r:
+        Path(r["file_path"]).unlink(missing_ok=True)
+        ex("DELETE FROM exports WHERE id=?", (eid,))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/open-exports-folder")
+def open_folder():
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(EXPORTS))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(EXPORTS)])
+        else:
+            subprocess.Popen(["xdg-open", str(EXPORTS)])
+    except Exception as e:
+        return err(str(e))
+    return jsonify({"ok": True, "path": str(EXPORTS)})
+
+
+def run(host="127.0.0.1", port=8000):
+    try:
+        from waitress import serve
+        serve(app, host=host, port=port, threads=16, max_request_body_size=20 * 1024 ** 3)
+    except ImportError:
+        app.run(host=host, port=port, threaded=True)
+
+
+if __name__ == "__main__":
+    run()

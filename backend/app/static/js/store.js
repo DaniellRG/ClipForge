@@ -1,0 +1,264 @@
+import { api } from './api.js';
+import { uid, clone, toast, confirmBox } from './util.js';
+
+export const bus = new EventTarget();
+export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d || {} }));
+export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
+
+const DEF_SETTINGS = { whisper: 'base', lang: '', captionLang: 'same', res: '1080', fps: '30', quality: 'alta', snap: true };
+function loadSettings() {
+  try { return { ...DEF_SETTINGS, ...JSON.parse(localStorage.getItem('cfs.settings') || '{}') }; } catch (e) { return { ...DEF_SETTINGS }; }
+}
+export function saveSettings() { localStorage.setItem('cfs.settings', JSON.stringify(S.settings)); }
+
+export const S = {
+  pid: null, p: null, assets: [], sel: null, t: 0, playing: false, pps: 70, snap: true, ripple: false,
+  tab: 'media', undo: [], redo: [], health: null, presets: null, settings: loadSettings(), jobs: 0,
+};
+S.snap = S.settings.snap;
+
+export const ASPECTS = { '9:16': [9, 16], '16:9': [16, 9], '1:1': [1, 1], '4:5': [4, 5], '3:4': [3, 4] };
+export const isVertical = a => { const r = ASPECTS[a] || [9, 16]; return r[0] < r[1]; };
+export const canvasDims = (aspect = S.p.aspect, short = 1080) => {
+  const [w, h] = ASPECTS[aspect] || [9, 16];
+  return w < h ? [short, Math.round(short * h / w)] : w > h ? [Math.round(short * w / h), short] : [short, short];
+};
+
+// ---------- lectura ----------
+export const clipById = id => S.p && S.p.clips.find(c => c.id === id);
+export const trackById = id => S.p && S.p.tracks.find(t => t.id === id);
+export const assetById = id => S.assets.find(a => a.id === id);
+export const kindOf = c => ({ video: 'video', image: 'video', shape: 'video', audio: 'audio', text: 'text', caption: 'text' })[c.type];
+export const isMedia = c => c.type === 'video' || c.type === 'audio';
+export const endOf = c => c.start + c.dur;
+export const srcSpan = c => c.dur * (c.speed || 1);
+export const duration = () => S.p ? Math.max(0, ...S.p.clips.map(endOf)) : 0;
+export const selClip = () => S.sel ? clipById(S.sel) : null;
+export const mainVideoTrack = () => [...S.p.tracks].reverse().find(t => t.kind === 'video');
+export const fps = () => (S.p && S.p.fps) || 30;
+
+// ---------- guardado ----------
+let timer, draftRevision = 0, recoveryWarned = false;
+const recoveryKey = id => `cfs.project-recovery.${id}`;
+function writeRecoveryDraft() {
+  if (!S.pid || !S.p) return;
+  try { localStorage.setItem(recoveryKey(S.pid), JSON.stringify({ revision: ++draftRevision, data: S.p })); }
+  catch (e) { if (!recoveryWarned) { toast('No pude guardar la copia de recuperación local; revisá el espacio del navegador.', 'err', 6000); recoveryWarned = true; } }
+}
+export function scheduleSave() { clearTimeout(timer); writeRecoveryDraft(); emit('saving'); timer = setTimeout(saveNow, 900); }
+export async function saveNow() {
+  clearTimeout(timer);
+  if (!S.pid || !S.p) return;
+  const id = S.pid, data = clone(S.p);
+  let savedRevision = null;
+  try { savedRevision = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null')?.revision ?? null; } catch (e) { /* draft corrupto: servidor sigue siendo fuente de guardado */ }
+  try {
+    await api(`/api/projects/${id}`, { method: 'PUT', body: { data } });
+    let current = null;
+    try { current = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null'); } catch (e) { /* borrar solo se hace si el borrador sigue siendo válido */ }
+    if (current && current.revision === savedRevision) localStorage.removeItem(recoveryKey(id));
+    emit('saved');
+  } catch (e) { toast('No pude guardar: ' + e.message, 'err'); }
+}
+
+// ---------- cambios con deshacer ----------
+export function snapshot() { S.undo.push(JSON.stringify(S.p)); if (S.undo.length > 120) S.undo.shift(); S.redo = []; }
+export function touch(src) { scheduleSave(); emit('project', { src }); }
+export function change(fn, opts = {}) { if (opts.snap !== false) snapshot(); fn(S.p); touch(opts.src); }
+function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; emit('select'); } }
+export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.undo.pop()); fixSel(); touch(); }
+export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.redo.pop()); fixSel(); touch(); }
+export function select(id) { if (S.sel === id) return; S.sel = id; emit('select'); }
+
+// ---------- proyecto ----------
+export function migrate(p) {
+  p.fps = p.fps || 30; p.bg = p.bg || '#000000'; p.aspect = p.aspect || '9:16';
+  p.tracks = p.tracks || []; p.clips = p.clips || [];
+  p.captionStyle = p.captionStyle || (S.presets ? { ...S.presets.caption_default } : {});
+  return p;
+}
+export async function openProject(id) {
+  if (S.p) await saveNow();
+  const r = await api('/api/projects/' + id);
+  let data = r.data, recovered = false;
+  try {
+    const draft = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null');
+    if (draft && draft.data && JSON.stringify(draft.data) !== JSON.stringify(r.data)) {
+      if (await confirmBox('Recuperar cambios', 'Encontré cambios locales más recientes que el proyecto guardado. ¿Querés recuperarlos?', 'Recuperar')) { data = draft.data; recovered = true; }
+      else localStorage.removeItem(recoveryKey(id));
+    } else if (draft) localStorage.removeItem(recoveryKey(id));
+  } catch (e) { localStorage.removeItem(recoveryKey(id)); }
+  S.pid = id; S.p = migrate(clone(data)); S.p.name = S.p.name || r.name;
+  S.sel = null; S.t = 0; S.undo = []; S.redo = [];
+  localStorage.setItem('cfs.last', String(id));
+  emit('project', { src: 'load' }); emit('select'); emit('time');
+  if (recovered) scheduleSave();
+}
+export async function newProject(name = 'Proyecto sin título', aspect = '9:16') {
+  const r = await api('/api/projects', { method: 'POST', body: { name, aspect } });
+  await openProject(r.id);
+  return r.id;
+}
+export async function loadAssets() { S.assets = await api('/api/assets'); emit('assets'); }
+
+// ---------- pistas ----------
+const LABEL = { video: 'Video', audio: 'Audio', text: 'Texto' };
+export function addTrack(kind, name) {
+  const n = S.p.tracks.filter(t => t.kind === kind).length + 1;
+  const t = { id: uid(), kind, name: name || `${LABEL[kind]} ${n}` };
+  const tr = S.p.tracks;
+  if (kind === 'text') tr.unshift(t);
+  else if (kind === 'video') { const i = tr.findIndex(x => x.kind === 'video'); i < 0 ? tr.splice(tr.findIndex(x => x.kind === 'audio') < 0 ? tr.length : tr.findIndex(x => x.kind === 'audio'), 0, t) : tr.splice(i, 0, t); }
+  else tr.push(t);
+  return t;
+}
+export function ensureTrack(kind, name) {
+  let t = name ? S.p.tracks.find(x => x.kind === kind && x.name === name) : (kind === 'video' ? mainVideoTrack() : S.p.tracks.find(x => x.kind === kind));
+  if (!t) { t = addTrack(kind, name); }
+  return t;
+}
+export function removeTrackIfEmpty(id) {
+  const t = trackById(id);
+  if (t && !S.p.clips.some(c => c.track === id) && S.p.tracks.filter(x => x.kind === t.kind).length > 1) S.p.tracks = S.p.tracks.filter(x => x.id !== id);
+}
+
+// ---------- clips ----------
+export function newClip(type, over = {}) {
+  const base = { id: uid(), track: null, type, start: 0, dur: 3, x: .5, y: .5, scale: 1, rot: 0, opacity: 1 };
+  if (type === 'video' || type === 'image' || type === 'audio')
+    Object.assign(base, { asset: null, in: 0, speed: 1, vol: 1, fadeIn: 0, fadeOut: 0 });
+  if (type === 'video' || type === 'image') Object.assign(base, { fit: 'fill', crop: null, keys: null, frame: null, fx: {} });
+  return Object.assign(base, over);
+}
+export function freeStart(trackId, start, dur, ignoreId) {
+  const others = S.p.clips.filter(c => c.track === trackId && c.id !== ignoreId).sort((a, b) => a.start - b.start);
+  const ok = s => others.every(o => s + dur <= o.start + 1e-4 || s >= endOf(o) - 1e-4);
+  start = Math.max(0, start);
+  if (ok(start)) return start;
+  const cands = [0, ...others.map(endOf), ...others.map(o => o.start - dur)].filter(s => s >= 0 && ok(s));
+  cands.sort((a, b) => Math.abs(a - start) - Math.abs(b - start));
+  return cands.length ? cands[0] : endOf(others[others.length - 1]);
+}
+export function trackEnd(trackId) { return Math.max(0, ...S.p.clips.filter(c => c.track === trackId).map(endOf)); }
+
+export function addAssetClip(asset, { t, trackId, in: inS = 0, dur } = {}) {
+  const type = asset.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video';
+  const full = asset.kind === 'image' ? 5 : asset.duration_ms / 1000;
+  const d = dur || Math.max(.2, full - inS);
+  let id;
+  change(p => {
+    const tr = trackId ? trackById(trackId) : ensureTrack(type === 'audio' ? 'audio' : 'video');
+    const orient = a => (a.width >= a.height ? 'h' : 'v');
+    const proj = isVertical(p.aspect) ? 'v' : (p.aspect === '1:1' ? 's' : 'h');
+    const c = newClip(type, { asset: asset.id, track: tr.id, dur: d, in: inS });
+    if (type !== 'audio') c.fit = (proj === 's' || orient(asset) === proj) ? 'fill' : 'fit';
+    c.start = freeStart(tr.id, t == null ? trackEnd(tr.id) : t, d);
+    p.clips.push(c); id = c.id;
+  });
+  S.sel = id; emit('select');
+  return id;
+}
+export function addClip(c, trackKind) {
+  change(p => {
+    const tr = trackKind ? ensureTrack(trackKind) : trackById(c.track);
+    c.track = tr.id;
+    c.start = freeStart(tr.id, c.start, c.dur);
+    p.clips.push(c);
+    S.sel = c.id;
+    if (S.t < c.start || S.t >= endOf(c)) S.t = c.start;   // el cursor salta al clip nuevo para verlo
+  });
+  emit('time'); emit('select');
+}
+export function removeClip(id, ripple = false) {
+  const c = clipById(id); if (!c) return;
+  change(p => {
+    p.clips = p.clips.filter(x => x.id !== id);
+    if (ripple) for (const o of p.clips) if (o.track === c.track && o.start >= endOf(c) - 1e-4) o.start = Math.max(0, o.start - c.dur);
+  });
+  if (S.sel === id) { S.sel = null; emit('select'); }
+}
+export function splitClip(id, t, quiet = false) {
+  const c = clipById(id);
+  if (!c || c.type === 'caption' || t <= c.start + .05 || t >= endOf(c) - .05) return null;
+  let rid;
+  const op = p => {
+    const d = t - c.start, r = clone(c);
+    r.id = uid(); r.start = t; r.dur = c.dur - d;
+    if (isMedia(c) || c.type === 'image') r.in = c.in + d * (c.speed || 1);
+    if (c.volKeys && c.volKeys.length) {
+      const keys = c.volKeys.map(k => [...k]).sort((a, b) => a[0] - b[0]);
+      const value = volumeAt(keys, d, c.vol ?? 1);
+      c.volKeys = [...keys.filter(k => k[0] < d), [d, value]];
+      r.volKeys = [[0, value], ...keys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
+    }
+    c.dur = d; r.fadeIn = 0; c.fadeOut = 0;
+    p.clips.push(r); rid = r.id;
+  };
+  quiet ? op(S.p) : change(op);
+  return rid;
+}
+export function duplicateClip(id) {
+  const c = clipById(id); if (!c) return;
+  let nid;
+  change(p => {
+    const d = clone(c); d.id = uid();
+    d.start = freeStart(c.track, endOf(c), c.dur);
+    p.clips.push(d); nid = d.id;
+  });
+  S.sel = nid; emit('select');
+}
+function trimCaption(c, cut) { // recorta el inicio de un subtítulo `cut` segundos
+  c.caption.words = c.caption.words.map(w => [w[0], Math.max(0, w[1] - cut), w[2] - cut]).filter(w => w[2] > .02);
+}
+export function volumeAt(keys, time, fallback = 1) {
+  if (!keys || !keys.length) return fallback;
+  const sorted = [...keys].sort((a, b) => a[0] - b[0]), right = sorted.findIndex(k => k[0] >= time);
+  if (right < 0) return sorted[sorted.length - 1][1];
+  if (right === 0) return sorted[0][1];
+  const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
+  return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
+}
+function sliceVolumeKeys(c, from, to) {
+  if (!c.volKeys || !c.volKeys.length) return;
+  c.volKeys = [[0, volumeAt(c.volKeys, from, c.vol ?? 1)],
+    ...c.volKeys.filter(k => k[0] > from && k[0] < to).map(k => [k[0] - from, k[1]]),
+    [to - from, volumeAt(c.volKeys, to, c.vol ?? 1)]];
+}
+// Quita el tramo [a,b] de TODAS las pistas y cierra el hueco (ripple global)
+export function cutRange(a, b, opts = {}) {
+  const len = b - a; if (len <= 0.01) return;
+  const op = p => {
+    const out = [];
+    for (const c of p.clips) {
+      const s = c.start, e = endOf(c);
+      if (e <= a + 1e-4) { out.push(c); continue; }
+      if (s >= b - 1e-4) { c.start -= len; out.push(c); continue; }
+      if (c.type === 'caption' && s >= a && e <= b) continue;
+      const left = s < a - .03, right = e > b + .03;
+      if (!left && !right) continue;
+      if (left) { const L = clone(c); L.dur = a - s; L.fadeOut = 0; sliceVolumeKeys(L, 0, L.dur); out.push(L); }
+      if (right) {
+        const R = left ? clone(c) : c;
+        if (left) R.id = uid();
+        R.start = a; R.dur = e - b; R.fadeIn = 0;
+        if (isMedia(c) || c.type === 'image') R.in = c.in + (b - s) * (c.speed || 1);
+        if (c.type === 'caption') trimCaption(R, b - s);
+        sliceVolumeKeys(R, b - s, e - s);
+        out.push(R);
+      }
+    }
+    p.clips = out;
+  };
+  opts.quiet ? op(S.p) : change(op);
+}
+// tiempo de línea de tiempo donde aparece el instante `src` (s) de un medio
+export function srcToTimeline(assetId, src) {
+  for (const c of S.p.clips) if (c.asset === assetId && isMedia(c) && src >= c.in - 1e-3 && src <= c.in + srcSpan(c)) return c.start + (src - c.in) / (c.speed || 1);
+  return null;
+}
+export function videoClipsOfAsset(assetId) { return S.p.clips.filter(c => c.asset === assetId && c.type === 'video'); }
+export function topVideoAt(t) {
+  const order = S.p.tracks.map(x => x.id);
+  return S.p.clips.filter(c => (c.type === 'video' || c.type === 'image') && t >= c.start && t < endOf(c))
+    .sort((a, b) => order.indexOf(a.track) - order.indexOf(b.track))[0] || null;
+}

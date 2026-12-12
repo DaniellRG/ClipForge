@@ -1,0 +1,4 @@
+flask>=3.0
+waitress>=3.0
+numpy
+opencv-python-headless>=4.9,<5

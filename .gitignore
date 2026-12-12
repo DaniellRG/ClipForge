@@ -1,0 +1,17 @@
+# Local Python environments and bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Machine-local agent metadata
+.atl/
+
+# Local environment and logs
+.env
+.env.*
+*.log
+
+# Local app data and generated output
+ClipForgeStudioData/
+backend/ClipForgeStudioData/

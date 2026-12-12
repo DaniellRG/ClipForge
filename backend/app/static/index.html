@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipForge Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffa21f'/%3E%3Cpath d='M11 8l13 8-13 8z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><span class="logo"></span><b>ClipForge</b> Studio</div>
+    <button id="btn-projects" class="pill"><span class="dot"></span><span id="proj-name">Proyecto</span><i data-i="chev"></i></button>
+    <button id="btn-save" class="ghost"><i data-i="save"></i>Guardar</button>
+    <button id="btn-aspect" class="pill strong"><span id="aspect-label">9:16</span><i data-i="chev"></i></button>
+    <div class="search" id="btn-search"><i data-i="search"></i><span>Buscar o ejecutar comando</span><kbd>Ctrl K</kbd></div>
+    <div class="spacer"></div>
+    <button id="btn-downloads" class="ghost"><i data-i="download"></i>Descargas</button>
+    <button id="btn-settings" class="ghost"><i data-i="gear"></i>Ajustes</button>
+    <button id="btn-help" class="ghost"><i data-i="help"></i>Ayuda</button>
+    <button id="btn-ai" class="outline"><i data-i="sparkle"></i>IA</button>
+    <button id="btn-export" class="primary"><i data-i="upload"></i>Exportar</button>
+  </header>
+  <main id="work">
+    <nav id="rail"></nav>
+    <section id="library" class="panel"></section>
+    <section id="inspector" class="panel"></section>
+    <section id="preview" class="panel">
+      <div id="stage-wrap"><div id="stage"></div><div id="sel-box"><i class="h"></i></div></div>
+      <div id="transport">
+        <span id="tc" class="tc">00:00:00 / 00:00:00</span>
+        <div class="tbtns">
+          <button id="tp-start" title="Inicio"><i data-i="skipback"></i></button>
+          <button id="tp-back" title="Atrás 1 fotograma (←)"><i data-i="stepback"></i></button>
+          <button id="tp-play" class="playbtn" title="Reproducir (Espacio)"><i data-i="play"></i></button>
+          <button id="tp-fwd" title="Adelante 1 fotograma (→)"><i data-i="stepfwd"></i></button>
+          <button id="tp-end" title="Final"><i data-i="skipfwd"></i></button>
+        </div>
+        <button id="tp-guides" class="ghost sm" title="Guías de zona segura"><i data-i="grid"></i></button>
+      </div>
+    </section>
+  </main>
+  <div id="tl-resizer"></div>
+  <section id="timeline">
+    <div id="tl-toolbar"></div>
+    <div id="tl-scroll"><div id="tl-inner"></div></div>
+  </section>
+</div>
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+<input type="file" id="file-input" accept="video/*,audio/*,image/*,.mkv" multiple hidden>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

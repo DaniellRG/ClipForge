@@ -1,0 +1,283 @@
+import { S, on, emit, change, selClip, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid } from './util.js';
+import { api, runJob, pollJob } from './api.js';
+import { seek } from './preview.js';
+import { LOOKS, captionControls } from './inspector.js';
+import { openYoutube, openYoutubeClips, openRecord, openHooks } from './dialogs.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout } from './actions.js';
+
+const root = $('#library');
+export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Efectos', 'fx'], ['tpl', 'Plantillas', 'layers']];
+export function buildRail() {
+  const rail = $('#rail');
+  rail.replaceChildren(...TABS.map(([k, l, i]) => h('button', { 'data-tab': k, class: S.tab === k ? 'on' : '', onClick: () => setTab(k) }, icon(i), l)));
+  hydrate(rail);
+}
+export function setTab(k) { S.tab = k; buildRail(); renderLibrary(); }
+const head = (t, ...extra) => h('div', { class: 'ph' }, h('h3', {}, t), ...extra);
+const body = (...k) => h('div', { class: 'pb' }, ...k);
+const sec = (t, ...k) => h('div', { class: 'sec' }, h('h4', {}, t), ...k);
+
+// ---------- Medios ----------
+function pMedia() {
+  const grid = h('div', { class: 'grid' });
+  for (const a of S.assets) {
+    const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
+      h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? icon('wave') : null),
+      h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
+      h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
+      a.missing ? (() => {
+        const input = h('input', { type: 'file', accept: '.mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp', style: { display: 'none' }, onChange: async e => {
+          const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+          try {
+            const form = new FormData(); form.append('file', file, file.name);
+            const { job_id } = await api(`/api/assets/${a.id}/relink`, { form });
+            await pollJob(job_id);
+            await loadAssets();
+            toast('Medio relocalizado. Los proyectos se conservaron; la transcripción y las sugerencias se regeneran para el archivo nuevo.', 'ok', 5500);
+          } catch (er) { toast(er.message, 'err'); }
+        } });
+        return h('div', {}, h('button', { class: 'btn sm', onClick: e => { e.stopPropagation(); input.click(); } }, 'Relocalizar'), input);
+      })() : null,
+      h('button', { title: 'Quitar de la biblioteca', style: { position: 'absolute', left: '5px', bottom: '28px', width: '22px', height: '22px', borderRadius: '50%', background: 'rgba(0,0,0,.7)', color: '#fff', display: 'none', alignItems: 'center', justifyContent: 'center' }, class: 'del',
+        onClick: async e => {
+          e.stopPropagation();
+          if (S.p.clips.some(c => c.asset === a.id)) return toast('Ese medio está usado en este proyecto.');
+          if (!await confirmBox('Quitar medio', `“${a.name}” se quita de la biblioteca.`, 'Quitar')) return;
+          try { await api('/api/assets/' + a.id, { method: 'DELETE' }); await loadAssets(); }
+          catch (error) { toast(error.message, 'err'); }
+        } }, icon('x')),
+      h('div', { class: 'nm' }, a.name));
+    card.addEventListener('mouseenter', () => card.querySelector('.del').style.display = 'flex'); card.addEventListener('mouseleave', () => card.querySelector('.del').style.display = 'none');
+    if (!a.missing) {
+      card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-cf-asset', String(a.id)); e.dataTransfer.effectAllowed = 'copy'; });
+      card.addEventListener('dblclick', () => addAssetClip(a));
+    }
+    grid.append(card);
+  }
+  const drop = h('div', { class: 'drop', onClick: () => emit('import-files') }, 'Soltá archivos acá o tocá para importar', h('br'), h('span', { class: 'small' }, 'Video · audio · imágenes'));
+  return [head('Medios'), body(h('div', { class: 'seg mb' }, h('button', { class: 'btn pri', onClick: () => emit('import-files') }, icon('plus'), 'Importar'),
+    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar')),
+    S.assets.length ? grid : drop)];
+}
+
+// ---------- Texto ----------
+const T = (o) => ({ content: 'Tu texto', font: 'Arial', size: .05, color: '#ffffff', stroke: '#000000', strokeW: .06, bg: '#000000', bgOpacity: 0, bold: true, italic: false, upper: false, anim: 'none', shadow: 0, ...o });
+const TEXT_PRESETS = [
+  ['Simple', T({ content: 'Texto simple' }), .5], ['Negrita', T({ content: 'Negrita', font: 'Arial Black', size: .06 }), .5], ['Título', T({ content: 'TÍTULO', font: 'Arial Black', size: .085, upper: true, strokeW: .08 }), .3],
+  ['Subtítulo', T({ content: 'Subtítulo', size: .036, bg: '#000000', bgOpacity: .6, strokeW: 0 }), .86], ['Tercio inferior', T({ content: 'Nombre Apellido', size: .04, bg: '#ff2e63', bgOpacity: .92, strokeW: 0 }), .82],
+  ['Cita', T({ content: '“Una gran frase”', font: 'Georgia', italic: true, bold: false, size: .05, strokeW: .03 }), .5], ['Impacto', T({ content: 'NO TE LO PIERDAS', font: 'Impact', size: .085, color: '#ffe14a', upper: true, strokeW: .1, anim: 'pop' }), .3],
+  ['Neón', T({ content: 'NEON NIGHTS', font: 'Segoe UI Black', size: .06, color: '#7df9ff', stroke: '#25003d', strokeW: .08, shadow: .06 }), .4], ['Manuscrito', T({ content: 'Con cariño', font: 'Segoe Print', italic: true, size: .055, strokeW: .05 }), .5],
+  ['Alerta', T({ content: 'ATENCIÓN', font: 'Impact', size: .08, color: '#ff3b3b', upper: true, strokeW: .1, anim: 'pop' }), .25], ['Caja amarilla', T({ content: 'Leé esto', size: .05, color: '#111111', bg: '#ffd400', bgOpacity: 1, strokeW: 0 }), .5],
+  ['Pop', T({ content: 'Pop!', font: 'Comic Sans MS', size: .07, color: '#ff8a00', stroke: '#2b1055', strokeW: .12, anim: 'pop' }), .45],
+];
+function addText(text, y = .5, dur = 3) {
+  const tr = ensureTrack('text', 'Texto');
+  addClip(newClip('text', { start: S.t, dur, y, text: JSON.parse(JSON.stringify(text)), track: tr.id }));
+}
+function pText() {
+  const g = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, TEXT_PRESETS.map(([n, t, y]) => h('div', {}, h('div', { class: 'preset', onClick: () => addText(t, y) },
+    h('span', { style: { fontFamily: `"${t.font}",Arial`, fontSize: '13px', color: t.color, fontWeight: t.bold ? 800 : 400, fontStyle: t.italic ? 'italic' : 'normal', textTransform: t.upper ? 'uppercase' : 'none', background: t.bgOpacity > .01 ? t.bg : 'transparent', padding: t.bgOpacity > .01 ? '2px 6px' : 0, webkitTextStroke: t.strokeW ? `${Math.min(2, t.strokeW * 18)}px ${t.stroke}` : 0, paintOrder: 'stroke fill', textShadow: t.shadow ? `0 0 8px ${t.color}` : 'none' } }, t.content)), h('div', { class: 'plabel' }, n))));
+  return [head('Texto'), body(g, h('p', { class: 'hint mt' }, 'Tocá un estilo para agregarlo en el cursor. Después editá el texto en el panel del centro y arrastralo en la vista previa.'))];
+}
+
+// ---------- Subtítulos ----------
+function toSrt() {
+  const caps = S.p.clips.filter(c => c.type === 'caption').sort((a, b) => a.start - b.start);
+  if (!caps.length) return toast('No hay subtítulos para exportar.');
+  const f = t => { const ms = Math.round(t * 1000); const p = (n, l = 2) => String(n).padStart(l, '0'); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
+  const txt = caps.map((c, i) => `${i + 1}\n${f(c.start)} --> ${f(c.start + c.dur)}\n${c.caption.words.map(w => w[0]).join(' ')}\n`).join('\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([txt], { type: 'text/plain' })), download: (S.p.name || 'subtitulos') + '.srt' }); a.click();
+}
+async function pSubs() {
+  const wrap = h('div', {});
+  const subtitleLang = h('select', { onChange: e => { S.settings.captionLang = e.target.value; saveSettings(); } },
+    [['same', 'Igual al audio'], ['es', 'Español'], ['en', 'Inglés']].map(([value, label]) =>
+      h('option', { value, selected: (S.settings.captionLang || 'same') === value }, label)));
+  wrap.append(sec('Idioma de los subtítulos', h('div', { class: 'f nov' }, h('label', {}, 'Traducir a'), subtitleLang),
+    h('p', { class: 'hint' }, 'El idioma hablado se detecta automáticamente o se fija en Ajustes. La primera traducción descarga el modelo local.')));
+  const c = selClip(), target = c && c.type === 'video' ? c : S.p.clips.find(x => x.type === 'video');
+  const a = target && assetById(target.asset);
+  wrap.append(h('button', { class: 'btn pri block', onClick: autoCaptions }, icon('sparkle'), 'Subtítulos automáticos'),
+    h('p', { class: 'hint' }, c && c.type === 'video' ? 'Se generan para el clip seleccionado.' : 'Se generan para todos los videos con voz de la línea de tiempo. La primera vez descarga el modelo de IA.'),
+    h('div', { class: 'seg mt' }, h('button', { class: 'btn sm', onClick: toSrt }, 'Exportar .SRT'),
+      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { p.clips = p.clips.filter(x => x.type !== 'caption'); }); } }, 'Borrar todos')),
+    sec('Estilo (todos los subtítulos)', captionControls(() => renderLibrary())));
+  if (a && a.transcribed) {
+    const list = h('div', {}, h('p', { class: 'hint' }, 'Cargando…'));
+    wrap.append(sec('Transcripción · tocá para ir · 🗑 corta ese tramo del video', list));
+    api(`/api/assets/${a.id}/transcript`).then(segs => {
+      list.replaceChildren(...segs.map(s => h('div', { class: 'tline', onClick: () => { const t = srcToTimeline(a.id, s.start_ms / 1000); if (t != null) seek(t); else toast('Ese tramo no está en la línea de tiempo.'); } },
+        h('span', { class: 'tm' }, fmtDur(s.start_ms / 1000)), h('span', { class: 'tx' }, s.text),
+        h('button', { class: 'del', title: 'Cortar este tramo del video', onClick: e => { e.stopPropagation(); const t0 = srcToTimeline(a.id, s.start_ms / 1000), t1 = srcToTimeline(a.id, s.end_ms / 1000); if (t0 == null || t1 == null) return toast('Ese tramo no está en la línea de tiempo.'); change(() => cutRange(t0, t1, { quiet: true })); } }, icon('trash')))));
+      hydrate(list);
+    }).catch(() => list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar.')));
+  }
+  return [head('Subtítulos'), body(wrap)];
+}
+
+// ---------- IA ----------
+let aiState = { asset: null, count: 5, range: '20,60', aspect: '9:16', layout: 'fill', style: 'karaoke', picked: new Set(), clips: [] };
+async function pAI() {
+  const vids = S.assets.filter(a => a.kind === 'video');
+  const sc = selClip();
+  if (sc && sc.asset && vids.some(a => a.id === sc.asset) && !aiState._touched) aiState.asset = sc.asset;
+  if (!vids.some(a => a.id === aiState.asset)) aiState.asset = vids[0] && vids[0].id;
+  const wrap = h('div', {});
+  if (!vids.length) return [head('IA'), body(h('p', { class: 'hint' }, 'Importá un video en “Medios” y acá vas a poder buscar los mejores momentos, subtitular, quitar silencios y reencuadrar.'))];
+  const opt = (v, l, cur) => h('option', { value: v, selected: String(v) === String(cur) }, l);
+  const sel = (items, cur, fn) => h('select', { onChange: e => fn(e.target.value) }, items.map(([v, l]) => opt(v, l, cur)));
+  const asset = assetById(aiState.asset);
+  wrap.append(sec('Buscar clips virales',
+    h('div', { class: 'col' }, sel(vids.map(a => [a.id, a.name]), aiState.asset, v => { aiState.asset = +v; aiState._touched = true; aiState.picked.clear(); renderLibrary(); }),
+      h('div', { class: 'row' }, sel([[3, '3 clips'], [5, '5 clips'], [8, '8 clips'], [12, '12 clips']], aiState.count, v => aiState.count = +v), sel([['15,30', '15–30 s'], ['20,60', '20–60 s'], ['45,90', '45–90 s'], ['60,180', '1–3 min']], aiState.range, v => aiState.range = v)),
+      h('button', { class: 'btn pri block', onClick: findClips }, icon('sparkle'), 'Buscar mejores clips'),
+      h('p', { class: 'hint' }, asset && asset.transcribed ? '✓ Ya está transcrito: el análisis usa lo que se dice.' : 'Primero transcribo el audio (tarda según la duración). Sin transcripción solo uso el volumen del audio.'))));
+  const res = h('div', { class: 'list' });
+  wrap.append(sec('Resultados', res));
+  const out = h('div', { class: 'col mt' });
+  wrap.append(out);
+  const load = async () => {
+    if (!aiState.asset) return;
+    aiState.clips = await api(`/api/assets/${aiState.asset}/ai-clips`);
+    res.replaceChildren(...(aiState.clips.length ? aiState.clips.map(c => {
+      const col = c.total >= 75 ? 'var(--ok)' : c.total >= 55 ? 'var(--accent)' : '#888';
+      return h('div', { class: 'it' }, h('input', { type: 'checkbox', checked: aiState.picked.has(c.id), onChange: e => { e.target.checked ? aiState.picked.add(c.id) : aiState.picked.delete(c.id); updBtn(); } }),
+        h('div', { class: 'score', style: { '--p': c.total, '--c': col } }, h('span', {}, c.total)),
+        h('div', { class: 't' }, h('b', { title: c.title, ondblclick: async () => { const n = prompt('Título', c.title); if (n) { await api('/api/ai-clips/' + c.id, { method: 'PATCH', body: { title: n } }); load(); } } }, c.title),
+          h('span', { class: 'small muted' }, `${Math.round((c.end_ms - c.start_ms) / 1000)}s · ${c.label}`),
+          h('div', { class: 'row mt', style: { gap: '6px', flexWrap: 'nowrap' } },
+            h('label', { class: 'small muted' }, 'Inicio', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.start_ms / 1000).toFixed(1), 'aria-label': `Inicio de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, e.target.value, null); } } })),
+            h('label', { class: 'small muted' }, 'Final', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.end_ms / 1000).toFixed(1), 'aria-label': `Final de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, null, e.target.value); } } }))),
+          h('span', { class: 'small muted', style: { display: 'block', whiteSpace: 'normal' } }, (c.reasons || []).slice(0, 2).join(' · '))),
+        h('div', { class: 'col', style: { gap: '4px' } }, h('button', { class: 'btn sm', onClick: () => preview(c) }, '▶'),
+          h('button', { class: 'btn sm', title: 'Abrir el editor para corregir el clip y sus subtítulos', onClick: () => editClip(c) }, 'Editar clip'),
+          h('button', { class: 'btn sm', title: 'Agregar a este proyecto', onClick: () => addToTimeline(c) }, '＋')));
+    }) : [h('p', { class: 'hint' }, 'Todavía no hay resultados para este video.')]));
+    hydrate(res); updBtn();
+  };
+  const expBtn = h('button', { class: 'btn pri block', onClick: exportPicked }, icon('upload'), 'Exportar seleccionados');
+  const updBtn = () => { expBtn.lastChild.textContent = `Exportar seleccionados (${aiState.picked.size})`; expBtn.disabled = !aiState.picked.size; };
+  const savedStyles = S.presets.saved_caption || [];
+  const captionOptions = Object.entries(S.presets.caption).map(([k, p]) => [k, 'Subtítulos: ' + p.label])
+    .concat(savedStyles.map(p => [`saved:${p.id}`, `Estilo guardado: ${p.name}`]), [['none', 'Sin subtítulos']]);
+  const deleteStyle = h('button', { class: 'btn sm', disabled: !aiState.style.startsWith('saved:'), onClick: async () => {
+    if (!aiState.style.startsWith('saved:')) return;
+    const id = Number(aiState.style.slice(6));
+    const selected = savedStyles.find(p => p.id === id);
+    if (!selected || !(await confirmBox('Eliminar estilo', `Se eliminará “${selected.name}”.`, 'Eliminar'))) return;
+    try { await api('/api/caption-styles/' + id, { method: 'DELETE' }); S.presets = await api('/api/presets'); aiState.style = 'karaoke'; renderLibrary(); }
+    catch (e) { toast(e.message, 'err'); }
+  } }, 'Eliminar estilo');
+  out.append(h('div', { class: 'hint' }, 'Salida para “Editar” y para exportar en lote:'),
+    h('div', { class: 'row' }, sel([['9:16', '9:16 Shorts/Reels'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']], aiState.aspect, v => aiState.aspect = v),
+      sel([['fill', 'Centrado'], ['follow', 'Seguir persona'], ['blur', 'Fondo desenfocado']], aiState.layout, v => aiState.layout = v)),
+    h('div', { class: 'row' }, sel(captionOptions, aiState.style, v => { aiState.style = v; deleteStyle.disabled = !v.startsWith('saved:'); }), deleteStyle), expBtn);
+  wrap.append(sec('Herramientas sobre el clip seleccionado',
+    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'),
+      h('button', { class: 'btn sm', onClick: () => reframe('follow') }, 'Reencuadre: seguir a quien habla'), h('button', { class: 'btn sm', onClick: () => reframe('person') }, 'Reencuadre: persona fija'),
+      h('button', { class: 'btn sm', onClick: () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); } }, 'Ideas de gancho'))));
+  load().catch(e => toast(e.message, 'err'));
+  return [head('IA'), body(wrap)];
+
+  async function findClips() {
+    const a = assetById(aiState.asset); if (!a) return;
+    if (!a.transcribed) await ensureTranscribed(a);
+    const [mn, mx] = aiState.range.split(',').map(Number);
+    try { await runJob('Buscando los mejores momentos…', `/api/assets/${a.id}/ai-clips`, { count: aiState.count, min: mn, max: mx }); aiState.picked.clear(); await load(); toast('Listo: ordenados por puntaje.', 'ok'); } catch (e) { /* ya avisó */ }
+  }
+  function opts() {
+    const profile = savedStyles.find(p => `saved:${p.id}` === aiState.style);
+    return { aspect: aiState.aspect, layout: aiState.layout,
+      style: profile ? (profile.style.preset || 'karaoke') : (aiState.style === 'none' ? 'karaoke' : aiState.style),
+      captions: aiState.style !== 'none', ...(profile ? { captionStyle: profile.style } : {}) };
+  }
+  async function updateRange(c, startValue, endValue) {
+    const start = startValue == null ? c.start_ms : Math.round(Number(startValue) * 1000);
+    const end = endValue == null ? c.end_ms : Math.round(Number(endValue) * 1000);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > asset.duration_ms || end - start < 100) {
+      toast('El inicio y el final tienen que quedar dentro del video y dejar al menos 0,1 s.', 'err');
+      await load();
+      return;
+    }
+    try {
+      await api('/api/ai-clips/' + c.id, { method: 'PATCH', body: { start_ms: start, end_ms: end } });
+      await load();
+    } catch (e) { toast(e.message, 'err'); await load(); }
+  }
+  async function editClip(c) {
+    await saveNow();
+    try { const r = await runJob('Armando el proyecto…', `/api/ai-clips/${c.id}/project`, opts()); await openProject(r.project_id); toast('Proyecto creado. Ajustá y exportá.', 'ok'); } catch (e) { /* aviso mostrado */ }
+  }
+  function addToTimeline(c) {
+    const a = assetById(c.asset_id);
+    addAssetClip(a, { in: c.start_ms / 1000, dur: (c.end_ms - c.start_ms) / 1000 });
+    toast('Clip agregado al final de la línea de tiempo.', 'ok');
+  }
+  async function exportPicked() {
+    const ids = [...aiState.picked]; if (!ids.length) return;
+    try {
+      const r = await runJob(`Exportando ${ids.length} clips…`, '/api/ai-clips/export', { ids, ...opts(), resolution: S.settings.res, fps: S.settings.fps, quality: 'media' });
+      toast(`${r.exports.length} clips exportados. Mirá “Descargas”.`, 'ok', 6000); emit('open-downloads');
+    } catch (e) { /* aviso mostrado */ }
+  }
+  function preview(c) {
+    const v = h('video', { src: `/api/assets/${c.asset_id}/media#t=${c.start_ms / 1000},${c.end_ms / 1000}`, controls: true, autoplay: true, style: { maxWidth: '100%', maxHeight: '60vh', borderRadius: '8px', background: '#000' } });
+    v.addEventListener('timeupdate', () => { if (v.currentTime >= c.end_ms / 1000) v.pause(); });
+    modal({ title: c.title, body: h('div', {}, v, h('p', { class: 'hint mt' }, c.text || '')) , onClose: () => v.pause() });
+  }
+}
+
+// ---------- Formas ----------
+function addShape(w, hh, color, y, op = 1, name = 'Forma') {
+  const tr = ensureTrack('video', 'Formas');
+  addClip(newClip('shape', { track: tr.id, start: S.t, dur: 3, y, opacity: op, shape: { w, h: hh, color } }));
+}
+function pShapes() {
+  const items = [['Barra', .8, .08, '#ff2e63', .86, 1], ['Cuadro', .5, .25, '#ffffff', .5, 1], ['Franja', 1, .14, '#000000', .86, .6], ['Línea', .7, .006, '#ffe14a', .8, 1], ['Marco blanco', .9, .5, '#ffffff', .5, .15], ['Barra naranja', .5, .05, '#ffa21f', .75, 1]];
+  return [head('Formas'), body(h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, items.map(([n, w, hh, c, y, op]) => h('div', {}, h('div', { class: 'preset', onClick: () => addShape(w, hh, c, y, op) }, h('div', { style: { width: Math.max(4, w * 70) + 'px', height: Math.max(2, Math.min(40, hh * 120)) + 'px', background: c, opacity: op, borderRadius: '2px' } })), h('div', { class: 'plabel' }, n)))),
+    h('p', { class: 'hint mt' }, 'Útiles como fondo de textos, barras de progreso o separadores. Se agregan en una pista “Formas” encima del video.'))];
+}
+
+// ---------- Escenas ----------
+let sceneState = { times: [], asset: null };
+function pScenes() {
+  const c = selClip(), a = c && c.type === 'video' ? assetById(c.asset) : null;
+  const list = h('div', {});
+  if (sceneState.times.length && sceneState.asset === (a && a.id)) list.append(h('div', { class: 'list' }, sceneState.times.map((t, i) => h('div', { class: 'it', style: { cursor: 'pointer' }, onClick: () => { const tt = srcToTimeline(a.id, t); if (tt != null) seek(tt); } }, h('span', { class: 't' }, `Escena ${i + 2}`), h('span', { class: 'small muted' }, fmtDur(t))))),
+    h('button', { class: 'btn pri block mt', onClick: () => splitAtScenes(selClip(), sceneState.times) }, icon('scissors'), 'Dividir el clip en cada cambio'));
+  return [head('Escenas'), body(h('p', { class: 'hint mb' }, 'Detecta los cambios de plano del video seleccionado para cortar rápido o armar compilaciones.'),
+    h('button', { class: 'btn block', disabled: !a, onClick: async () => { try { sceneState = { times: await detectScenes(a), asset: a.id }; renderLibrary(); if (!sceneState.times.length) toast('No encontré cambios de escena claros.'); } catch (e) { } } }, icon('scenes'), a ? 'Detectar escenas' : 'Seleccioná un clip de video'), h('div', { style: { height: '12px' } }), list)];
+}
+
+// ---------- Efectos ----------
+function pFx() {
+  const c = selClip();
+  return [head('Efectos'), body(h('p', { class: 'hint mb' }, c && (c.type === 'video' || c.type === 'image') ? 'Tocá un look para aplicarlo al clip seleccionado.' : 'Seleccioná un clip de video o imagen.'),
+    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, Object.entries(LOOKS).map(([k, l]) => h('div', {}, h('div', { class: 'preset', style: { background: 'linear-gradient(135deg,#355c7d,#c06c84,#f8b195)', filter: 'none' }, onClick: () => { const x = selClip(); if (!x || !['video', 'image'].includes(x.type)) return toast('Seleccioná un clip de video.'); change(() => { x.fx = { ...l.fx }; }); } }, h('span', { style: { background: 'rgba(0,0,0,.45)', padding: '2px 6px', borderRadius: '4px', fontSize: '11px' } }, l.n)), h('div', { class: 'plabel' }, l.n)))),
+    sec('Fundidos', h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: () => { const x = selClip(); if (x) change(() => { x.fadeIn = .5; x.fadeOut = .5; }); else toast('Seleccioná un clip.'); } }, 'Entrada y salida 0.5 s'), h('button', { class: 'btn sm', onClick: () => { const x = selClip(); if (x) change(() => { x.fadeIn = 0; x.fadeOut = 0; }); } }, 'Quitar'))))];
+}
+
+// ---------- Plantillas ----------
+function pTpl() {
+  const mk = (inner) => h('div', { style: { width: '34px', height: '60px', background: '#111', border: '1px solid #444', borderRadius: '4px', position: 'relative', overflow: 'hidden' } }, ...inner);
+  const bx = (t, hh, bg, extra = {}) => h('div', { style: { position: 'absolute', left: 0, right: 0, top: t + '%', height: hh + '%', background: bg, ...extra } });
+  const T = [['fill', 'Pantalla completa', [bx(0, 100, '#5b7db1')]], ['fit', 'Ajustar (con bordes)', [bx(35, 30, '#5b7db1')]], ['blur', 'Fondo desenfocado', [bx(0, 100, '#34445f', { filter: 'blur(2px)' }), bx(35, 30, '#5b7db1')]],
+    ['stack', 'Cámara + juego', [bx(0, 35, '#c2708a'), bx(36, 64, '#5b7db1')]], ['two', 'Dos personas', [bx(0, 49, '#c2708a'), bx(51, 49, '#6bb28a')]]];
+  return [head('Plantillas'), body(h('p', { class: 'hint mb' }, 'Reorganizá el clip seleccionado para formato vertical.'),
+    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, T.map(([k, n, parts]) => h('div', {}, h('div', { class: 'preset', style: { aspectRatio: '3/4' }, onClick: () => applyLayout(k) }, mk(parts)), h('div', { class: 'plabel' }, n)))),
+    h('p', { class: 'hint mt' }, '“Cámara + juego” y “Dos personas” te piden marcar con un recuadro qué parte del video va en cada mitad.'))];
+}
+
+const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, scenes: pScenes, fx: pFx, tpl: pTpl };
+export async function renderLibrary() {
+  if (!S.p) return;
+  const keepScroll = root.querySelector('.pb') ? root.querySelector('.pb').scrollTop : 0;
+  const parts = await PANELS[S.tab]();
+  root.replaceChildren(...parts); hydrate(root);
+  const pb = root.querySelector('.pb'); if (pb) pb.scrollTop = keepScroll;
+}
+on('assets', () => { if (['media', 'ai', 'subs'].includes(S.tab)) renderLibrary(); });
+on('select', () => { if (['ai', 'scenes', 'fx', 'subs'].includes(S.tab)) renderLibrary(); });
+on('goto-tab', d => setTab(d.tab));
+on('project', d => { if (d.src === 'load') renderLibrary(); });
