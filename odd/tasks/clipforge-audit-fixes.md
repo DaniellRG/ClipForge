@@ -115,6 +115,9 @@ Source-confirmed and now tested: (a) unauthenticated localhost API reachable fro
 
 **Completion definition:** items 1-4 done with tests, item 2 executed and recorded with evidence, every H-01..H-22 marked behavior-verified or with the exact missing check.
 
+### S30 — Product idea: jobs panel
+User choice (L54): “Panel de trabajos (Recommended) — Lista de trabajos en cola/corriendo/fallidos con cancelar y reintentar.” Acceptance: `GET /api/jobs` lists recent jobs newest first with status, progress, error and a `retryable` flag, never internal payloads, `limit` 1–200 validated; a top-bar button with an active-job badge and a palette entry open a panel that cancels queued/running jobs and retries retryable ones; existing `/api/jobs/<id>` and `/api/jobs/retryable` unchanged.
+
 ## Tasks
 
 Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
@@ -149,6 +152,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T28 — S29 — inline — verified: app-owned proxies/YouTube downloads deleted with their asset; failed relink upload removed; atomic thumbnail/sprite/waveform caches.
 - T29 — S28 — delegated independent verifier — complete: no blockers; 2 should-fix findings fixed with tests (L46).
 - T30 — S28 — inline — verified (`b6285d0`): verifier nits and backend residuals, `test_residuals.py`; 10 consecutive full runs pass.
+- T32 — S30 — inline — verified (`edd9ed8`): `test_jobs_panel.py` (3 RED → GREEN, 1 regression guard); E2E step "jobs panel lists past jobs and cancels a running export"; 67 pytest, 11 Node, 21/21 E2E.
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -312,3 +316,9 @@ Adding a cancel watchdog that killed the process made the suite hang in 5 of 8 r
 
 ### L53 — Frontend pending items and layout
 RED: the Node draft test failed (no module) and the two new E2E steps failed on the old frontend (Space started playback and did not select the clip; an edit made just before leaving was lost). GREEN in `abe4da5`. Contrast measured: `--dim` 2.4–2.9:1 and `--muted` on panel3 4.38:1 → raised to 3.3+ and 4.85+. Screenshots at 1024 and 800 px showed Export and Settings off-screen and the inspector squeezed to 54 px → fixed in `cacc45a`. Suites: 63 pytest, 11 Node, 20 E2E steps. Handoff items 1–6 closed; next is item 7 (product ideas).
+
+### L54 — User choice (2026-12-12)
+Asked which new idea to start; answer: “Panel de trabajos (Recommended) — Lista de trabajos en cola/corriendo/fallidos con cancelar y reintentar. Usa la API que ya existe; riesgo bajo y mejora mucho el día a día.”
+
+### L55 — Jobs panel
+Delivered in `edd9ed8`. Remaining product ideas (handoff item 7): project snapshots/restore, automatic silence editing with preview, EDL/CSV import/export, configurable scene detection.
