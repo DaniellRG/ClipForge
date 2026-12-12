@@ -54,8 +54,13 @@ def init_db():
             c.execute("ALTER TABLE projects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
         # Retry payloads are only useful while a job can still be retried.
         c.execute("UPDATE jobs SET retry_data=NULL WHERE status NOT IN ('failed','interrupted','queued','running')")
-        c.execute("UPDATE jobs SET status='interrupted',message='Interrumpido al cerrar la aplicación' WHERE status IN ('queued','running')")
         c.commit()
+
+
+def recover_interrupted_jobs():
+    """Mark jobs left queued/running by a previous process. Call only from the process that owns the server,
+    never on import, or a second launch would break the jobs of the instance already running."""
+    ex("UPDATE jobs SET status='interrupted',message='Interrumpido al cerrar la aplicación' WHERE status IN ('queued','running')")
 
 
 def q(sql, args=()):

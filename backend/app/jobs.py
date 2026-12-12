@@ -21,7 +21,7 @@ def check_cancelled():
         raise JobCancelled("Cancelado por el usuario")
 
 
-def start_job(type_, fn, retry_data=None):
+def start_job(type_, fn, retry_data=None, cleanup=None):
     jid = ex("INSERT INTO jobs(type,status,message,retry_data) VALUES(?,?,?,?)",
              (type_, "queued", "En cola", json.dumps(retry_data) if retry_data is not None else None))
     event = threading.Event()
@@ -34,11 +34,19 @@ def start_job(type_, fn, retry_data=None):
            (None if progress is None else round(progress, 1), message, jid))
     upd.job_id = jid
 
+    def run_cleanup():
+        if cleanup:
+            try:
+                cleanup()
+            except Exception:
+                traceback.print_exc()
+
     def run():
         with _LOCK:
             try:
                 # Compare-and-set: a job cancelled while queued is never started.
                 if event.is_set() or not ex_count("UPDATE jobs SET status='running', message='Trabajando…' WHERE id=? AND status='queued'", (jid,)):
+                    run_cleanup()
                     return
                 _CURRENT.event = event
                 res = fn(upd)
@@ -50,6 +58,7 @@ def start_job(type_, fn, retry_data=None):
                 else:
                     traceback.print_exc()
                     ex("UPDATE jobs SET status='failed', error=?, message='Error' WHERE id=?", (str(e), jid))
+                run_cleanup()
             finally:
                 _CURRENT.event = None
                 _CANCEL.pop(jid, None)

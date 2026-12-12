@@ -55,3 +55,24 @@ def test_browser_not_opened_if_server_never_ready(monkeypatch, capsys):
     assert main._open_when_ready("http://127.0.0.1:1", timeout=30) is False
     assert opened == []
     assert "no respondió" in capsys.readouterr().out
+
+
+def test_second_launch_does_not_interrupt_running_jobs(monkeypatch):
+    """A second run.bat on an occupied port must not touch the first instance's jobs."""
+    from app import db
+    jid = db.ex("INSERT INTO jobs(type,status) VALUES('export','running')")
+    s = _listening_socket()
+    monkeypatch.setattr(main, "_clipforge_running", lambda url: True)
+    try:
+        assert main.run(port=s.getsockname()[1]) == 0
+    finally:
+        s.close()
+    db.init_db()  # schema migration alone must not recover jobs either
+    assert db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] == "running"
+
+
+def test_startup_recovery_marks_orphaned_jobs_interrupted():
+    from app import db
+    jid = db.ex("INSERT INTO jobs(type,status) VALUES('export','running')")
+    db.recover_interrupted_jobs()
+    assert db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] == "interrupted"

@@ -89,3 +89,25 @@ def test_cancel_kills_running_ffmpeg(monkeypatch, tmp_path):
     jobs.cancel_job(jid)
     assert wait_job(jid)["status"] == "cancelled"
     assert procs[0].poll() is not None
+
+
+def test_cancelled_queued_job_runs_its_cleanup(client):
+    gate, cleaned = threading.Event(), []
+    blocker = jobs.start_job("block", lambda upd: gate.wait(5))
+    queued = jobs.start_job("queued", lambda upd: None, cleanup=lambda: cleaned.append(1))
+    client.post(f"/api/jobs/{queued}/cancel")
+    gate.set()
+    wait_job(blocker)
+    wait_job(queued)
+    import time
+    deadline = time.time() + 5
+    while not cleaned and time.time() < deadline:
+        time.sleep(0.02)
+    assert cleaned == [1]
+
+
+def test_cleanup_not_run_on_success():
+    cleaned = []
+    jid = jobs.start_job("ok", lambda upd: {"ok": 1}, cleanup=lambda: cleaned.append(1))
+    wait_job(jid)
+    assert cleaned == []

@@ -6,7 +6,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, abort
 
 from . import ai, faces, ingest, media, projects
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
-from .db import ex, ex_count, init_db, one, q
+from .db import ex, ex_count, init_db, one, q, recover_interrupted_jobs
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, claim_retry, get_job, set_retry_data, start_job
 from .timeline_render import ASPECTS, render_project
@@ -18,7 +18,6 @@ ensure_dirs()
 init_db()
 from .ffmpeg_utils import ensure_path
 ensure_path()
-ingest.cleanup_youtube_clip_temp()
 
 
 # ---------------- util ----------------
@@ -255,8 +254,15 @@ def upload():
     dest = IMPORTS / f"{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
     f.save(dest)
     name = request.form.get("name") or Path(f.filename).stem
-    jid = start_job("import", lambda upd: ingest.register_asset(name, dest, "upload", None, upd))
+    jid = start_job("import", lambda upd: ingest.register_asset(name, dest, "upload", None, upd),
+                    cleanup=lambda: _discard_unregistered_upload(dest))
     return jsonify({"job_id": jid})
+
+
+def _discard_unregistered_upload(path):
+    """Remove an uploaded file that never became (or no longer is) an asset."""
+    if not one("SELECT id FROM assets WHERE path=?", (str(path),)):
+        Path(path).unlink(missing_ok=True)
 
 
 @app.post("/api/assets/<int:aid>/relink")
@@ -272,13 +278,9 @@ def relink_asset(aid):
     dest = IMPORTS / f"relink_{aid}_{uuid.uuid4().hex[:8]}{ext}"
     f.save(dest)
 
-    def run(upd):
-        try:
-            return ingest.relink_asset(aid, dest, upd)
-        except Exception:
-            dest.unlink(missing_ok=True)  # the uploaded replacement was never adopted
-            raise
-    return jsonify({"job_id": start_job("relink", run)})
+    # The uploaded replacement is removed if the job fails or is cancelled before adopting it.
+    return jsonify({"job_id": start_job("relink", lambda upd: ingest.relink_asset(aid, dest, upd),
+                                        cleanup=lambda: _discard_unregistered_upload(dest))})
 
 
 @app.post("/api/assets/import-path")
@@ -1113,6 +1115,9 @@ def run(host="127.0.0.1", port=None, open_browser=False):
         print(f"No puedo iniciar: el puerto {port} está ocupado por otro programa.\n"
               f"Cerrá ese programa o elegí otro puerto, por ejemplo:  set CLIPFORGE_PORT=8010  y volvé a abrir run.bat")
         return 1
+    # Only the instance that owns the port recovers state left by a previous run.
+    recover_interrupted_jobs()
+    ingest.cleanup_youtube_clip_temp()
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
     print(f"ClipForge Studio en {url}  (cerrá esta ventana para salir)")

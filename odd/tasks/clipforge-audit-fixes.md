@@ -104,7 +104,7 @@ Source-confirmed and now tested: (a) unauthenticated localhost API reachable fro
 
 **Remaining work, in priority order:**
 
-1. *Independent-verifier findings* on commits `a1f8257..269d8f7` — see Log (L46+). Fix confirmed blockers first.
+1. *Independent-verifier nits still open* (L46): `_hostname` accepts `localhost:80:80` (harmless); string revisions like "1" accepted; a cancelled yt-dlp batch download stops only at the next progress update; a stalled FFmpeg with no progress output cannot be cancelled; `retry_job` leaves the old job `retried` if `start_job` itself raises.
 2. *End-to-end in a real browser* with synthetic media (e.g. `ffmpeg -f lavfi -i testsrc=d=10 -f lavfi -i sine=d=10 test.mp4`) and `CLIPFORGE_STORAGE` pointing to a temp dir: import → edit → save → reopen; same project in two tabs (second tab must get the conflict dialog); export → cancel mid-render (no file in exports, job "Cancelado"); failed export → retry once (second retry refused); delete asset used by a project (refused) and unused (proxy removed); relink a missing file. Consider adding Playwright for these as automated tests.
 3. *Frontend residuals (confirmed by read-only audit, not yet fixed):*
    - `actions.js:116,127,187` mutate a `clip` captured before an `await`; after undo/redo `S.p` is replaced and the change is lost. Re-resolve with `clipById(id)` after the await.
@@ -151,7 +151,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T26 — S27 — inline — complete; plan rewritten 2026-12-12.
 - T27 — S28 — inline — verified (`a1f8257`): request guard (`test_security.py`), hex-only filter colours, Whisper model allow-list.
 - T28 — S29 — inline — verified: app-owned proxies/YouTube downloads deleted with their asset; failed relink upload removed; atomic thumbnail/sprite/waveform caches.
-- T29 — S28 — delegated independent verifier — pending (see Log).
+- T29 — S28 — delegated independent verifier — complete: no blockers; 2 should-fix findings fixed with tests (L46).
 
 ## Log
 
@@ -290,3 +290,6 @@ Backend `a1f8257`: request guard, revisions, job cancel, retry claim, input vali
 
 ### L45 — Risk
 Risk: items 1 (projects.revision migration), 2 (request guard), 4 (job cancel/save concurrency), 5 (installer). Independent verifier launched on `35de345..269d8f7`.
+
+### L46 — Independent verification
+Verifier (read-only, scratch dirs only) re-ran both suites (47 + 4 pass) and probed: Host/Origin/Sec-Fetch-Site bypass attempts all 403; migration idempotent on a baseline-schema DB; 8 concurrent retries → one 200; 8 concurrent PUTs with the same revision → one 200. Verdict: no blockers. Should-fix confirmed and now fixed with RED→GREEN tests: (1) importing `app.main` ran job recovery, so a second run.bat marked the running instance's jobs as interrupted → recovery moved to `db.recover_interrupted_jobs()` called by `run()` only after the port check; (2) a job cancelled while queued skipped its cleanup, leaking the relink/upload file → `start_job(cleanup=...)` runs on failure and cancellation. Ctrl+S now explains the conflict state. Suites: 51 pytest + 4 Node pass. Installer verified by reading plus the scratch runs in L44; full clean-PC success path not run.
