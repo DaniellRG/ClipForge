@@ -1,5 +1,5 @@
 from pathlib import Path
-import glob, json, os, re, shutil, subprocess, tempfile
+import glob, json, os, queue, re, shutil, subprocess, tempfile, threading
 
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -96,19 +96,67 @@ def probe(path):
     }
 
 
+def _cancelled():
+    from .jobs import current_event
+    event = current_event()
+    return bool(event and event.is_set())
+
+
+def run_capture(cmd, text=True):
+    """subprocess.run(capture_output=True) that a job cancellation can interrupt.
+    Never waits for pipe EOF after a kill: on Windows another process can keep the pipe open."""
+    from .jobs import JobCancelled
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text, creationflags=NOWIN)
+    while True:
+        try:
+            out, errs = proc.communicate(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired:
+            if _cancelled():
+                proc.kill()
+                try:
+                    proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise JobCancelled("Cancelado por el usuario")
+    if _cancelled():
+        raise JobCancelled("Cancelado por el usuario")
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, errs)
+
+
 def run_ffmpeg(args, duration_s=None, on_progress=None, cwd=None):
     cmd = [require_tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"] + args
     from .jobs import check_cancelled
     with tempfile.TemporaryFile() as errf:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True, cwd=cwd, creationflags=NOWIN)
+        lines = queue.Queue()
+
+        def reader():  # a separate reader so the loop below can stop without waiting for pipe EOF
+            try:
+                for line in proc.stdout:
+                    lines.put(line)
+            finally:
+                lines.put(None)
+        threading.Thread(target=reader, daemon=True).start()
         try:
-            # "-progress pipe:1" prints a line block about twice a second: a natural cancellation checkpoint.
-            for line in proc.stdout:
-                check_cancelled()
+            while True:
+                check_cancelled()  # also reached when FFmpeg prints nothing for a long time
+                try:
+                    line = lines.get(timeout=0.2)
+                except queue.Empty:
+                    if proc.poll() is None:
+                        continue
+                    try:  # process ended: drain what is left, but do not wait forever for EOF
+                        line = lines.get(timeout=0.5)
+                    except queue.Empty:
+                        break
+                if line is None:
+                    break
                 m = re.match(r"out_time_(?:us|ms)=(\d+)", line.strip())
                 if m and duration_s and on_progress:
                     on_progress(min(0.99, int(m.group(1)) / 1e6 / duration_s))
             proc.wait()
+            check_cancelled()  # a killed process must report "cancelled", not "FFmpeg failed"
         except BaseException:
             proc.kill()
             proc.wait()
@@ -131,9 +179,8 @@ def check_ffmpeg_result(proc, operation):
 
 def silences(path, noise_db=-35, min_dur=0.5):
     """Devuelve lista de (inicio_s, fin_s) de silencios."""
-    p = subprocess.run([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
-                        f"silencedetect=noise={noise_db}dB:d={min_dur}", "-f", "null", "-"],
-                       capture_output=True, text=True, creationflags=NOWIN)
+    p = run_capture([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+                     f"silencedetect=noise={noise_db}dB:d={min_dur}", "-f", "null", "-"])
     check_ffmpeg_result(p, "detectar silencios")
     starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", p.stderr)]
     ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", p.stderr)]

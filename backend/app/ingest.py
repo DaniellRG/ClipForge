@@ -4,6 +4,7 @@ from urllib.parse import urlparse, parse_qs
 from .config import CACHE, IMPORTS, PROXIES, THUMBS, TEMP, AUDIO_EXT, IMAGE_EXT
 from .db import ex, one, q
 from .ffmpeg_utils import probe, run_ffmpeg, ffbin, ensure_path
+from .jobs import check_cancelled
 
 
 YOUTUBE_COOKIE_BROWSERS = frozenset({"brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale"})
@@ -310,6 +311,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
         with yt_dlp.YoutubeDL(opts) as y:
             y.extract_info(url, download=True)
     except Exception as error:
+        check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
         download_error = _youtube_clip_error(error)
 
     outputs = []
@@ -416,12 +418,16 @@ def yt_download(url, height, upd):
         elif d["status"] == "finished":
             upd(None, "Procesando descarga…")
 
-    opts = _yt_opts(format=fmt, outtmpl=str(IMPORTS / f"yt_{int(time.time())}.%(ext)s"),
+    stem = f"yt_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    opts = _yt_opts(format=fmt, outtmpl=str(IMPORTS / f"{stem}.%(ext)s"),
                     merge_output_format="mp4", progress_hooks=[hook])
     try:
         with yt_dlp.YoutubeDL(opts) as y:
             i = y.extract_info(url, download=True)
             path = (i.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(i)
     except Exception as e:
+        for leftover in IMPORTS.glob(stem + ".*"):  # .part, .ytdl and per-format fragments
+            leftover.unlink(missing_ok=True)
+        check_cancelled()
         raise RuntimeError(clean_err(e))
     return register_asset(i.get("title") or "YouTube", path, "youtube", url, upd)

@@ -16,6 +16,11 @@ def cancel_requested():
     return bool(event and event.is_set())
 
 
+def current_event():
+    """Cancel event of the job running on this thread, or None outside jobs."""
+    return getattr(_CURRENT, "event", None)
+
+
 def check_cancelled():
     if cancel_requested():
         raise JobCancelled("Cancelado por el usuario")

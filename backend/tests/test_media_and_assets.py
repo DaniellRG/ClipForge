@@ -73,8 +73,8 @@ def test_failed_relink_removes_uploaded_replacement(client, monkeypatch, tmp_pat
 # ---- H-09 analysis failure is not cached ----
 def test_failed_waveform_is_not_cached(monkeypatch, tmp_path):
     monkeypatch.setattr(media, "require_tool", lambda n: "ffmpeg")
-    monkeypatch.setattr(media.subprocess, "run",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 1, b"", b"boom"))
+    monkeypatch.setattr(media, "run_capture",
+                        lambda cmd, text=True: subprocess.CompletedProcess(cmd, 1, b"", b"boom"))
     asset = {"id": 4242, "path": str(tmp_path / "x.mp4")}
     with pytest.raises(RuntimeError, match="forma de onda"):
         media.peaks(asset)

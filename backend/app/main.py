@@ -86,18 +86,21 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
+HOST_RE = re.compile(r"(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?")
+
+
 def _hostname(host):
-    host = (host or "").strip().lower()
-    if host.startswith("["):
-        return host[:host.find("]") + 1] if "]" in host else host
-    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    """Host name of a Host/netloc value, or '' when it is not a plain host[:port]."""
+    m = HOST_RE.fullmatch((host or "").strip().lower())
+    return m.group(1) if m else ""
 
 
 @app.before_request
 def guard_local_origin():
     """The API has no login: only the editor page served from this machine may call it.
     Blocks DNS rebinding (foreign Host header) and cross-site requests from other web pages."""
-    if _hostname(request.host) not in LOOPBACK_HOSTS:
+    raw_host = request.headers.get("Host", "")  # werkzeug's request.host silently "repairs" malformed values
+    if _hostname(raw_host) not in LOOPBACK_HOSTS:
         return err("Host no permitido.", 403)
     if not request.path.startswith("/api/"):
         return None
@@ -106,7 +109,7 @@ def guard_local_origin():
     origin = request.headers.get("Origin")
     if origin and request.method not in SAFE_METHODS:
         parsed = urlparse(origin)
-        if parsed.netloc.lower() != request.host.lower() or _hostname(parsed.netloc) not in LOOPBACK_HOSTS:
+        if parsed.netloc.lower() != raw_host.strip().lower() or _hostname(parsed.netloc) not in LOOPBACK_HOSTS:
             return err("Solicitud de otro sitio bloqueada.", 403)
     return None
 
@@ -856,9 +859,14 @@ def projects_list():
     rows = q("SELECT id,name,created_at,updated_at,data FROM projects ORDER BY updated_at DESC")
     out = []
     for r in rows:
-        d = json.loads(r.pop("data") or "{}")
-        r["aspect"] = d.get("aspect")
-        r["clips"] = len(d.get("clips", []))
+        try:
+            d = json.loads(r.pop("data") or "{}")
+            clips = d.get("clips", []) if isinstance(d, dict) else None
+            if not isinstance(clips, list):
+                raise ValueError
+            r["aspect"], r["clips"], r["damaged"] = d.get("aspect"), len(clips), False
+        except (TypeError, ValueError):
+            r["aspect"], r["clips"], r["damaged"] = None, 0, True  # still listed so it can be deleted
         out.append(r)
     return jsonify(out)
 
@@ -912,7 +920,8 @@ def project_put(pid):
         ex("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
            (name, json.dumps(data), pid))
     else:
-        revision = request_integer(revision, "La revisión")
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise InvalidRequest("La revisión debe ser un número entero.")
         changed = ex_count("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP "
                            "WHERE id=? AND revision=?", (name, json.dumps(data), pid, revision))
         if not changed:
@@ -1012,8 +1021,13 @@ def retry_job(jid):
         return err("Los datos guardados para este trabajo no son válidos.")
     if not claim_retry(jid):  # a concurrent request already retried it
         return err("Este trabajo ya se reintentó.", 409)
+    try:
+        new_id = start_job(retry["kind"], fn, retry)
+    except Exception:
+        ex("UPDATE jobs SET status=?, message='Error' WHERE id=?", (job["status"], jid))  # retryable again
+        raise
     ex("UPDATE jobs SET retry_data=NULL WHERE id=?", (jid,))  # the new job carries the payload now
-    return jsonify({"job_id": start_job(retry["kind"], fn, retry)})
+    return jsonify({"job_id": new_id})
 
 
 @app.post("/api/jobs/<int:jid>/cancel")

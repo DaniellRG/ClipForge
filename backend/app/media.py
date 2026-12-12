@@ -1,7 +1,7 @@
 """Utilidades de medios: miniaturas, sprite de la línea de tiempo, ondas de audio, escenas."""
 import re, subprocess, math, uuid
 from .config import CACHE, THUMBS
-from .ffmpeg_utils import NOWIN, run_ffmpeg, check_ffmpeg_result, require_tool
+from .ffmpeg_utils import run_capture, run_ffmpeg, check_ffmpeg_result, require_tool
 
 
 def _render_cached(out, args):
@@ -59,8 +59,7 @@ def peaks(asset, per_sec=20):
     import json
     import numpy as np
     src = asset["path"]
-    p = subprocess.run([require_tool("ffmpeg"), "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
-                       capture_output=True, creationflags=NOWIN)
+    p = run_capture([require_tool("ffmpeg"), "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], text=False)
     check_ffmpeg_result(p, "generar la forma de onda")
     a = np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768.0
     bucket = 8000 // per_sec
@@ -80,8 +79,7 @@ def peaks(asset, per_sec=20):
 
 def scenes(path, threshold=0.32):
     """Instantes (s) donde cambia la escena."""
-    p = subprocess.run([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-an", "-vf",
-                        f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-f", "null", "-"],
-                       capture_output=True, text=True, creationflags=NOWIN)
+    p = run_capture([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-an", "-vf",
+                     f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-f", "null", "-"])
     check_ffmpeg_result(p, "detectar escenas")
     return [round(float(x), 2) for x in re.findall(r"pts_time:([\d.]+)", p.stderr)]
