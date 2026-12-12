@@ -5,7 +5,7 @@ import { fit, seek, toggle, play, pause } from './preview.js';
 import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZoom } from './timeline.js';
 import { renderInspector } from './inspector.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
-import { openExport, openAspect, openDownloads, openProjects, openSettings, openHelp, openPalette } from './dialogs.js';
+import { openExport, openAspect, openDownloads, openJobs, refreshJobsBadge, openProjects, openSettings, openHelp, openPalette } from './dialogs.js';
 import { importMany, autoCaptions, removeSilences, reframe } from './actions.js';
 
 async function init() {
@@ -45,7 +45,7 @@ function commands() {
     { label: 'Dividir en el cursor', key: 'S', run: splitAtPlayhead }, { label: 'Subtítulos automáticos', run: autoCaptions },
     { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
     { label: 'Buscar mejores clips con IA', run: () => setTab('ai') }, { label: 'Importar medios', run: pickFiles },
-    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Videos exportados', run: openDownloads },
+    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Videos exportados', run: openDownloads }, { label: 'Trabajos en segundo plano', run: openJobs },
     { label: 'Ajustes', run: openSettings }, { label: 'Ayuda y atajos', run: openHelp }, { label: 'Ir al texto', run: () => setTab('text') }, { label: 'Ir a plantillas', run: () => setTab('tpl') },
   ];
 }
@@ -57,6 +57,8 @@ function bind() {
   $('#btn-aspect').onclick = openAspect;
   $('#btn-search').onclick = () => openPalette(commands());
   $('#btn-search').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPalette(commands()); } };
+  $('#btn-jobs').onclick = openJobs; refreshJobsBadge();
+  setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('#modal-root .mask')) refreshJobsBadge(); }, 4000);
   $('#btn-downloads').onclick = openDownloads; $('#btn-settings').onclick = openSettings; $('#btn-help').onclick = openHelp;
   $('#btn-ai').onclick = () => setTab('ai'); $('#btn-export').onclick = openExport;
   $('#tp-play').onclick = toggle; $('#tp-start').onclick = () => seek(0); $('#tp-end').onclick = () => seek(duration());

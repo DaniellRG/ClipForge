@@ -984,17 +984,35 @@ def export(pid):
     return jsonify({"job_id": start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)})
 
 
+def _can_retry(row):
+    """True when a failed/interrupted job still holds a payload retry_job can rebuild."""
+    if row["status"] not in ("failed", "interrupted") or not row.get("retry_data"):
+        return False
+    try:
+        retry = json.loads(row["retry_data"])
+        return bool(retry) and (retry.get("kind") != "aibatch" or bool(retry.get("options", {}).get("ids")))
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+@app.get("/api/jobs")
+def jobs_list():
+    raw = request.args.get("limit", "50")
+    if not raw.isdigit() or not 1 <= int(raw) <= 200:
+        return err("limit debe ser un número entre 1 y 200.")
+    rows = q("SELECT id,type,status,progress,message,error,created_at,updated_at,retry_data FROM jobs ORDER BY id DESC LIMIT ?", (int(raw),))
+    for row in rows:
+        row["retryable"] = _can_retry(row)
+        row.pop("retry_data")
+    return jsonify(rows)
+
+
 @app.get("/api/jobs/retryable")
 def retryable_jobs():
     rows = q("SELECT id,type,status,message,error,created_at,retry_data FROM jobs WHERE status IN ('failed','interrupted') AND retry_data IS NOT NULL ORDER BY id DESC")
-    out = []
-    for row in rows:
-        try:
-            retry = json.loads(row.pop("retry_data") or "null")
-            if retry and (retry.get("kind") != "aibatch" or retry.get("options", {}).get("ids")):
-                out.append(row)
-        except (TypeError, ValueError):
-            continue
+    out = [row for row in rows if _can_retry(row)]
+    for row in out:
+        row.pop("retry_data")
     return jsonify(out)
 
 

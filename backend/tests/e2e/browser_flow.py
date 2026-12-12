@@ -219,6 +219,24 @@ def main():
             exports_dir = storage / "exports"
             leftovers = [p.name for p in exports_dir.iterdir()] if exports_dir.exists() else []
             step("cancelled export leaves only the finished file", cancelled and len(leftovers) == 1, f"files: {leftovers}")
+            page.keyboard.press("Escape")
+
+            # --- jobs panel: lists past jobs and cancels a running one ---
+            job_id = page.evaluate("""import('/js/store.js').then(async s => (await import('/js/api.js')).api(`/api/projects/${s.S.pid}/export`,
+                { body: { resolution: '2160', fps: '30', quality: 'high', data: s.S.p } })).then(r => r.job_id)""")
+            page.click("#btn-jobs")
+            panel = page.locator(".modal", has_text="Trabajos")
+            running_row = panel.locator(".it.job.running, .it.job.queued").first
+            running_row.wait_for(timeout=15000)
+            listed = panel.locator(".it.job.done").count() >= 1 and panel.locator(".it.job.cancelled").count() >= 1
+            badge = page.locator("#btn-jobs .badge").inner_text()
+            running_row.get_by_role("button", name="Cancelar").click()
+            stopped = wait_for(lambda: api(f"/api/jobs/{job_id}")[1]["status"] == "cancelled", 30)
+            shown = wait_for(lambda: panel.locator(".it.job.cancelled").count() >= 2, 10)
+            step("jobs panel lists past jobs and cancels a running export",
+                 listed and badge == "1" and stopped and shown, f"listed={listed} badge={badge!r} stopped={bool(stopped)} shown={bool(shown)}")
+            shot(page, "05-jobs-panel")
+            page.keyboard.press("Escape")
             shot(page, "05-export-cancelled")
             page.keyboard.press("Escape")
 

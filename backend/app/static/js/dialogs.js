@@ -85,6 +85,51 @@ export async function openDownloads() {
   draw().catch(e => toast(e.message, 'err'));
 }
 
+// ---------- trabajos ----------
+const JOB_LABEL = { export: 'Exportación', import: 'Importación', relink: 'Relocalizar medio', youtube: 'Descarga de YouTube',
+  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas',
+  reframe: 'Reencuadre IA', aiclips: 'Buscar clips con IA', aiproject: 'Proyecto desde clips IA', aibatch: 'Exportación de clips IA' };
+const JOB_STATUS = { queued: 'En cola', running: 'En curso', done: 'Terminado', failed: 'Falló', interrupted: 'Interrumpido',
+  cancelled: 'Cancelado', retried: 'Reintentado' };
+const isActive = j => j.status === 'queued' || j.status === 'running';
+
+// Shows how many jobs are queued or running on the top bar button.
+export async function refreshJobsBadge() {
+  const badge = document.querySelector('#btn-jobs .badge');
+  if (!badge) return;
+  try {
+    const n = (await api('/api/jobs?limit=50')).filter(isActive).length;
+    badge.textContent = n ? String(n) : ''; badge.hidden = !n;
+    document.querySelector('#btn-jobs').setAttribute('aria-label', n ? `Trabajos (${n} activos)` : 'Trabajos');
+  } catch (e) { /* the badge is a hint; the panel reports errors */ }
+}
+
+export function openJobs() {
+  const list = h('div', { class: 'list', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Cargando…'));
+  let timer = null, open = true;
+  const act = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, 'ok'); } catch (e) { toast(e.message, 'err'); } draw(); };
+  const row = j => h('div', { class: 'it job ' + j.status },
+    h('div', { class: 't' },
+      h('b', {}, `${JOB_LABEL[j.type] || j.type} · ${JOB_STATUS[j.status] || j.status}`),
+      h('span', { class: 'small muted' }, [j.created_at, isActive(j) ? j.message : j.error].filter(Boolean).join(' · ')),
+      isActive(j) ? h('progress', { max: 1, value: j.status === 'running' ? Math.max(0, Math.min(1, j.progress || 0)) : 0, 'aria-label': 'Progreso' }) : null),
+    isActive(j) ? h('button', { class: 'btn sm', onClick: () => act(() => cancelJob(j.id), 'Cancelación pedida.') }, 'Cancelar') : null,
+    j.retryable ? h('button', { class: 'btn sm pri', onClick: () => act(() => api(`/api/jobs/${j.id}/retry`, { method: 'POST', body: {} }), 'Reintento en cola.') }, 'Reintentar') : null);
+  const draw = async () => {
+    clearTimeout(timer);
+    if (!open) return;
+    try {
+      const jobs = await api('/api/jobs?limit=50');
+      list.replaceChildren(...(jobs.length ? jobs.map(row) : [h('p', { class: 'hint' }, 'Todavía no hay trabajos.')]));
+      hydrate(list);
+      refreshJobsBadge();
+      if (open) timer = setTimeout(draw, jobs.some(isActive) ? 1000 : 4000);
+    } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar: ' + e.message)); if (open) timer = setTimeout(draw, 4000); }
+  };
+  modal({ title: 'Trabajos', wide: true, body: list, actions: [{ label: 'Cerrar' }], onClose: () => { open = false; clearTimeout(timer); } });
+  draw();
+}
+
 // ---------- proyectos ----------
 export async function openProjects() {
   const list = h('div', { class: 'list' });
