@@ -104,13 +104,13 @@ Source-confirmed and now tested: (a) unauthenticated localhost API reachable fro
 
 **Remaining work, in priority order:**
 
-1. *Independent-verifier nits still open* (L46): `_hostname` accepts `localhost:80:80` (harmless); string revisions like "1" accepted; a cancelled yt-dlp batch download stops only at the next progress update; a stalled FFmpeg with no progress output cannot be cancelled; `retry_job` leaves the old job `retried` if `start_job` itself raises.
+1. *Independent-verifier nits* — DONE (`b6285d0`, L52): raw Host header parsed strictly, integer-only revisions, cancel reaches silent FFmpeg and batch downloads, failed retry restores the old job.
 2. *End-to-end in a real browser* — DONE (L48): `backend/tests/e2e/browser_flow.py`, 14/14 steps, two consecutive runs. Still not covered: YouTube flows (network), transcription/translation (model downloads), retry of a failed export through the UI (covered by API tests).
    - Media-card "+" and delete buttons appear only on hover (keyboard users cannot reach them) — part of item 4.
-3. *Frontend residuals* — DONE (`00ad490`, L50): reframe applies to the current clip after undo (Node test); stage click without drag adds no undo step (E2E); ruler scrub stops on pointercancel/blur; SRT blob URL revoked; AI tab fetches once per video (E2E). Not reproducible, left as is: `actions.js` split-layout change after `cropDialog` (undo is blocked while a dialog is open); `removeSilences` cuts by time on the current project. Still open: recovery-draft key shared by tabs of the same project; no `pagehide` flush (the local draft covers it).
-4. *Accessibility* — mostly DONE (`00ad490`): labels bound to controls (`labelFor`), media-card buttons reachable and shown on keyboard focus, toggles are `role=switch`, command bar is a button, dialogs have initial focus, Tab trap and focus return (all E2E-checked). Still open: timeline clips and transcript rows are click-only divs; contrast and narrow-width layout not reviewed (single `max-width:1200px` breakpoint) — propose a layout before redesigning.
-5. *Backend residuals (low):* `media.peaks/scenes` and `ffmpeg_utils.silences` use `subprocess.run`, so cancellation waits until they end; legacy `ingest.yt_download` writes into IMPORTS and can leave `.part` files when cancelled; `projects_list` returns 500 if a stored project has corrupt JSON; job `error` text may include local file paths (only visible to the local user).
-6. *Security register (S24) — status after review:* cross-site requests and DNS rebinding were real for an unauthenticated localhost API → fixed and tested. Accepted/by design, documented in README: yt-dlp may download the EJS component from GitHub; browser cookies are read only when the user picks a browser; "import by path" reads any local file the local user names; uploads have no size cap (local use). Not verified: behaviour if someone binds the server to `0.0.0.0` (unsupported; Host guard would reject non-loopback names).
+3. *Frontend residuals* — DONE (`00ad490`, `abe4da5`): reframe after undo, stage click, ruler scrub, SRT blob URL, AI tab fetch; recovery drafts per tab (Node test `drafts.test.mjs`); pending edits sent on `pagehide` with keepalive (E2E). Not reproducible, left as is: `actions.js` split-layout change after `cropDialog`; `removeSilences` cuts by time on the current project.
+4. *Accessibility* — DONE (`00ad490`, `abe4da5`, `cacc45a`): labels, card buttons, switches, command bar, dialog focus; timeline clips and transcript rows focusable with Enter/Space; Space on a focused control no longer toggles playback; muted/dim colours raised to WCAG contrast; layout checked by screenshots at 1440/1024/800 px — top bar collapses to labelled icons, columns shrink with minimums, player controls wrap.
+5. *Backend residuals* — DONE (`b6285d0`): `peaks/scenes/silences` cancellable via `run_capture`; failed/cancelled YouTube download removes its partial files; damaged projects listed with `damaged: true`. Accepted: job `error` text may include local paths (local user only).
+6. *Security register (S24) — status after review:* cross-site requests and DNS rebinding were real for an unauthenticated localhost API → fixed and tested. Accepted/by design, documented in README: yt-dlp may download the EJS component from GitHub; browser cookies are read only when the user picks a browser; "import by path" reads any local file the local user names; uploads have no size cap (local use). Binding: `run()` always listens on 127.0.0.1 and no flag or environment variable changes it (checked `main.py`, `run.bat`, `run.sh`), so a LAN bind needs a code change.
 7. *Optional product ideas (only after 1-6):* autosave snapshots/restore (Kdenlive), configurable scene detection (PySceneDetect), EDL/CSV/OTIO import/export (LosslessCut), automatic silence editing (auto-editor), a jobs panel listing queued/running/failed jobs with cancel/retry. Each needs its own short spec and tests.
 
 **Completion definition:** items 1-4 done with tests, item 2 executed and recorded with evidence, every H-01..H-22 marked behavior-verified or with the exact missing check.
@@ -124,7 +124,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T3 — S4 — inline — verified (`a1f8257`, `c4660da`): revision column + compare-and-set PUT (`test_projects.py`), frontend sends revision, stops on 409 (`tests/js/save.test.mjs`), real-server smoke 200→409.
 - T4 — S5 — inline — verified: `test_invalid_payload_is_rejected_and_data_preserved`, `test_unknown_project_is_not_found`, `test_create_with_invalid_data_is_rejected`.
 - T5 — S6 — inline — verified: `test_failed_export_leaves_no_output`.
-- T6 — S7 — inline — verified (`a1f8257`, `c4660da`): queued/running cancel, queue released, FFmpeg child killed (`test_jobs.py`); cancel buttons in task cards and export dialog. Residual: `subprocess.run` analyses not interruptible.
+- T6 — S7 — inline — verified (`a1f8257`, `c4660da`, `b6285d0`): queued/running cancel, queue released, FFmpeg child killed, silent FFmpeg and analysis commands cancellable (`test_residuals.py`).
 - T7 — S8 — inline — verified: upload/path/relink failure cleanup tests.
 - T8 — S9 — inline — verified (`a1f8257`): retry claims old job once (409 on repeat), retry data cleared on success and at startup.
 - T9 — S10 — inline — verified: waveform and thumbnail failures are not cached.
@@ -135,19 +135,21 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T14 — S15 — inline — static; browser pending.
 - T15 — S16 — inline — verified: parametrized `test_hook_words_match_whole_words_only`.
 - T16 — S17 — inline — verified: cache/proxy removal tests.
-- T17 — S18 — inline — static; recovery draft path unchanged.
+- T17 — S18 — inline — verified (`abe4da5`): per-tab drafts (Node) and `pagehide` keepalive save (E2E step "an edit made just before leaving the page is saved").
 - T18 — S19 — inline — verified (`269d8f7`): `test_startup.py` + run.bat against an occupied port.
 - T19 — S20 — inline — static; browser pending.
 - T20 — S21 — inline — verified: malformed JSON, non-finite sprite numbers, rename type, model/language validation.
 - T21 — S22 — inline — static (try/finally).
 - T22 — S23 — inline — complete; README updated again for cancel, conflicts, ports, security, tests.
-- T23 — S24 — inline — partial: cross-site/DNS-rebinding fixed and tested; remaining items classified in the handoff plan, item 6.
+- T23 — S24 — inline — complete: cross-site/DNS-rebinding fixed and tested; remaining items classified in handoff item 6.
 - T24 — S25 — delegated read-only frontend audit + inline backend review — complete for this pass; residuals listed in handoff items 3-5.
 - T25 — S26 — inline — complete.
 - T26 — S27 — inline — complete; plan rewritten 2026-12-12.
 - T27 — S28 — inline — verified (`a1f8257`): request guard (`test_security.py`), hex-only filter colours, Whisper model allow-list.
 - T28 — S29 — inline — verified: app-owned proxies/YouTube downloads deleted with their asset; failed relink upload removed; atomic thumbnail/sprite/waveform caches.
 - T29 — S28 — delegated independent verifier — complete: no blockers; 2 should-fix findings fixed with tests (L46).
+- T30 — S28 — inline — verified (`b6285d0`): verifier nits and backend residuals, `test_residuals.py`; 10 consecutive full runs pass.
+- T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
 
@@ -301,3 +303,12 @@ No in-app browser tool in this session, so used Playwright (Python, added to req
 
 ### L50 — Frontend residuals and accessibility
 RED first: Node test showed reframe writing into the orphaned clip after undo (keys undefined) and an extra undo entry for a deleted clip. Fixed in `00ad490` with E2E steps for the browser-only behaviour (18/18 steps, two consecutive runs). The E2E caught two mistakes of mine during the work: a missing `labelFor` import in `inspector.js` (page crashed on load; `node --check` cannot see it) and hiding card buttons with `display:none`, which makes them unfocusable so `:focus-within` never fired (switched to opacity). Also found an intermittent pytest failure (1 in ~15 runs): jobs published `failed` before running cleanup from `76cfe7d` → cleanup now runs first (`eec89ce`), 25 consecutive runs pass. Suites: 51 pytest, 6 Node, 18 E2E steps.
+
+### L51 — User request (2026-12-12)
+“sigue con los pendientes una ves terminado y no quede dnada dpor arreglar o solucionar etc puedras continuar con las nuevas ideas”
+
+### L52 — Backend residuals
+Adding a cancel watchdog that killed the process made the suite hang in 5 of 8 runs: `for line in proc.stdout` waited for EOF, which never came, because the venv launcher's child process kept the pipe open after the launcher was killed. The fix reads FFmpeg output on a daemon thread and checks cancellation every 200 ms; `run_capture` uses `communicate(timeout=0.2)` and never waits for EOF after a kill. 10 consecutive full runs pass (63 tests). Committed `b6285d0`.
+
+### L53 — Frontend pending items and layout
+RED: the Node draft test failed (no module) and the two new E2E steps failed on the old frontend (Space started playback and did not select the clip; an edit made just before leaving was lost). GREEN in `abe4da5`. Contrast measured: `--dim` 2.4–2.9:1 and `--muted` on panel3 4.38:1 → raised to 3.3+ and 4.85+. Screenshots at 1024 and 800 px showed Export and Settings off-screen and the inspector squeezed to 54 px → fixed in `cacc45a`. Suites: 63 pytest, 11 Node, 20 E2E steps. Handoff items 1–6 closed; next is item 7 (product ideas).
