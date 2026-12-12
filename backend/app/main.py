@@ -1,6 +1,7 @@
-import json, math, os, re, shutil, subprocess, sys, tempfile, time, uuid
+import json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, uuid, webbrowser
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
 
 from . import ai, faces, ingest, media, projects
@@ -1073,13 +1074,55 @@ def open_folder():
     return jsonify({"ok": True, "path": str(EXPORTS)})
 
 
-def run(host="127.0.0.1", port=8000):
+def _port_in_use(host, port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex((host, port)) == 0
+
+
+def _clipforge_running(url):
+    """True when a ClipForge server already answers its health check at url."""
+    try:
+        with urlopen(url + "/api/health", timeout=2) as r:
+            return r.status == 200 and "ffmpeg" in json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return False
+
+
+def _open_when_ready(url, timeout=60):
+    """Open the editor only once the server answers, instead of racing it."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _clipforge_running(url):
+            webbrowser.open(url)
+            return True
+        time.sleep(0.5)
+    print(f"El servidor no respondió en {timeout} s. Revisá los mensajes de arriba y abrí {url} a mano cuando esté listo.")
+    return False
+
+
+def run(host="127.0.0.1", port=None, open_browser=False):
+    port = int(port or os.getenv("CLIPFORGE_PORT") or 8000)
+    url = f"http://{host}:{port}"
+    if _port_in_use(host, port):
+        if _clipforge_running(url):
+            print(f"ClipForge Studio ya está abierto en {url}")
+            if open_browser:
+                webbrowser.open(url)
+            return 0
+        print(f"No puedo iniciar: el puerto {port} está ocupado por otro programa.\n"
+              f"Cerrá ese programa o elegí otro puerto, por ejemplo:  set CLIPFORGE_PORT=8010  y volvé a abrir run.bat")
+        return 1
+    if open_browser:
+        threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
+    print(f"ClipForge Studio en {url}  (cerrá esta ventana para salir)")
     try:
         from waitress import serve
         serve(app, host=host, port=port, threads=16, max_request_body_size=20 * 1024 ** 3)
     except ImportError:
         app.run(host=host, port=port, threaded=True)
+    return 0
 
 
 if __name__ == "__main__":
-    run()
+    sys.exit(run(open_browser="--open" in sys.argv))
