@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
+import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts } from './drafts.js';
 
 export const bus = new EventTarget();
 export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d || {} }));
@@ -38,11 +39,11 @@ export const mainVideoTrack = () => [...S.p.tracks].reverse().find(t => t.kind =
 export const fps = () => (S.p && S.p.fps) || 30;
 
 // ---------- guardado ----------
-let timer, draftRevision = 0, recoveryWarned = false, dirty = false, saving = Promise.resolve(true);
-const recoveryKey = id => `cfs.project-recovery.${id}`;
+let timer, lastDraftAt = 0, recoveryWarned = false, dirty = false, saving = Promise.resolve(true);
+const TAB = uid();  // per page load: a duplicated or second tab never shares this tab's draft
 function writeRecoveryDraft() {
   if (!S.pid || !S.p) return;
-  try { localStorage.setItem(recoveryKey(S.pid), JSON.stringify({ revision: ++draftRevision, data: S.p })); }
+  try { lastDraftAt = writeDraft(localStorage, S.pid, TAB, S.p, Math.max(Date.now(), lastDraftAt + 1)); }
   catch (e) { if (!recoveryWarned) { toast('No pude guardar la copia de recuperación local; revisá el espacio del navegador.', 'err', 6000); recoveryWarned = true; } }
 }
 export function scheduleSave() { dirty = true; clearTimeout(timer); writeRecoveryDraft(); emit('saving'); timer = setTimeout(saveNow, 900); }
@@ -59,14 +60,12 @@ async function doSave() {
   if (!dirty) return true;
   const id = S.pid, data = clone(S.p);
   dirty = false;
-  let savedRevision = null;
-  try { savedRevision = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null')?.revision ?? null; } catch (e) { /* draft corrupto: servidor sigue siendo fuente de guardado */ }
+  const draftAt = readOwnDraft(localStorage, id, TAB)?.savedAt ?? null;
   try {
     const r = await api(`/api/projects/${id}`, { method: 'PUT', body: { data, revision: S.rev } });
     if (S.pid === id) S.rev = r.revision;
-    let current = null;
-    try { current = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null'); } catch (e) { /* borrar solo se hace si el borrador sigue siendo válido */ }
-    if (current && current.revision === savedRevision) localStorage.removeItem(recoveryKey(id));
+    // Only this tab's draft, and only if no edit happened while the request was in flight.
+    if (draftAt !== null && readOwnDraft(localStorage, id, TAB)?.savedAt === draftAt) removeDrafts(localStorage, id, { only: TAB });
     emit('saved');
     return true;
   } catch (e) {
@@ -78,6 +77,18 @@ async function doSave() {
     } else toast('No pude guardar: ' + e.message, 'err');
     return false;
   }
+}
+
+// Closing or hiding the page: push pending edits with a keepalive request (the local draft stays as a fallback).
+export function flushOnLeave() {
+  if (!dirty || S.conflict || !S.pid || !S.p) return;
+  clearTimeout(timer);
+  writeRecoveryDraft();
+  dirty = false;
+  try {
+    fetch(`/api/projects/${S.pid}`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: S.p, revision: S.rev }) }).catch(() => {});
+  } catch (e) { /* body too large for keepalive: the draft is offered on the next open */ }
 }
 
 // ---------- cambios con deshacer ----------
@@ -102,12 +113,12 @@ export async function openProject(id) {
   S.conflict = false; S.rev = r.revision; dirty = false;
   let data = r.data, recovered = false;
   try {
-    const draft = JSON.parse(localStorage.getItem(recoveryKey(id)) || 'null');
-    if (draft && draft.data && JSON.stringify(draft.data) !== JSON.stringify(r.data)) {
-      if (await confirmBox('Recuperar cambios', 'Encontré cambios locales más recientes que el proyecto guardado. ¿Querés recuperarlos?', 'Recuperar')) { data = draft.data; recovered = true; }
-      else localStorage.removeItem(recoveryKey(id));
-    } else if (draft) localStorage.removeItem(recoveryKey(id));
-  } catch (e) { localStorage.removeItem(recoveryKey(id)); }
+    pruneDrafts(localStorage);
+    const draft = newestDraft(localStorage, id);
+    if (draft && JSON.stringify(draft.data) !== JSON.stringify(r.data)
+      && await confirmBox('Recuperar cambios', 'Encontré cambios locales más recientes que el proyecto guardado. ¿Querés recuperarlos?', 'Recuperar')) { data = draft.data; recovered = true; }
+    removeDrafts(localStorage, id);  // a recovered copy is saved again below
+  } catch (e) { /* storage unavailable: the server copy is used */ }
   S.pid = id; S.p = migrate(clone(data)); S.p.name = S.p.name || r.name;
   S.sel = null; S.t = 0; S.undo = []; S.redo = [];
   localStorage.setItem('cfs.last', String(id));

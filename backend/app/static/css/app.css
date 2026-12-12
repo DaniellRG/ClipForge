@@ -199,7 +199,8 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .cropbox video{max-width:100%;max-height:52vh;display:block}
 .cropbox .rect{position:absolute;border:2px solid var(--accent);background:rgba(255,162,31,.15);cursor:move}
 .tline{font-size:12px;padding:6px 8px;border-radius:6px;cursor:pointer;display:flex;gap:8px}.tline:hover{background:var(--panel3)}.tline .tm{color:var(--accent);font:11px ui-monospace,Consolas,monospace;flex:none;padding-top:1px}.tline .tx{flex:1;user-select:text}
-.tline .del{opacity:0;color:var(--danger)}.tline:hover .del{opacity:1}
+.tline .del{opacity:0;color:var(--danger)}.tline:hover .del,.tline:focus-within .del{opacity:1}
+.tline:focus-visible,.clip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 @media (max-width:1200px){#work{grid-template-columns:76px 300px 1fr 340px}}
 
 .cropbox .rect .ch{position:absolute;width:14px;height:14px;background:var(--accent);border:2px solid #1a1100;border-radius:3px;line-height:0}

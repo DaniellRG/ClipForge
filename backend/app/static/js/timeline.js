@@ -232,7 +232,10 @@ function scheduleSpriteRefresh() {
 function clipEl(c, tr) {
   const pps = S.pps, a = assetById(c.asset), w = Math.max(5, c.dur * pps);
   const hasAudio = c.type === 'audio' || (c.type === 'video' && a && a.has_audio);
-  const el = h('div', { class: `clip ${c.type}${hasAudio ? ' with-audio' : ''}${S.sel === c.id ? ' sel' : ''}${tr.muted ? ' muted' : ''}`, 'data-id': c.id, style: { left: c.start * pps + 'px', width: w + 'px' } });
+  const el = h('div', { class: `clip ${c.type}${hasAudio ? ' with-audio' : ''}${S.sel === c.id ? ' sel' : ''}${tr.muted ? ' muted' : ''}`, 'data-id': c.id, style: { left: c.start * pps + 'px', width: w + 'px' },
+    tabindex: 0, role: 'button', 'aria-label': `${clipLabel(c)}, ${c.start.toFixed(1)} s`,
+    // Enter/Space select the clip; on a selected clip they open it like a double click.
+    onKeydown: e => { if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.stopPropagation(); if (S.sel === c.id) emit('clip-dblclick', { id: c.id }); else select(c.id); } });
   if (c.type === 'video' && a && a.kind === 'video') {
     el.append(h('div', { class: 'sp' }));
     updateClipSprite(el, c);

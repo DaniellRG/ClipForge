@@ -178,6 +178,20 @@ def main():
                  focus_inside and labelled and still_inside and back == "btn-export",
                  f"inside={focus_inside} label={labelled} trapped={still_inside} back={back!r}")
 
+            # --- timeline clips work from the keyboard; Space on a control does not start playback ---
+            page.evaluate("import('/js/store.js').then(m => m.select(null))")
+            page.locator(".clip").first.focus()
+            page.keyboard.press(" ")
+            kb = page.evaluate("import('/js/store.js').then(m => ({ sel: m.S.sel, first: m.S.p.clips[0].id, playing: !!m.S.playing }))")
+            page.focus("#btn-export")
+            page.keyboard.press(" ")
+            space_opens = wait_for(lambda: page.locator(".modal").count() > 0, 3)
+            playing_after = page.evaluate("import('/js/store.js').then(m => !!m.S.playing)")
+            page.keyboard.press("Escape")
+            step("Space selects a focused clip and activates a focused button without starting playback",
+                 kb["sel"] == kb["first"] and not kb["playing"] and bool(space_opens) and not playing_after,
+                 f"{kb}, button opened={bool(space_opens)}, playing={playing_after}")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))
@@ -218,7 +232,11 @@ def main():
             # --- missing source → relink ---
             # Simulate the user moving the source file away while the editor is closed
             # (Windows refuses to delete a file the browser is still streaming).
+            # Leaving right after an edit (before the 900 ms autosave) must still reach the server.
+            page.evaluate("import('/js/store.js').then(m => m.change(p => { p.name = 'Saved on leave'; }))")
             page.goto("about:blank")
+            step("an edit made just before leaving the page is saved",
+                 wait_for(lambda: api(f"/api/projects/{pid}")[1]["name"] == "Saved on leave", 5))
 
             def remove_sources():
                 try:

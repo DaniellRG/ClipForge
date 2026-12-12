@@ -1,4 +1,4 @@
-import { S, on, emit, openProject, newProject, loadAssets, saveNow, undo, redo, change, selClip, duplicateClip, select, duration, fps, migrate } from './store.js';
+import { S, on, emit, openProject, newProject, loadAssets, saveNow, flushOnLeave, undo, redo, change, selClip, duplicateClip, select, duration, fps, migrate } from './store.js';
 import { api } from './api.js';
 import { $, h, hydrate, toast, icon } from './util.js';
 import { fit, seek, toggle, play, pause } from './preview.js';
@@ -70,6 +70,9 @@ function bind() {
   window.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); importMany([...e.dataTransfer.files], true); } depth = 0; });
   window.addEventListener('resize', () => renderTimeline());
   setInterval(() => { if (S.p) saveNow(); }, 60000);
+  window.addEventListener('pagehide', flushOnLeave);
+  // Restored from the back/forward cache: the keepalive save may have changed the revision.
+  window.addEventListener('pageshow', e => { if (e.persisted && S.pid) openProject(S.pid).catch(err => toast(err.message, 'err')); });
 
   document.addEventListener('keydown', e => {
     const tag = (e.target.tagName || '').toLowerCase(), typing = ['input', 'textarea', 'select'].includes(tag) && e.target.type !== 'range';
@@ -77,6 +80,8 @@ function bind() {
     if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow().then(ok => ok ? toast('Guardado', 'ok') : S.conflict && toast('No guardé: este proyecto cambió en otra ventana. Recargalo desde Proyectos.', 'err', 6000)); return; }
     if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(commands()); return; }
     if (typing || document.querySelector('#modal-root .mask')) return;
+    // Space/Enter on a focused control activate it; they must not also toggle playback.
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button,a,summary,[role=button],[role=switch]')) return;
     if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
     else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); S.sel && duplicateClip(S.sel); }

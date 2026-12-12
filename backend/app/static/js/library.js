@@ -109,9 +109,10 @@ async function pSubs() {
     const list = h('div', {}, h('p', { class: 'hint' }, 'Cargando…'));
     wrap.append(sec('Transcripción · tocá para ir · 🗑 corta ese tramo del video', list));
     api(`/api/assets/${a.id}/transcript`).then(segs => {
-      list.replaceChildren(...segs.map(s => h('div', { class: 'tline', onClick: () => { const t = srcToTimeline(a.id, s.start_ms / 1000); if (t != null) seek(t); else toast('Ese tramo no está en la línea de tiempo.'); } },
+      list.replaceChildren(...segs.map(s => h('div', { class: 'tline', tabindex: 0, role: 'button', onClick: () => { const t = srcToTimeline(a.id, s.start_ms / 1000); if (t != null) seek(t); else toast('Ese tramo no está en la línea de tiempo.'); },
+        onKeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } } },
         h('span', { class: 'tm' }, fmtDur(s.start_ms / 1000)), h('span', { class: 'tx' }, s.text),
-        h('button', { class: 'del', title: 'Cortar este tramo del video', onClick: e => { e.stopPropagation(); const t0 = srcToTimeline(a.id, s.start_ms / 1000), t1 = srcToTimeline(a.id, s.end_ms / 1000); if (t0 == null || t1 == null) return toast('Ese tramo no está en la línea de tiempo.'); change(() => cutRange(t0, t1, { quiet: true })); } }, icon('trash')))));
+        h('button', { class: 'del', title: 'Cortar este tramo del video', 'aria-label': 'Cortar este tramo del video', onClick: e => { e.stopPropagation(); const t0 = srcToTimeline(a.id, s.start_ms / 1000), t1 = srcToTimeline(a.id, s.end_ms / 1000); if (t0 == null || t1 == null) return toast('Ese tramo no está en la línea de tiempo.'); change(() => cutRange(t0, t1, { quiet: true })); } }, icon('trash')))));
       hydrate(list);
     }).catch(() => list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar.')));
   }
