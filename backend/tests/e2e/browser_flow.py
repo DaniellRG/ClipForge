@@ -62,7 +62,7 @@ def shot(page, name):
 
 def make_media(ffmpeg, folder):
     clip = folder / "synthetic.mp4"
-    subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40",
+    subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40,drawbox=c=red:t=fill:enable='between(t,20,30)'",
                     "-f", "lavfi", "-i", "sine=frequency=440:duration=40,volume='if(between(t,10,12)+between(t,25,27),0,1)':eval=frame", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(clip)], check=True)
     return clip
@@ -114,7 +114,8 @@ def main():
             shot(page, "02-clip-on-timeline")
             page.reload()
             clips = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => m.S.p && m.S.p.clips.length)"), 15)
-            step("project survives reload", clips == len(saved or []), f"{clips} clip(s) after reload")
+            modal_open = page.evaluate("[...document.querySelectorAll('.modal h3')].map(x => x.textContent).join(' | ')")
+            step("project survives reload", clips == len(saved or []), f"{clips} clip(s) after reload, dialogs: {modal_open or 'none'}")
 
             # --- two tabs: the stale one must not overwrite ---
             page_b = ctx.new_page()
@@ -233,6 +234,30 @@ def main():
                  found and marks == 1 and 1.4 < removed < 2.0 and abs(dur_undo - dur_before) < 0.01
                  and page.locator(".sil-mark").count() == 0,
                  f"ranges found={bool(found)}, marks={marks}, removed {removed:.2f} s, after undo {dur_undo:.2f}/{dur_before:.2f}")
+
+            # --- scene detection: threshold, minimum distance, split only the checked cuts ---
+            clips_js = "import('/js/store.js').then(m => m.S.p.clips.length)"
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
+            page.evaluate("import('/js/library.js').then(m => m.setTab('scenes'))")
+            page.get_by_role("button", name="Detectar escenas").click()
+            scene_boxes = page.locator("#library .list input[type=checkbox]")
+            two = wait_for(lambda: scene_boxes.count() == 2, 30)
+            page.get_by_label("Separación mínima (s)").fill("15")
+            page.get_by_label("Separación mínima (s)").dispatch_event("change")
+            spaced = wait_for(lambda: scene_boxes.count() == 1, 5)
+            page.get_by_label("Separación mínima (s)").fill("1")
+            page.get_by_label("Separación mínima (s)").dispatch_event("change")
+            wait_for(lambda: scene_boxes.count() == 2, 5)
+            scene_boxes.nth(1).uncheck()
+            clips_before = page.evaluate(clips_js)
+            page.get_by_role("button", name="Dividir el clip en los cortes marcados").click()
+            clips_split = wait_for(lambda: page.evaluate(clips_js) == clips_before + 1, 5)
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            clips_undo = page.evaluate(clips_js)
+            step("scene detection honours the minimum distance and splits only the checked cuts in one undo step",
+                 two and spaced and clips_split and clips_undo == clips_before,
+                 f"2 cuts={bool(two)}, spaced to 1={bool(spaced)}, split={bool(clips_split)}, clips {clips_before}→undo {clips_undo}")
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []

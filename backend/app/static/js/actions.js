@@ -173,8 +173,8 @@ export async function reframe(mode = 'follow', clip) {
 export function clearReframe(clip) { change(() => { clip.keys = null; }); }
 
 // ---------- escenas ----------
-export async function detectScenes(asset) {
-  const r = await runJob('Detectando escenas…', `/api/assets/${asset.id}/scenes`, { threshold: .32 });
+export async function detectScenes(asset, threshold = .32) {
+  const r = await runJob('Detectando escenas…', `/api/assets/${asset.id}/scenes`, { threshold });
   return r.times;
 }
 export function splitAtScenes(clip, times) {

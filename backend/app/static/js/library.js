@@ -1,5 +1,6 @@
 import { S, on, emit, change, selClip, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
-import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid } from './util.js';
+import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
+import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
 import { LOOKS, captionControls } from './inspector.js';
@@ -247,14 +248,37 @@ function pShapes() {
 }
 
 // ---------- Escenas ----------
-let sceneState = { times: [], asset: null };
+// times: every detected cut (media time); off: cuts the user unchecked.
+let sceneState = { times: [], asset: null, threshold: .32, minGap: 1, off: new Set() };
 function pScenes() {
-  const c = selClip(), a = c && c.type === 'video' ? assetById(c.asset) : null;
+  const c = selClip(), a = c && c.type === 'video' ? assetById(c.asset) : null, st = sceneState;
+  const cuts = st.asset === (a && a.id) ? spaceCuts(st.times, st.minGap) : [];
+  const picked = cuts.filter(t => !st.off.has(t));
+  const sensVal = h('span', { class: 'v' }, st.threshold.toFixed(2));
+  const sens = h('input', { type: 'range', min: .1, max: .9, step: .02, value: st.threshold,
+    onInput: e => { st.threshold = +e.target.value; sensVal.textContent = st.threshold.toFixed(2); } });
+  const gap = h('input', { type: 'number', min: 0, max: 30, step: .5, value: st.minGap, class: 'num',
+    onChange: e => { st.minGap = Math.max(0, Math.min(30, +e.target.value || 0)); renderLibrary(); } });
   const list = h('div', {});
-  if (sceneState.times.length && sceneState.asset === (a && a.id)) list.append(h('div', { class: 'list' }, sceneState.times.map((t, i) => h('div', { class: 'it', style: { cursor: 'pointer' }, onClick: () => { const tt = srcToTimeline(a.id, t); if (tt != null) seek(tt); } }, h('span', { class: 't' }, `Escena ${i + 2}`), h('span', { class: 'small muted' }, fmtDur(t))))),
-    h('button', { class: 'btn pri block mt', onClick: () => splitAtScenes(selClip(), sceneState.times) }, icon('scissors'), 'Dividir el clip en cada cambio'));
+  if (cuts.length) list.append(
+    h('p', { class: 'hint', 'aria-live': 'polite' }, `${picked.length} de ${cuts.length} cortes marcados.`),
+    h('div', { class: 'list' }, cuts.map((t, i) => {
+      const box = h('input', { type: 'checkbox', checked: !st.off.has(t), onChange: () => { box.checked ? st.off.delete(t) : st.off.add(t); renderLibrary(); } });
+      return h('div', { class: 'it' }, box, h('span', { class: 't', style: { cursor: 'pointer' }, onClick: () => { const tt = srcToTimeline(a.id, t); if (tt != null) seek(tt); } }, `Escena ${i + 2}`),
+        h('span', { class: 'small muted' }, fmtDur(t)));
+    })),
+    h('button', { class: 'btn pri block mt', disabled: !picked.length, onClick: () => splitAtScenes(selClip(), picked) }, icon('scissors'), 'Dividir el clip en los cortes marcados'));
+  const detect = async () => {
+    try {
+      const times = await detectScenes(a, st.threshold);
+      Object.assign(st, { times, asset: a.id, off: new Set() }); renderLibrary();
+      if (!times.length) toast('No encontré cambios de escena claros.');
+    } catch (e) { }
+  };
   return [head('Escenas'), body(h('p', { class: 'hint mb' }, 'Detecta los cambios de plano del video seleccionado para cortar rápido o armar compilaciones.'),
-    h('button', { class: 'btn block', disabled: !a, onClick: async () => { try { sceneState = { times: await detectScenes(a), asset: a.id }; renderLibrary(); if (!sceneState.times.length) toast('No encontré cambios de escena claros.'); } catch (e) { } } }, icon('scenes'), a ? 'Detectar escenas' : 'Seleccioná un clip de video'), h('div', { style: { height: '12px' } }), list)];
+    h('div', { class: 'f' }, labelFor('Umbral (más bajo detecta más cortes)', sens), sens, sensVal),
+    h('div', { class: 'f nov' }, labelFor('Separación mínima (s)', gap), gap),
+    h('button', { class: 'btn block', disabled: !a, onClick: detect }, icon('scenes'), a ? 'Detectar escenas' : 'Seleccioná un clip de video'), h('div', { style: { height: '12px' } }), list)];
 }
 
 // ---------- Efectos ----------

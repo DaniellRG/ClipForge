@@ -577,8 +577,8 @@ def api_scenes(aid):
     if a["kind"] != "video":
         return err("Solo para videos.")
     th = request_number(json_object().get("threshold", .32), "El umbral")
-    if not 0 <= th <= 1:
-        raise InvalidRequest("El umbral debe estar entre 0 y 1.")
+    if not .1 <= th <= .9:
+        raise InvalidRequest("El umbral debe estar entre 0,1 y 0,9.")
     jid = start_job("scenes", lambda upd: {"times": media.scenes(a["proxy_path"] or a["path"], th)})
     return jsonify({"job_id": jid})
 

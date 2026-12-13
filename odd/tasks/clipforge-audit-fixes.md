@@ -124,6 +124,9 @@ User approved the recommendation (L56: “ok”) — “**snapshots del proyecto
 ### S32 — Product idea: silence removal with preview
 User approved (L59: “si calro”) the plan item “**quitar silencios automáticamente, con vista previa antes de cortar**”. Acceptance: `POST /api/assets/<id>/silences` runs as a cancellable background job (visible in the jobs panel) returning `{"silences": [[start, end], ...]}`; `noise_db` must be between -90 and 0 and `min_dur` between 0.1 and 10 (clear Spanish error otherwise); assets without audio are rejected; the cut computation is a pure, tested function (clip speed, clip bounds, padding, too-short ranges); a dialog lets the user set noise level, minimum duration and padding, analyse, review the ranges (checkbox per range, total seconds, marks on the timeline ruler, click to listen) and apply the checked ones in a single undo step.
 
+### S33 — Product idea: configurable scene detection
+User approved phase 2 (L61: “si claro”) of the plan item “**detección de escenas configurable**”: a sensitivity control (threshold 0.1–0.9) and a minimum distance between cuts in the Scenes panel, and the list of cuts can be reviewed before splitting the clip. Acceptance: `POST /api/assets/<id>/scenes` rejects a threshold outside 0.1–0.9 with “El umbral debe estar entre 0,1 y 0,9.” and passes the threshold to FFmpeg; the minimum-distance filter is a pure tested function; each detected cut has a checkbox and only checked cuts are split, in one undo step.
+
 ## Tasks
 
 Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
@@ -161,6 +164,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T32 — S30 — inline — verified (`edd9ed8`): `test_jobs_panel.py` (3 RED → GREEN, 1 regression guard); E2E step "jobs panel lists past jobs and cancels a running export"; 67 pytest, 11 Node, 21/21 E2E.
 - T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier: PASS WITH SHOULD-FIX, all fixed (L58).
 - T34 — S32 — inline — verified: `test_silences.py` (8 tests, 7 RED → GREEN; non-numeric guard already passed), `tests/js/silence.test.mjs` (5, RED module missing → GREEN); E2E step "silence removal previews the ranges and applies only the checked ones in one undo step" (23/23); 89 pytest, 16 Node. Risk: none (the endpoint's only consumer is the bundled frontend, changed in the same commit; `ai.py` calls `ffmpeg_utils.silences` directly and is unchanged).
+- T37 — S33 — inline — verified: `test_scenes.py` (5 tests, 4 RED → GREEN; pass-through guard already passed), `tests/js/scenes.test.mjs` (4, RED module missing → GREEN); E2E step "scene detection honours the minimum distance and splits only the checked cuts in one undo step" (24/24); 94 pytest, 20 Node. Risk: none (threshold range only narrows inputs the bundled UI never sent).
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -345,3 +349,10 @@ Independent verifier (12 concurrent PUTs → one 200, eleven 409, one snapshot; 
 
 ### L60 — Silence removal with preview
 `/silences` is now a `silences` job (cancellable, listed in the jobs panel) with ranges validated (-90..0 dB, 0.1..10 s) and no-audio assets rejected before any job starts. Cut math moved to the pure `static/js/silence.js`; the dialog keeps the detected ranges in media time and recomputes timeline cuts against the clip as it is when applied, so an edit while the dialog is open cannot shift the cuts. Ruler marks use a separate `marks` event so previewing does not mark the project dirty. E2E media now has silent gaps at 10–12 s and 25–27 s. Old-code RED of the E2E step not run (the old action had no dialog, so the step cannot pass on it).
+
+### L61 — 2026-12-12 user
+After the phase 1 report (“¿Sigo con la fase 2, la detección de escenas configurable?”) the user answered “si claro”. Starting T37.
+
+### L62 — Configurable scene detection
+Threshold now 0.1–0.9 (0 or 1 made FFmpeg flag every frame or none). Minimum distance is the pure `static/js/scenes.js` `spaceCuts`, applied client-side so changing it needs no new detection. Unchecked cuts are kept per time in the panel state and reset on a new detection. E2E media now has a full-frame red box 20–30 s to give two real cuts.
+Intermittent E2E failure seen 2 of the first 4 runs on the pre-existing step "project survives reload" (`None` clips after reload, run aborted later); not reproduced in the next 8 runs. Cause not confirmed; the step now reports any open dialog (suspected: a "Recuperar cambios" prompt from the pagehide draft racing the keepalive PUT). Left open as a follow-up.

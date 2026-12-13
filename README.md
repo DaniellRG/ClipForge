@@ -31,6 +31,8 @@ Tus datos (medios, proyectos, exportados) quedan en `C:\Users\TU_USUARIO\ClipFor
 
 **Cortar hablando:** Subtítulos → Transcripción → 🗑 corta ese tramo. IA → *Quitar silencios*: elegís nivel de ruido, duración mínima y margen, tocás *Analizar* (corre en segundo plano y se puede cancelar desde *Trabajos*), revisás los tramos marcados en rojo sobre la regla, escuchás los que quieras, destildás los que no y aplicás. Todos los cortes se deshacen juntos con un solo Ctrl+Z.
 
+**Cortar por escenas:** Escenas → ajustá el *Umbral* (más bajo detecta más cortes) y la *Separación mínima* entre cortes → *Detectar escenas*. Destildá los cortes que no quieras y tocá *Dividir el clip en los cortes marcados*; se deshace con un solo Ctrl+Z.
+
 ## Mover, agrandar y estirar
 Seleccioná un clip, texto, subtítulo o forma en la vista previa: arrastralo para moverlo; **esquinas** = agrandar/achicar; **bordes** = estirar solo el ancho o el alto (en videos cambia el marco, en textos estira las letras); **Shift + esquina** = estirar libre. También hay sliders en el panel del centro. En el recuadro de recorte también se puede tirar de esquinas y bordes.
 
