@@ -1,5 +1,6 @@
 import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
+import { exportCutList } from './actions.js';
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
@@ -22,7 +23,10 @@ export function openExport() {
     field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
     field('Fotogramas', sel([['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], o.fps, v => { o.fps = v; S.settings.fps = v; saveSettings(); })),
     field('Compresión', sel([['alta', 'Alta calidad (lento)'], ['media', 'Equilibrada'], ['ligera', 'Rápida (archivo mayor)']], o.quality, v => { o.quality = v; S.settings.quality = v; saveSettings(); })),
-    h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`), prog, msg, out);
+    h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`),
+    h('div', { class: 'row mb' }, h('span', { class: 'small muted' }, 'Lista de cortes para otro editor:'),
+      h('button', { class: 'btn sm', onClick: () => exportCutList('csv') }, 'CSV'), h('button', { class: 'btn sm', onClick: () => exportCutList('edl') }, 'EDL')),
+    prog, msg, out);
   let busy = false;
   const m = modal({ title: 'Exportar video', body, actions: [{ label: 'Cerrar' }, {
     label: 'Exportar', primary: true, keepOpen: true, onClick: async (e) => {

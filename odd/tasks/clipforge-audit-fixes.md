@@ -127,6 +127,9 @@ User approved (L59: “si calro”) the plan item “**quitar silencios automát
 ### S33 — Product idea: configurable scene detection
 User approved phase 2 (L61: “si claro”) of the plan item “**detección de escenas configurable**”: a sensitivity control (threshold 0.1–0.9) and a minimum distance between cuts in the Scenes panel, and the list of cuts can be reviewed before splitting the clip. Acceptance: `POST /api/assets/<id>/scenes` rejects a threshold outside 0.1–0.9 with “El umbral debe estar entre 0,1 y 0,9.” and passes the threshold to FFmpeg; the minimum-distance filter is a pure tested function; each detected cut has a checkbox and only checked cuts are split, in one undo step.
 
+### S34 — Product idea: cut list export/import (EDL/CSV)
+User approved phase 3 (L63: “ok dale”) of the plan item “**importar y exportar la lista de cortes en EDL o CSV**”. Acceptance: the timeline's media clips export as CSV (`track,kind,source,in,out,start,speed`, seconds, spreadsheet-formula-safe names) and as a CMX3600 EDL at the project frame rate, both as downloads; a CSV (comma or semicolon with decimal comma) or EDL file imports by matching `source` to library media by name (never used as a path), appended after the current end of the timeline in one undo step; missing media are reported and skipped; malformed files are rejected whole with the line number (size ≤ 1 MB, ≤ 2000 cuts, finite non-negative times, out > in, speed 0.1–16). Parsing and formatting are pure tested functions; assumption: EDL ignores clip speed (no M2 events).
+
 ## Tasks
 
 Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
@@ -165,6 +168,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier: PASS WITH SHOULD-FIX, all fixed (L58).
 - T34 — S32 — inline — verified: `test_silences.py` (8 tests, 7 RED → GREEN; non-numeric guard already passed), `tests/js/silence.test.mjs` (5, RED module missing → GREEN); E2E step "silence removal previews the ranges and applies only the checked ones in one undo step" (23/23); 89 pytest, 16 Node. Risk: none (the endpoint's only consumer is the bundled frontend, changed in the same commit; `ai.py` calls `ffmpeg_utils.silences` directly and is unchanged).
 - T37 — S33 — inline — verified: `test_scenes.py` (5 tests, 4 RED → GREEN; pass-through guard already passed), `tests/js/scenes.test.mjs` (4, RED module missing → GREEN); E2E step "scene detection honours the minimum distance and splits only the checked cuts in one undo step" (24/24); 94 pytest, 20 Node. Risk: none (threshold range only narrows inputs the bundled UI never sent).
+- T38 — S34 — inline — in progress.
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -356,3 +360,6 @@ After the phase 1 report (“¿Sigo con la fase 2, la detección de escenas conf
 ### L62 — Configurable scene detection
 Threshold now 0.1–0.9 (0 or 1 made FFmpeg flag every frame or none). Minimum distance is the pure `static/js/scenes.js` `spaceCuts`, applied client-side so changing it needs no new detection. Unchecked cuts are kept per time in the panel state and reset on a new detection. E2E media now has a full-frame red box 20–30 s to give two real cuts.
 Intermittent E2E failure seen 2 of the first 4 runs on the pre-existing step "project survives reload" (`None` clips after reload, run aborted later); not reproduced in the next 8 runs. Cause not confirmed; the step now reports any open dialog (suspected: a "Recuperar cambios" prompt from the pagehide draft racing the keepalive PUT). Left open as a follow-up.
+
+### L63 — 2026-12-13 user
+After the phase 2 report (“¿Sigo con la fase 3, importar y exportar la lista de cortes en EDL o CSV?”) the user answered “ok dale”. Starting T38 (export + import in one task: they share the format code).

@@ -6,7 +6,7 @@ import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZ
 import { renderInspector } from './inspector.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openSettings, openHelp, openPalette } from './dialogs.js';
-import { importMany, autoCaptions, removeSilences, reframe } from './actions.js';
+import { importMany, autoCaptions, removeSilences, reframe, exportCutList, pickCutList } from './actions.js';
 
 async function init() {
   hydrate(document);
@@ -45,7 +45,7 @@ function commands() {
     { label: 'Dividir en el cursor', key: 'S', run: splitAtPlayhead }, { label: 'Subtítulos automáticos', run: autoCaptions },
     { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
     { label: 'Buscar mejores clips con IA', run: () => setTab('ai') }, { label: 'Importar medios', run: pickFiles },
-    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Videos exportados', run: openDownloads }, { label: 'Trabajos en segundo plano', run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
+    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', run: openDownloads }, { label: 'Trabajos en segundo plano', run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
     { label: 'Ajustes', run: openSettings }, { label: 'Ayuda y atajos', run: openHelp }, { label: 'Ir al texto', run: () => setTab('text') }, { label: 'Ir a plantillas', run: () => setTab('tpl') },
   ];
 }

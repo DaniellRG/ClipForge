@@ -1,7 +1,8 @@
-import { S, emit, change, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
+import { S, emit, change, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp } from './util.js';
 import { silenceCuts, totalCut } from './silence.js';
+import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js';
 import { cropDialog } from './dialogs.js';
 
 // ---------- importar ----------
@@ -235,4 +236,48 @@ export async function applyLayout(kind) {
     });
     toast('Layout aplicado. Podés ajustar cada parte seleccionándola.', 'ok');
   }
+}
+
+// ---------- lista de cortes (CSV / EDL) ----------
+export function exportCutList(format = 'csv') {
+  if (!S.p) return;
+  const text = format === 'edl' ? toEDL(S.p, S.assets) : toCSV(S.p, S.assets);
+  if (text.split(/\r\n/).filter(Boolean).length <= (format === 'edl' ? 2 : 1)) return toast('No hay clips de video, audio o imagen para exportar.');
+  const base = (S.p.name || 'proyecto').replace(/[^\w\- ]+/g, '').trim() || 'proyecto';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([format === 'csv' ? '\uFEFF' + text : text], { type: format === 'csv' ? 'text/csv' : 'text/plain' }));
+  a.download = `${base} - cortes.${format}`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// Adds the cuts of a CSV/EDL file after the current end of the timeline, in one undo step.
+export async function importCutList(file) {
+  if (!file || !S.p) return;
+  if (file.size > MAX_BYTES) return toast('El archivo es demasiado grande (máximo 1 MB).', 'err');
+  let rows;
+  try { rows = parseCutList(await file.text(), file.name, S.p.fps || 30); } catch (e) { return toast(e.message, 'err', 6000); }
+  const { placed, missing } = matchAssets(rows, S.assets.filter(x => !x.missing));
+  const names = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` y ${missing.length - 3} más` : '');
+  if (!placed.length) return toast(`No encontré en la biblioteca los medios de la lista (${names}). Importalos primero con el mismo nombre.`, 'err', 6000);
+  const offset = duration();
+  let added = 0, outside = 0;
+  change(p => {
+    for (const { row, asset } of placed) {
+      const full = asset.kind === 'image' ? Infinity : asset.duration_ms / 1000;
+      const out = Math.min(row.out, full);
+      if (out - row.in < .05) { outside++; continue; }
+      const kind = asset.kind === 'audio' ? 'audio' : 'video';
+      const trackId = row.track ? ensureTrack(kind, row.track).id : undefined;
+      placeAssetClip(p, asset, { t: offset + row.start, trackId, in: asset.kind === 'image' ? 0 : row.in, dur: (out - row.in) / row.speed, speed: row.speed });
+      added++;
+    }
+  });
+  const notes = [missing.length ? `faltan en la biblioteca: ${names}` : '', outside ? `${outside} fuera de la duración del medio` : ''].filter(Boolean);
+  toast(`Importé ${added} corte${added === 1 ? '' : 's'}${notes.length ? ' · ' + notes.join(' · ') : ''}.`, notes.length ? '' : 'ok', 6000);
+}
+export function pickCutList() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.csv,.edl,.txt' });
+  input.addEventListener('change', () => importCutList(input.files[0]));
+  input.click();
 }

@@ -172,20 +172,24 @@ export function freeStart(trackId, start, dur, ignoreId) {
 }
 export function trackEnd(trackId) { return Math.max(0, ...S.p.clips.filter(c => c.track === trackId).map(endOf)); }
 
-export function addAssetClip(asset, { t, trackId, in: inS = 0, dur } = {}) {
+// Places one clip of `asset` in project `p` (no undo step of its own): the shared path for adding media
+// so the fit-to-canvas and free-slot rules stay identical everywhere.
+export function placeAssetClip(p, asset, { t, trackId, in: inS = 0, dur, speed = 1 } = {}) {
   const type = asset.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video';
   const full = asset.kind === 'image' ? 5 : asset.duration_ms / 1000;
   const d = dur || Math.max(.2, full - inS);
+  const tr = trackId ? trackById(trackId) : ensureTrack(type === 'audio' ? 'audio' : 'video');
+  const orient = a => (a.width >= a.height ? 'h' : 'v');
+  const proj = isVertical(p.aspect) ? 'v' : (p.aspect === '1:1' ? 's' : 'h');
+  const c = newClip(type, { asset: asset.id, track: tr.id, dur: d, in: inS, speed });
+  if (type !== 'audio') c.fit = (proj === 's' || orient(asset) === proj) ? 'fill' : 'fit';
+  c.start = freeStart(tr.id, t == null ? trackEnd(tr.id) : t, d);
+  p.clips.push(c);
+  return c;
+}
+export function addAssetClip(asset, opts = {}) {
   let id;
-  change(p => {
-    const tr = trackId ? trackById(trackId) : ensureTrack(type === 'audio' ? 'audio' : 'video');
-    const orient = a => (a.width >= a.height ? 'h' : 'v');
-    const proj = isVertical(p.aspect) ? 'v' : (p.aspect === '1:1' ? 's' : 'h');
-    const c = newClip(type, { asset: asset.id, track: tr.id, dur: d, in: inS });
-    if (type !== 'audio') c.fit = (proj === 's' || orient(asset) === proj) ? 'fill' : 'fit';
-    c.start = freeStart(tr.id, t == null ? trackEnd(tr.id) : t, d);
-    p.clips.push(c); id = c.id;
-  });
+  change(p => { id = placeAssetClip(p, asset, opts).id; });
   S.sel = id; emit('select');
   return id;
 }

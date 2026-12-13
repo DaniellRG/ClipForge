@@ -259,6 +259,39 @@ def main():
                  f"2 cuts={bool(two)}, spaced to 1={bool(spaced)}, split={bool(clips_split)}, clips {clips_before}→undo {clips_undo}")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
+            # --- cut list: export CSV/EDL as downloads, import back in one undo step ---
+            media_js = "import('/js/store.js').then(m => m.S.p.clips.filter(c => ['video','audio','image'].includes(c.type)).length)"
+            with page.expect_download() as dl_csv:
+                page.evaluate("import('/js/actions.js').then(m => m.exportCutList('csv'))")
+            csv_path = scratch / "cuts.csv"
+            dl_csv.value.save_as(csv_path)
+            with page.expect_download() as dl_edl:
+                page.evaluate("import('/js/actions.js').then(m => m.exportCutList('edl'))")
+            edl_text = Path(dl_edl.value.path()).read_text(encoding="utf-8")
+            csv_text = csv_path.read_text(encoding="utf-8-sig")
+            media_before = page.evaluate(media_js)
+            dur_before = page.evaluate("import('/js/store.js').then(m => m.duration())")
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
+            with page.expect_file_chooser() as fc:
+                page.get_by_role("button", name="Lista de cortes").click()
+            fc.value.set_files(str(csv_path))
+            imported = wait_for(lambda: page.evaluate(media_js) == media_before * 2, 10)
+            dur_after = page.evaluate("import('/js/store.js').then(m => m.duration())")
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            media_undo = page.evaluate(media_js)
+            missing_csv = scratch / "missing.csv"
+            missing_csv.write_text("source,in,out,start\nno-existe.mp4,0,1,0\n", encoding="utf-8")
+            with page.expect_file_chooser() as fc2:
+                page.get_by_role("button", name="Lista de cortes").click()
+            fc2.value.set_files(str(missing_csv))
+            missing_toast = wait_for(lambda: page.locator(".toast", has_text="no-existe.mp4").count() > 0, 5)
+            step("cut list exports CSV and EDL and imports back after the timeline end in one undo step",
+                 csv_text.startswith("track,kind,source,in,out,start,speed") and "FROM CLIP NAME:" in edl_text
+                 and imported and abs(dur_after - 2 * dur_before) < 0.05 and media_undo == media_before
+                 and missing_toast and page.evaluate(media_js) == media_before,
+                 f"csv rows={csv_text.count(chr(10)) - 1}, edl events={edl_text.count('FROM CLIP NAME')}, imported={bool(imported)}, "
+                 f"duration {dur_before:.2f}→{dur_after:.2f}, after undo {media_undo}/{media_before}, missing reported={bool(missing_toast)}")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

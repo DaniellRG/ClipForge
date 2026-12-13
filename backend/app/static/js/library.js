@@ -5,7 +5,7 @@ import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
 import { LOOKS, captionControls } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks } from './dialogs.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout } from './actions.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList } from './actions.js';
 
 const root = $('#library');
 export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Efectos', 'fx'], ['tpl', 'Plantillas', 'layers']];
@@ -58,7 +58,8 @@ function pMedia() {
   }
   const drop = h('div', { class: 'drop', onClick: () => emit('import-files') }, 'Soltá archivos acá o tocá para importar', h('br'), h('span', { class: 'small' }, 'Video · audio · imágenes'));
   return [head('Medios'), body(h('div', { class: 'seg mb' }, h('button', { class: 'btn pri', onClick: () => emit('import-files') }, icon('plus'), 'Importar'),
-    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar')),
+    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar'),
+    h('button', { class: 'btn', title: 'Agrega los cortes de un CSV o una EDL usando los medios de la biblioteca', onClick: pickCutList }, icon('layers'), 'Lista de cortes')),
     S.assets.length ? grid : drop)];
 }
 
