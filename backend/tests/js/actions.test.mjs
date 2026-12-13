@@ -47,3 +47,13 @@ test('reframe does nothing if the clip was deleted meanwhile', async () => {
   assert.equal(S.p.clips.length, 0);
   assert.equal(S.undo.length, before + 1, 'no extra undo entry for a lost clip');
 });
+
+test('a cut list where nothing fits leaves no empty undo step', async () => {
+  const { importCutList } = await import('../../app/static/js/actions.js');
+  await openProject(1);
+  S.assets = [{ id: 1, name: 'a.mp4', kind: 'video', duration_ms: 2000 }];
+  const before = S.undo.length, clips = S.p.clips.length;
+  await importCutList({ name: 'c.csv', size: 40, text: async () => 'source,in,out,start\na.mp4,5,8,0\n' });
+  assert.equal(S.undo.length, before);
+  assert.equal(S.p.clips.length, clips);
+});

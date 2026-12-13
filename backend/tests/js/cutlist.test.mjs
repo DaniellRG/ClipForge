@@ -94,3 +94,20 @@ test('sources match library media by exact name, then ignoring case; the rest ar
   assert.deepEqual(placed.map(p => p.asset.id), [1]);
   assert.deepEqual(missing, ['falta.mov', '../../etc/passwd']);
 });
+
+// Verifier findings (L65).
+test('times above 24 hours are rejected', () => {
+  const msg = 'Línea 2: los tiempos no pueden superar 24 horas.';
+  assert.throws(() => parseCutList('track,kind,source,in,out,start,speed\n,video,a.mp4,0,5,99999999999,1', 'f.csv'), { message: msg });
+  assert.throws(() => parseCutList('track,kind,source,in,out,start,speed\n,image,a.png,0,1' + '0'.repeat(300) + ',0,1', 'f.csv'), { message: msg });
+});
+
+test('an EDL frame field at or above the frame rate is rejected', () => {
+  assert.throws(() => parseCutList('TITLE: x\n001  AX       V     C        00:00:01:29 00:00:03:00 00:00:00:00 00:00:02:00\n* FROM CLIP NAME: a', 'x.edl', 25),
+    { message: 'Línea 2: el timecode tiene un cuadro fuera de rango para 25 fps.' });
+});
+
+test('a CSV whose track is named "TITLE: ..." is still read as CSV', () => {
+  const rows = parseCutList('track,source,in,out,start\nTITLE: intro,a.mp4,0,1,0\n', 'f.csv');
+  assert.deepEqual(rows.map(r => [r.track, r.source]), [['TITLE: intro', 'a.mp4']]);
+});

@@ -1,7 +1,7 @@
 // Cut list export/import (CSV and CMX3600 EDL). Pure functions: no DOM or store access.
 // Imported names are only compared with library media names; they are never used as paths.
 
-export const MAX_BYTES = 1_000_000, MAX_CUTS = 2000;
+export const MAX_BYTES = 1_000_000, MAX_CUTS = 2000, MAX_SECONDS = 24 * 3600;
 const MEDIA = ['video', 'audio', 'image'];
 const r3 = x => Math.round(x * 1000) / 1000;
 
@@ -103,6 +103,7 @@ function parseEDL(text, fps) {
   const tc = (m, k) => ((+m[k] * 60 + +m[k + 1]) * 60 + +m[k + 2]) + +m[k + 3] / fps;
   lines.forEach((ln, i) => {
     const m = ln.match(EVENT);
+    if (m && [7, 11, 15, 19].some(k => +m[k] >= fps)) fail(`Línea ${i + 1}: el timecode tiene un cuadro fuera de rango para ${fps} fps.`);
     if (m) {
       const kind = m[3].toUpperCase().startsWith('A') ? 'audio' : 'video';
       rows.push({ track: null, kind, source: m[2], in: tc(m, 4), out: tc(m, 8), recIn: tc(m, 12), speed: 1, line: i + 1 });
@@ -121,6 +122,7 @@ function check(r, line) {
   if (!r.source) bad('falta el nombre del medio.');
   if (!MEDIA.includes(r.kind)) bad('el tipo debe ser video, audio o image.');
   if (![r.in, r.out, r.start].every(x => Number.isFinite(x) && x >= 0)) bad('los tiempos deben ser números de 0 o más.');
+  if ([r.in, r.out, r.start].some(x => x > MAX_SECONDS)) bad('los tiempos no pueden superar 24 horas.');
   if (!(r.out > r.in)) bad('la salida debe ser mayor que la entrada.');
   if (!(Number.isFinite(r.speed) && r.speed >= .1 && r.speed <= 16)) bad('la velocidad debe estar entre 0,1 y 16.');
   return r;
@@ -130,8 +132,9 @@ function check(r, line) {
 export function parseCutList(text, filename = '', fps = 30) {
   if (text.length > MAX_BYTES) fail('El archivo es demasiado grande (máximo 1 MB).');
   text = text.replace(/^﻿/, '');
-  const isEDL = /\.edl$/i.test(filename) || /^\s*TITLE:/im.test(text) || text.split(/\r?\n/).some(l => EVENT.test(l));
   const firstLine = text.split(/\r?\n/).find(l => l.trim()) || '';
+  // Decided by the extension or the first line only, so a CSV cell starting with "TITLE:" stays a CSV.
+  const isEDL = /\.edl$/i.test(filename) || /^\s*TITLE:/i.test(firstLine) || EVENT.test(firstLine);
   if (!isEDL && !/[,;]/.test(firstLine)) fail('No reconozco el formato. Usá un CSV o una EDL CMX3600.');
   const rows = isEDL ? parseEDL(text, Math.max(1, Math.round(fps))) : parseCSV(text);
   if (!rows.length) fail('La lista no tiene cortes.');

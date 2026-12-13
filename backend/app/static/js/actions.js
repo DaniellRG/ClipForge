@@ -260,17 +260,21 @@ export async function importCutList(file) {
   const { placed, missing } = matchAssets(rows, S.assets.filter(x => !x.missing));
   const names = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` y ${missing.length - 3} más` : '');
   if (!placed.length) return toast(`No encontré en la biblioteca los medios de la lista (${names}). Importalos primero con el mismo nombre.`, 'err', 6000);
-  const offset = duration();
-  let added = 0, outside = 0;
-  change(p => {
-    for (const { row, asset } of placed) {
-      const full = asset.kind === 'image' ? Infinity : asset.duration_ms / 1000;
-      const out = Math.min(row.out, full);
-      if (out - row.in < .05) { outside++; continue; }
+  // Work out every clip first: a list where nothing fits must not leave an empty undo step.
+  const offset = duration(), todo = [];
+  let outside = 0;
+  for (const { row, asset } of placed) {
+    const full = asset.kind === 'image' ? Infinity : (asset.duration_ms || 0) / 1000;
+    const out = Math.min(row.out, full);
+    if (!(out - row.in >= .05)) { outside++; continue; }
+    todo.push({ row, asset, out });
+  }
+  const added = todo.length;
+  if (added) change(p => {
+    for (const { row, asset, out } of todo) {
       const kind = asset.kind === 'audio' ? 'audio' : 'video';
       const trackId = row.track ? ensureTrack(kind, row.track).id : undefined;
       placeAssetClip(p, asset, { t: offset + row.start, trackId, in: asset.kind === 'image' ? 0 : row.in, dur: (out - row.in) / row.speed, speed: row.speed });
-      added++;
     }
   });
   const notes = [missing.length ? `faltan en la biblioteca: ${names}` : '', outside ? `${outside} fuera de la duración del medio` : ''].filter(Boolean);

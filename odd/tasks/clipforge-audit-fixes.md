@@ -168,7 +168,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier: PASS WITH SHOULD-FIX, all fixed (L58).
 - T34 — S32 — inline — verified: `test_silences.py` (8 tests, 7 RED → GREEN; non-numeric guard already passed), `tests/js/silence.test.mjs` (5, RED module missing → GREEN); E2E step "silence removal previews the ranges and applies only the checked ones in one undo step" (23/23); 89 pytest, 16 Node. Risk: none (the endpoint's only consumer is the bundled frontend, changed in the same commit; `ai.py` calls `ffmpeg_utils.silences` directly and is unchanged).
 - T37 — S33 — inline — verified: `test_scenes.py` (5 tests, 4 RED → GREEN; pass-through guard already passed), `tests/js/scenes.test.mjs` (4, RED module missing → GREEN); E2E step "scene detection honours the minimum distance and splits only the checked cuts in one undo step" (24/24); 94 pytest, 20 Node. Risk: none (threshold range only narrows inputs the bundled UI never sent).
-- T38 — S34 — inline — in progress.
+- T38 — S34 — inline — verified (`2590381` + fixes commit): `tests/js/cutlist.test.mjs` (9 tests, RED module missing → GREEN); E2E step "cut list exports CSV and EDL and imports back after the timeline end in one undo step" (25/25, 3 runs); 94 pytest, 29 Node. Risk: item 3 (shared `addAssetClip` refactored into `placeAssetClip`, used by every add-media path) + untrusted file parsing → independent verifier: no blocker; 3 should-fix + 2 nits fixed with tests (L65).
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -363,3 +363,9 @@ Intermittent E2E failure seen 2 of the first 4 runs on the pre-existing step "pr
 
 ### L63 — 2026-12-13 user
 After the phase 2 report (“¿Sigo con la fase 3, importar y exportar la lista de cortes en EDL o CSV?”) the user answered “ok dale”. Starting T38 (export + import in one task: they share the format code).
+
+### L64 — Cut list export/import
+Export/parse live in the pure `static/js/cutlist.js`; no backend change, imported names are only compared with library names. `addAssetClip` now delegates to `placeAssetClip(p, asset, opts)` so the import places many clips with the same fit/free-slot rules in one `change()`. CSV export prefixes `= + - @` names with `'` (spreadsheet formula injection) and the parser strips it back. Old verifier scratch `/tmp/tmp.27y3zJdeev` (one probe.py) removed.
+
+### L65 — Cut list verifier findings fixed
+Independent verifier (sonnet): S34 PASS on every item except limits; `placeAssetClip` refactor behaviour-identical for all 8 `addAssetClip` callers; no blocker. Fixed: times capped at 24 h (a row could place a clip ~3000 years out; images had `full = Infinity`); EDL frame field ≥ fps rejected; an import where nothing fits no longer pushes an empty undo step (Node test RED on old code → GREEN); unknown media duration treated as outside; EDL detection uses the extension or first line only. Left as accepted nits: row kind yields to asset kind, reel name used when FROM CLIP NAME is missing, `-0`/`.5` rejected, trimmed names, drop-frame read as non-drop. Verifier scratch `/tmp/tmp.YXcQXJ7fQS` removed. 94 pytest, 33 Node, 25/25 E2E.
