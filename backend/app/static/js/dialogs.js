@@ -130,6 +130,52 @@ export function openJobs() {
   draw();
 }
 
+// ---------- versiones del proyecto ----------
+const SNAP_KIND = { auto: 'Copia automática', manual: 'Versión guardada', restore: 'Antes de restaurar' };
+const localTime = t => { const d = new Date(String(t).replace(' ', 'T') + 'Z'); return isNaN(d) ? t : d.toLocaleString(); };
+
+export function openVersions() {
+  if (!S.pid) return;
+  const pid = S.pid;
+  const list = h('div', { class: 'list' }, h('p', { class: 'hint' }, 'Cargando…'));
+  const label = h('input', { type: 'text', maxlength: 80, placeholder: 'Ej.: antes de cortar el final' });
+  let m;
+  const draw = async () => {
+    try {
+      const rows = await api(`/api/projects/${pid}/snapshots`);
+      list.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'it' },
+        h('div', { class: 't' }, h('b', {}, r.label && r.reason === 'manual' ? r.label : SNAP_KIND[r.reason] || r.reason),
+          h('span', { class: 'small muted' }, [localTime(r.created_at), r.clips != null ? `${r.clips} clips` : '', r.name].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn sm', onClick: () => restore(r) }, 'Restaurar'),
+        h('button', { class: 'btn sm danger', title: 'Eliminar esta versión', 'aria-label': 'Eliminar esta versión', onClick: async () => {
+          if (!await confirmBox('Eliminar versión', 'Esta copia del proyecto se borra.', 'Eliminar')) return;
+          try { await api(`/api/projects/${pid}/snapshots/${r.id}`, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); }
+        } }, icon('trash'))))
+        : [h('p', { class: 'hint' }, 'Todavía no hay versiones. Se guarda una copia automática como máximo cada 5 minutos mientras editás.')]));
+      hydrate(list);
+    } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar: ' + e.message)); }
+  };
+  const restore = async r => {
+    if (!await confirmBox('Restaurar versión', 'El proyecto vuelve a esta versión. Lo que tenés ahora queda guardado como “Antes de restaurar”, así que podés volver.', 'Restaurar')) return;
+    if (!await saveNow() || S.pid !== pid) return toast('No pude guardar el estado actual; no restauré nada.', 'err');
+    try {
+      await api(`/api/projects/${pid}/snapshots/${r.id}/restore`, { body: { revision: S.rev } });
+      await openProject(pid);
+      if (m) m.close();
+      toast('Versión restaurada.', 'ok');
+    } catch (e) { toast(e.message, 'err'); draw(); }
+  };
+  const saveVersion = async () => {
+    if (!await saveNow() || S.pid !== pid) return toast('No pude guardar el proyecto antes de crear la versión.', 'err');
+    try { await api(`/api/projects/${pid}/snapshots`, { body: { label: label.value.trim() || null } }); label.value = ''; toast('Versión guardada.', 'ok'); draw(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  m = modal({ title: 'Versiones del proyecto', wide: true,
+    body: h('div', {}, h('div', { class: 'row mb' }, labelFor('Nombre de la versión', label), label, h('button', { class: 'btn pri', onClick: saveVersion }, 'Guardar versión ahora')), list),
+    actions: [{ label: 'Cerrar' }] });
+  draw();
+}
+
 // ---------- proyectos ----------
 export async function openProjects() {
   const list = h('div', { class: 'list' });
@@ -138,7 +184,8 @@ export async function openProjects() {
     const rows = await api('/api/projects');
     list.replaceChildren(...rows.map(r => h('div', { class: 'it' },
       h('div', { class: 't' }, h('b', {}, (r.id === S.pid ? '● ' : '') + r.name), h('span', { class: 'small muted' }, `${r.aspect || ''} · ${r.clips} clips · ${r.updated_at}`)),
-      r.id === S.pid ? null : h('button', { class: 'btn sm', onClick: async () => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } } }, 'Abrir'),
+      r.id === S.pid ? h('button', { class: 'btn sm', onClick: () => { m.close(); openVersions(); } }, 'Versiones')
+        : h('button', { class: 'btn sm', onClick: async () => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } } }, 'Abrir'),
       h('button', { class: 'btn sm', title: 'Renombrar', onClick: async () => { const n = prompt('Nombre', r.name); if (!n) return; if (r.id === S.pid) { change(p => { p.name = n; }); } else { try { const d = await api('/api/projects/' + r.id); d.data.name = n; await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data, revision: d.revision } }); } catch (e) { return toast(e.message, 'err'); } } draw(); emit('project', {}); } }, 'Renombrar'),
       h('button', { class: 'btn sm danger', onClick: async () => { if (r.id === S.pid) return toast('No podés borrar el proyecto abierto.'); if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) { try { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); } } } }, icon('trash'))))); hydrate(list);
   };

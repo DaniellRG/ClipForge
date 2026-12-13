@@ -192,6 +192,26 @@ def main():
                  kb["sel"] == kb["first"] and not kb["playing"] and bool(space_opens) and not playing_after,
                  f"{kb}, button opened={bool(space_opens)}, playing={playing_after}")
 
+            # --- project versions: save one, change the project, restore it ---
+            name_before = api(f"/api/projects/{pid}")[1]["name"]
+            page.evaluate("import('/js/dialogs.js').then(m => m.openVersions())")
+            versions = page.locator(".modal", has_text="Versiones del proyecto")
+            versions.get_by_label("Nombre de la versión").fill("Before E2E edit")
+            versions.get_by_role("button", name="Guardar versión ahora").click()
+            row = versions.locator(".it", has_text="Before E2E edit")
+            row.wait_for(timeout=10000)
+            page.evaluate("import('/js/store.js').then(m => { m.change(p => { p.name = 'Changed after version'; }); return m.saveNow(); })")
+            changed = api(f"/api/projects/{pid}")[1]["name"]
+            row.get_by_role("button", name="Restaurar").click()
+            page.locator(".modal", has_text="Restaurar versión").get_by_role("button", name="Restaurar").click()
+            restored = wait_for(lambda: api(f"/api/projects/{pid}")[1]["name"] == name_before
+                                and page.evaluate("import('/js/store.js').then(m => m.S.p.name)") == name_before, 10)
+            kinds = [r["reason"] for r in api(f"/api/projects/{pid}/snapshots")[1]]
+            step("a saved version can be restored and the replaced state is kept",
+                 changed == "Changed after version" and restored and "manual" in kinds and "restore" in kinds,
+                 f"{name_before!r} → {changed!r} → restored={bool(restored)}, snapshots={kinds}")
+            page.keyboard.press("Escape")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

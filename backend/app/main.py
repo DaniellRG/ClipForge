@@ -6,7 +6,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, abort
 
 from . import ai, faces, ingest, media, projects
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
-from .db import ex, ex_count, init_db, one, q, recover_interrupted_jobs
+from .db import create_snapshot, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, claim_retry, get_job, set_retry_data, start_job
 from .timeline_render import ASPECTS, render_project
@@ -912,30 +912,76 @@ def project_put(pid):
     if not isinstance(body, dict):
         return err("El cuerpo debe ser un objeto JSON.", 400)
     name, data = _project_payload(body)
-    current = one("SELECT revision FROM projects WHERE id=?", (pid,))
-    if not current:
+    revision = body.get("revision")  # None: older clients, last write wins as before
+    if revision is not None:
+        revision = _revision(revision)
+    status, rev = save_project(pid, name, json.dumps(data), revision)
+    if status == "missing":
         return err("Proyecto no encontrado", 404)
-    revision = body.get("revision")
-    if revision is None:  # older clients: last write wins, as before
-        ex("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-           (name, json.dumps(data), pid))
-    else:
-        if isinstance(revision, bool) or not isinstance(revision, int):
-            raise InvalidRequest("La revisión debe ser un número entero.")
-        changed = ex_count("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP "
-                           "WHERE id=? AND revision=?", (name, json.dumps(data), pid, revision))
-        if not changed:
-            latest = one("SELECT revision FROM projects WHERE id=?", (pid,))
-            if not latest:
-                return err("Proyecto no encontrado", 404)
-            return jsonify({"error": "Este proyecto se guardó desde otra pestaña o ventana. Recargalo para no pisar esos cambios.",
-                            "conflict": True, "revision": latest["revision"]}), 409
-    return jsonify({"ok": True, "revision": one("SELECT revision FROM projects WHERE id=?", (pid,))["revision"]})
+    if status == "conflict":
+        return _conflict(rev)
+    return jsonify({"ok": True, "revision": rev})
+
+
+def _revision(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidRequest("La revisión debe ser un número entero.")
+    return value
+
+
+def _conflict(revision):
+    return jsonify({"error": "Este proyecto se guardó desde otra pestaña o ventana. Recargalo para no pisar esos cambios.",
+                    "conflict": True, "revision": revision}), 409
 
 
 @app.delete("/api/projects/<int:pid>")
 def project_del(pid):
     ex("DELETE FROM projects WHERE id=?", (pid,))
+    ex("DELETE FROM project_snapshots WHERE project_id=?", (pid,))
+    return jsonify({"ok": True})
+
+
+# ---------------- versiones del proyecto ----------------
+@app.get("/api/projects/<int:pid>/snapshots")
+def snapshots_list(pid):
+    if not one("SELECT 1 AS x FROM projects WHERE id=?", (pid,)):
+        return err("Proyecto no encontrado", 404)
+    rows = q("SELECT id,revision,name,reason,label,created_at,data FROM project_snapshots WHERE project_id=? ORDER BY id DESC", (pid,))
+    for row in rows:
+        try:
+            row["clips"] = len(json.loads(row.pop("data")).get("clips") or [])
+        except (TypeError, ValueError, AttributeError):
+            row["clips"] = None
+    return jsonify(rows)
+
+
+@app.post("/api/projects/<int:pid>/snapshots")
+def snapshot_create(pid):
+    label = json_object().get("label")
+    if label is not None and (not isinstance(label, str) or len(label) > 80):
+        raise InvalidRequest("El nombre de la versión debe ser texto de hasta 80 caracteres.")
+    sid = create_snapshot(pid, (label or "").strip() or None)
+    if sid is None:
+        return err("Proyecto no encontrado", 404)
+    return jsonify({"id": sid}), 201
+
+
+@app.post("/api/projects/<int:pid>/snapshots/<int:sid>/restore")
+def snapshot_restore(pid, sid):
+    body = json_object()
+    if "revision" not in body:
+        raise InvalidRequest("Falta la revisión del proyecto abierto.")
+    status, rev = restore_snapshot(pid, sid, _revision(body["revision"]))
+    if status == "missing":
+        return err("Versión no encontrada", 404)
+    if status == "conflict":
+        return _conflict(rev)
+    return jsonify({"ok": True, "revision": rev})
+
+
+@app.delete("/api/projects/<int:pid>/snapshots/<int:sid>")
+def snapshot_delete(pid, sid):
+    ex("DELETE FROM project_snapshots WHERE id=? AND project_id=?", (sid, pid))
     return jsonify({"ok": True})
 
 

@@ -1,5 +1,6 @@
+import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from .config import DB_PATH
 
 SCHEMA = """
@@ -27,6 +28,10 @@ CREATE TABLE IF NOT EXISTS jobs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, status TEXT DEFAULT 'queued', progress REAL DEFAULT 0,
   message TEXT, error TEXT, result TEXT, retry_data TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS project_snapshots(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, revision INTEGER, name TEXT, data TEXT NOT NULL,
+  reason TEXT NOT NULL, label TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_snapshots ON project_snapshots(project_id,id);
 CREATE TABLE IF NOT EXISTS caption_styles(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, data TEXT NOT NULL,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -88,6 +93,88 @@ def ex_count(sql, args=()):
         cur = c.execute(sql, args)
         c.commit()
         return cur.rowcount
+
+
+# ---------- project saves and snapshots ----------
+SNAPSHOT_EVERY_S = 300   # an automatic copy of the previous version at most this often
+KEEP_AUTO = 30           # automatic copies (and pre-restore copies) kept per project
+KEEP_MANUAL = 50         # versions saved by the user kept per project
+
+
+@contextmanager
+def _write_tx():
+    """One IMMEDIATE transaction: concurrent writers wait instead of interleaving read and write."""
+    c = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        yield c
+        c.execute("COMMIT")
+    except BaseException:
+        c.execute("ROLLBACK")
+        raise
+    finally:
+        c.close()
+
+
+def _snapshot(c, row, reason, label=None):
+    c.execute("INSERT INTO project_snapshots(project_id,revision,name,data,reason,label) VALUES(?,?,?,?,?,?)",
+              (row["id"], row["revision"], row["name"], row["data"], reason, label))
+    auto, keep = ("('auto','restore')", KEEP_AUTO) if reason != "manual" else ("('manual')", KEEP_MANUAL)
+    c.execute(f"DELETE FROM project_snapshots WHERE project_id=? AND reason IN {auto} AND id NOT IN "
+              f"(SELECT id FROM project_snapshots WHERE project_id=? AND reason IN {auto} ORDER BY id DESC LIMIT ?)",
+              (row["id"], row["id"], keep))
+
+
+def _changed(old_json, new_json):
+    try:
+        return json.loads(old_json) != json.loads(new_json)
+    except (TypeError, ValueError):
+        return True
+
+
+def save_project(pid, name, data_json, revision=None):
+    """Compare-and-set save. Returns ("ok", new_revision), ("conflict", current_revision) or ("missing", None).
+    Before overwriting, keeps the previous version as an automatic snapshot when the last snapshot is old."""
+    with _write_tx() as c:
+        row = c.execute("SELECT id,name,data,revision FROM projects WHERE id=?", (pid,)).fetchone()
+        if not row:
+            return "missing", None
+        if revision is not None and row["revision"] != revision:
+            return "conflict", row["revision"]
+        if _changed(row["data"], data_json):
+            recent = c.execute("SELECT 1 FROM project_snapshots WHERE project_id=? AND created_at > datetime('now', ?)",
+                               (pid, f"-{int(SNAPSHOT_EVERY_S)} seconds")).fetchone()
+            if not recent or SNAPSHOT_EVERY_S <= 0:
+                _snapshot(c, row, "auto")
+        c.execute("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                  (name, data_json, pid))
+        return "ok", row["revision"] + 1
+
+
+def create_snapshot(pid, label=None):
+    with _write_tx() as c:
+        row = c.execute("SELECT id,name,data,revision FROM projects WHERE id=?", (pid,)).fetchone()
+        if not row:
+            return None
+        _snapshot(c, row, "manual", label)
+        return c.execute("SELECT max(id) FROM project_snapshots WHERE project_id=?", (pid,)).fetchone()[0]
+
+
+def restore_snapshot(pid, sid, revision):
+    """Puts a snapshot back as the project's current version, keeping the replaced version as a snapshot.
+    Returns ("ok", new_revision), ("conflict", current_revision) or ("missing", None)."""
+    with _write_tx() as c:
+        row = c.execute("SELECT id,name,data,revision FROM projects WHERE id=?", (pid,)).fetchone()
+        snap = c.execute("SELECT name,data FROM project_snapshots WHERE id=? AND project_id=?", (sid, pid)).fetchone()
+        if not row or not snap:
+            return "missing", None
+        if row["revision"] != revision:
+            return "conflict", row["revision"]
+        _snapshot(c, row, "restore", "Antes de restaurar")
+        c.execute("UPDATE projects SET name=?, data=?, revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                  (snap["name"], snap["data"], pid))
+        return "ok", row["revision"] + 1
 
 
 def replace_transcription(asset_id, segments, words, detected_language):
