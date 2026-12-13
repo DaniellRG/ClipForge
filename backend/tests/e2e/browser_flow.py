@@ -63,7 +63,7 @@ def shot(page, name):
 def make_media(ffmpeg, folder):
     clip = folder / "synthetic.mp4"
     subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40",
-                    "-f", "lavfi", "-i", "sine=frequency=440:duration=40", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=40,volume='if(between(t,10,12)+between(t,25,27),0,1)':eval=frame", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(clip)], check=True)
     return clip
 
@@ -211,6 +211,28 @@ def main():
                  changed == "Changed after version" and restored and "manual" in kinds and "restore" in kinds,
                  f"{name_before!r} → {changed!r} → restored={bool(restored)}, snapshots={kinds}")
             page.keyboard.press("Escape")
+
+            # --- silence removal: analyse, review, apply the checked ranges in one undo step ---
+            dur_js = "import('/js/store.js').then(m => m.duration())"
+            dur_before = page.evaluate(dur_js)
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips[0].id))")
+            page.evaluate("import('/js/actions.js').then(m => m.removeSilences())")
+            sil = page.locator(".modal", has_text="Quitar silencios")
+            sil.get_by_role("button", name="Analizar").click()
+            boxes = sil.get_by_role("checkbox")
+            found = wait_for(lambda: boxes.count() == 2, 30)
+            if found:
+                boxes.nth(1).uncheck()
+            marks = page.locator(".sil-mark").count()
+            sil.get_by_role("button", name="Quitar los tramos marcados").click()
+            dur_after = page.evaluate(dur_js)
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            dur_undo = page.evaluate(dur_js)
+            removed = dur_before - dur_after
+            step("silence removal previews the ranges and applies only the checked ones in one undo step",
+                 found and marks == 1 and 1.4 < removed < 2.0 and abs(dur_undo - dur_before) < 0.01
+                 and page.locator(".sil-mark").count() == 0,
+                 f"ranges found={bool(found)}, marks={marks}, removed {removed:.2f} s, after undo {dur_undo:.2f}/{dur_before:.2f}")
 
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []

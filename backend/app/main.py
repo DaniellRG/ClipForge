@@ -557,10 +557,18 @@ def api_silences(aid):
     b = json_object()
     noise_db = request_number(b.get("noise_db", -35), "El nivel de ruido")
     min_dur = request_number(b.get("min_dur", .5), "La duración mínima")
-    if min_dur <= 0:
-        raise InvalidRequest("La duración mínima debe ser mayor que cero.")
-    s = silences(a["path"], noise_db, min_dur)
-    return jsonify([[round(x, 3), round(y, 3)] for x, y in s])
+    if not -90 <= noise_db <= 0:
+        raise InvalidRequest("El nivel de ruido debe estar entre -90 y 0 dB.")
+    if not .1 <= min_dur <= 10:
+        raise InvalidRequest("La duración mínima debe estar entre 0,1 y 10 segundos.")
+    if not a["has_audio"]:
+        raise InvalidRequest("Ese medio no tiene audio.")
+    path = a["path"]
+
+    def run(upd):
+        upd(0.1, "Buscando silencios…")
+        return {"silences": [[round(x, 3), round(y, 3)] for x, y in silences(path, noise_db, min_dur)]}
+    return jsonify({"job_id": start_job("silences", run)})
 
 
 @app.post("/api/assets/<int:aid>/scenes")

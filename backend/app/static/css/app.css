@@ -154,6 +154,8 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .ruler{height:26px}.ruler .tl-head{height:26px;border-bottom:1px solid var(--line);z-index:35}
 .ruler .tl-body{height:26px;background:#161616;cursor:pointer}
 .tick{position:absolute;top:0;bottom:0;border-left:1px solid #333;padding-left:4px;font-size:10.5px;color:var(--muted);line-height:22px;pointer-events:none}
+.sil-mark{position:absolute;top:0;bottom:0;background:rgba(255,77,77,.35);border-left:1px solid #ff4d4d;border-right:1px solid #ff4d4d;pointer-events:none;z-index:2}
+.sil-opts .num{width:80px}.sil-list .it label{flex:1}
 .tick.minor{border-left-color:#262626;top:16px}
 .ruler{position:sticky;top:0;z-index:40}
 .lane.locked .tl-body{opacity:.55}

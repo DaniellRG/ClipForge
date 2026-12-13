@@ -121,6 +121,9 @@ User choice (L54): “Panel de trabajos (Recommended) — Lista de trabajos en c
 ### S31 — Product idea: project versions (snapshots)
 User approved the recommendation (L56: “ok”) — “**snapshots del proyecto con restaurar**”. Acceptance: on save, the previous version is kept automatically at most every 5 minutes (last 30 kept); named versions can be saved (last 50 kept); restore requires the open revision (409 if stale) and first keeps the replaced state as “Antes de restaurar”; snapshots belong to one project and are deleted with it; the save compare-and-set and legacy PUT without revision keep working; a Versions dialog is reachable from the palette and the Projects dialog.
 
+### S32 — Product idea: silence removal with preview
+User approved (L59: “si calro”) the plan item “**quitar silencios automáticamente, con vista previa antes de cortar**”. Acceptance: `POST /api/assets/<id>/silences` runs as a cancellable background job (visible in the jobs panel) returning `{"silences": [[start, end], ...]}`; `noise_db` must be between -90 and 0 and `min_dur` between 0.1 and 10 (clear Spanish error otherwise); assets without audio are rejected; the cut computation is a pure, tested function (clip speed, clip bounds, padding, too-short ranges); a dialog lets the user set noise level, minimum duration and padding, analyse, review the ranges (checkbox per range, total seconds, marks on the timeline ruler, click to listen) and apply the checked ones in a single undo step.
+
 ## Tasks
 
 Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
@@ -157,6 +160,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T30 — S28 — inline — verified (`b6285d0`): verifier nits and backend residuals, `test_residuals.py`; 10 consecutive full runs pass.
 - T32 — S30 — inline — verified (`edd9ed8`): `test_jobs_panel.py` (3 RED → GREEN, 1 regression guard); E2E step "jobs panel lists past jobs and cancels a running export"; 67 pytest, 11 Node, 21/21 E2E.
 - T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier: PASS WITH SHOULD-FIX, all fixed (L58).
+- T34 — S32 — inline — verified: `test_silences.py` (8 tests, 7 RED → GREEN; non-numeric guard already passed), `tests/js/silence.test.mjs` (5, RED module missing → GREEN); E2E step "silence removal previews the ranges and applies only the checked ones in one undo step" (23/23); 89 pytest, 16 Node. Risk: none (the endpoint's only consumer is the bundled frontend, changed in the same commit; `ai.py` calls `ffmpeg_utils.silences` directly and is unchanged).
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -335,3 +339,9 @@ Saves now run in one `BEGIN IMMEDIATE` transaction (`db.save_project`) so readin
 
 ### L58 — Verifier findings fixed
 Independent verifier (12 concurrent PUTs → one 200, eleven 409, one snapshot; ownership, pruning scope and request guard confirmed) returned PASS WITH SHOULD-FIX. Fixed with regression tests: a lock timeout on `BEGIN IMMEDIATE` was masked by a failing `ROLLBACK`; restore copies shared the automatic pool (own limit of 10 now); clip counts computed in SQL instead of parsing every snapshot; project + snapshot delete in one transaction; restore button guarded against double use; dialog states the retention limits. 81 pytest (3 runs), 11 Node, 22/22 E2E.
+
+### L59 — 2026-12-12 user
+“realiza un plan detallado de todo lo que planeas hacer” → plan given (phase 1 silences S32, phase 2 scenes S33, phase 3 EDL/CSV S34). User: “si calro”. Starting T34.
+
+### L60 — Silence removal with preview
+`/silences` is now a `silences` job (cancellable, listed in the jobs panel) with ranges validated (-90..0 dB, 0.1..10 s) and no-audio assets rejected before any job starts. Cut math moved to the pure `static/js/silence.js`; the dialog keeps the detected ranges in media time and recomputes timeline cuts against the clip as it is when applied, so an edit while the dialog is open cannot shift the cuts. Ruler marks use a separate `marks` event so previewing does not mark the project dirty. E2E media now has silent gaps at 10–12 s and 25–27 s. Old-code RED of the E2E step not run (the old action had no dialog, so the step cannot pass on it).

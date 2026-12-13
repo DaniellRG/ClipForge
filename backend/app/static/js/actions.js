@@ -1,6 +1,7 @@
 import { S, emit, change, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
 import { api, runJob } from './api.js';
-import { toast, uid, clone } from './util.js';
+import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp } from './util.js';
+import { silenceCuts, totalCut } from './silence.js';
 import { cropDialog } from './dialogs.js';
 
 // ---------- importar ----------
@@ -101,20 +102,59 @@ export async function autoCaptions() {
 }
 
 // ---------- IA: quitar silencios ----------
-export async function removeSilences(clip) {
+// Opens a dialog: analyse (background job), review the ranges, then apply the checked ones in one undo step.
+export function removeSilences(clip) {
   clip = clip || selClip();
   if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
   const a = assetById(clip.asset); if (!a) return toast('El medio de ese clip ya no está en la biblioteca.', 'err'); if (!a.has_audio) return toast('Ese video no tiene audio.');
-  let sil;
-  try { sil = await api(`/api/assets/${a.id}/silences`, { body: { noise_db: -35, min_dur: .6 } }); } catch (e) { return toast(e.message, 'err'); }
-  const sp = clip.speed || 1, pad = .12, lo = clip.in, hi = clip.in + srcSpan(clip), cuts = [];
-  for (const [s, e] of sil) {
-    const a0 = Math.max(s, lo) + pad, b0 = Math.min(e, hi) - pad;
-    if (b0 - a0 > .15) cuts.push([clip.start + (a0 - clip.in) / sp, clip.start + (b0 - clip.in) / sp]);
-  }
-  if (!cuts.length) return toast('No encontré silencios largos.');
-  change(() => { for (const [a0, b0] of cuts.sort((x, y) => y[0] - x[0])) cutRange(a0, b0, { quiet: true }); });
-  toast(`Quité ${cuts.length} silencios (${cuts.reduce((s, c) => s + c[1] - c[0], 0).toFixed(1)} s).`, 'ok');
+  const clipId = clip.id;
+  const num = (value, min, max, step) => h('input', { type: 'number', value, min, max, step, class: 'num' });
+  const noise = num(-35, -90, 0, 1), minDur = num(.6, .1, 10, .1), pad = num(.12, 0, .5, .02);
+  const list = h('div', { class: 'list sil-list' }), summary = h('p', { class: 'hint', 'aria-live': 'polite' }, 'Ajustá los valores y tocá “Analizar”.');
+  let found = [], busy = false;   // found: [{ sil: [s, e] in media time, on: bool }]
+  const opts = () => ({ pad: clamp(+pad.value || 0, 0, .5) });
+  const current = () => clipById(clipId);
+  const draw = () => {
+    const c = current();
+    const rows = c ? found.map(f => ({ f, cut: silenceCuts(c, [f.sil], opts())[0] })).filter(r => r.cut) : [];
+    const picked = rows.filter(r => r.f.on).map(r => r.cut);
+    S.silenceMarks = picked; emit('marks');
+    summary.textContent = !found.length ? summary.textContent
+      : rows.length ? `${picked.length} de ${rows.length} tramos marcados · se quitan ${totalCut(picked).toFixed(1)} s.` : 'No encontré silencios largos con estos valores.';
+    list.replaceChildren(...rows.map(({ f, cut }, i) => {
+      const box = h('input', { type: 'checkbox', checked: f.on, onChange: () => { f.on = box.checked; draw(); } });
+      return h('div', { class: 'it' }, labelFor(`Tramo ${i + 1}: ${fmtDur(cut[0])} – ${fmtDur(cut[1])} (${(cut[1] - cut[0]).toFixed(1)} s)`, box), box,
+        h('button', { class: 'btn sm', title: 'Escuchar este tramo', onClick: () => import('./preview.js').then(p => { p.seek(Math.max(0, cut[0] - .5)); p.play(); }) }, 'Escuchar'));
+    }));
+    hydrate(list);
+  };
+  const analyse = async () => {
+    if (busy) return; busy = true;
+    try {
+      const r = await runJob('Buscando silencios…', `/api/assets/${a.id}/silences`, { noise_db: +noise.value, min_dur: +minDur.value });
+      found = r.silences.map(sil => ({ sil, on: true }));
+      if (!found.length) summary.textContent = 'No encontré silencios largos con estos valores.';
+      draw();
+    } catch (e) { /* runJob already showed the error */ }
+    finally { busy = false; }
+  };
+  const apply = () => {
+    const c = current();
+    if (!c) { toast('El clip ya no está en la línea de tiempo.', 'err'); return false; }
+    const cuts = silenceCuts(c, found.filter(f => f.on).map(f => f.sil), opts());
+    if (!cuts.length) { toast('No hay tramos marcados para quitar.'); return false; }
+    change(() => { for (const [a0, b0] of cuts.slice().sort((x, y) => y[0] - x[0])) cutRange(a0, b0, { quiet: true }); });
+    toast(`Quité ${cuts.length} silencios (${totalCut(cuts).toFixed(1)} s).`, 'ok');
+  };
+  pad.addEventListener('input', draw);
+  modal({ title: 'Quitar silencios', wide: true,
+    body: h('div', {},
+      h('div', { class: 'row mb sil-opts' }, labelFor('Nivel de ruido (dB)', noise), noise, labelFor('Duración mínima (s)', minDur), minDur, labelFor('Margen (s)', pad), pad,
+        h('button', { class: 'btn pri', onClick: analyse }, 'Analizar')),
+      h('p', { class: 'hint' }, 'Más cerca de 0 dB detecta más silencios. El margen deja un poco de aire antes y después de cada corte.'),
+      summary, list),
+    actions: [{ label: 'Cancelar' }, { label: 'Quitar los tramos marcados', primary: true, onClick: apply }],
+    onClose: () => { S.silenceMarks = null; emit('marks'); } });
 }
 
 // ---------- IA: reencuadre automático ----------
