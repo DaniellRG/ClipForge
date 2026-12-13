@@ -118,6 +118,9 @@ Source-confirmed and now tested: (a) unauthenticated localhost API reachable fro
 ### S30 — Product idea: jobs panel
 User choice (L54): “Panel de trabajos (Recommended) — Lista de trabajos en cola/corriendo/fallidos con cancelar y reintentar.” Acceptance: `GET /api/jobs` lists recent jobs newest first with status, progress, error and a `retryable` flag, never internal payloads, `limit` 1–200 validated; a top-bar button with an active-job badge and a palette entry open a panel that cancels queued/running jobs and retries retryable ones; existing `/api/jobs/<id>` and `/api/jobs/retryable` unchanged.
 
+### S31 — Product idea: project versions (snapshots)
+User approved the recommendation (L56: “ok”) — “**snapshots del proyecto con restaurar**”. Acceptance: on save, the previous version is kept automatically at most every 5 minutes (last 30 kept); named versions can be saved (last 50 kept); restore requires the open revision (409 if stale) and first keeps the replaced state as “Antes de restaurar”; snapshots belong to one project and are deleted with it; the save compare-and-set and legacy PUT without revision keep working; a Versions dialog is reachable from the palette and the Projects dialog.
+
 ## Tasks
 
 Status legend: *verified* = covered by an automated test that failed before and passes now (or exercised against the real server); *static* = code reviewed only.
@@ -153,6 +156,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T29 — S28 — delegated independent verifier — complete: no blockers; 2 should-fix findings fixed with tests (L46).
 - T30 — S28 — inline — verified (`b6285d0`): verifier nits and backend residuals, `test_residuals.py`; 10 consecutive full runs pass.
 - T32 — S30 — inline — verified (`edd9ed8`): `test_jobs_panel.py` (3 RED → GREEN, 1 regression guard); E2E step "jobs panel lists past jobs and cancels a running export"; 67 pytest, 11 Node, 21/21 E2E.
+- T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier launched.
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -322,3 +326,9 @@ Asked which new idea to start; answer: “Panel de trabajos (Recommended) — Li
 
 ### L55 — Jobs panel
 Delivered in `edd9ed8`. Remaining product ideas (handoff item 7): project snapshots/restore, automatic silence editing with preview, EDL/CSV import/export, configurable scene detection.
+
+### L56 — User request (2026-12-12)
+“ok” — approves starting with project snapshots/restore.
+
+### L57 — Project versions
+Saves now run in one `BEGIN IMMEDIATE` transaction (`db.save_project`) so reading the previous version, snapshotting it and the compare-and-set update cannot interleave with another writer. An unchanged save is detected by comparing parsed JSON (string comparison failed the RED test because the client re-serialises). Committed `d853686`; independent verifier pending.
