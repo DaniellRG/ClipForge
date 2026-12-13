@@ -130,3 +130,44 @@ def test_concurrent_saves_with_same_revision_keep_one_winner(client, project):
 def test_legacy_save_without_revision_still_works(client, project):
     r = client.put(f"/api/projects/{project}", json={"name": "P", "data": _data(1)})
     assert r.status_code == 200 and r.get_json()["revision"] == 1
+
+
+def test_restores_do_not_push_out_automatic_copies(client, project, monkeypatch):
+    monkeypatch.setattr(db, "SNAPSHOT_EVERY_S", 0)
+    monkeypatch.setattr(db, "KEEP_AUTO", 3)
+    monkeypatch.setattr(db, "KEEP_RESTORE", 2)
+    for rev in range(3):
+        _put(client, project, _data(rev + 1), rev)
+    sid = client.post(f"/api/projects/{project}/snapshots", json={}).get_json()["id"]
+    rev = 3
+    for _ in range(4):
+        rev = client.post(f"/api/projects/{project}/snapshots/{sid}/restore", json={"revision": rev}).get_json()["revision"]
+    kinds = [s["reason"] for s in _snaps(client, project)]
+    assert kinds.count("auto") == 3 and kinds.count("restore") == 2 and kinds.count("manual") == 1
+
+
+def test_cross_project_snapshot_delete_leaves_the_row(client, project):
+    other = client.post("/api/projects", json={"name": "Q"}).get_json()["id"]
+    sid = client.post(f"/api/projects/{other}/snapshots", json={}).get_json()["id"]
+    client.delete(f"/api/projects/{project}/snapshots/{sid}")
+    assert [s["id"] for s in _snaps(client, other)] == [sid]
+
+
+def test_corrupt_snapshot_is_listed_without_clip_count(client, project):
+    sid = client.post(f"/api/projects/{project}/snapshots", json={}).get_json()["id"]
+    db.ex("UPDATE project_snapshots SET data='{broken' WHERE id=?", (sid,))
+    assert _snaps(client, project)[0]["clips"] is None
+
+
+def test_lock_timeout_reports_the_real_error(project, monkeypatch):
+    import sqlite3
+    holder = sqlite3.connect(db.DB_PATH, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        real = sqlite3.connect
+        monkeypatch.setattr(db.sqlite3, "connect", lambda *a, **k: real(*a, **{**k, "timeout": 0.1}))
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            db.save_project(project, "P", "{}", 0)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()

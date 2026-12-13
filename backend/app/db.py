@@ -97,7 +97,8 @@ def ex_count(sql, args=()):
 
 # ---------- project saves and snapshots ----------
 SNAPSHOT_EVERY_S = 300   # an automatic copy of the previous version at most this often
-KEEP_AUTO = 30           # automatic copies (and pre-restore copies) kept per project
+KEEP_AUTO = 30           # automatic copies kept per project
+KEEP_RESTORE = 10        # "before restore" copies kept per project (own pool: restores never push out autos)
 KEEP_MANUAL = 50         # versions saved by the user kept per project
 
 
@@ -107,7 +108,11 @@ def _write_tx():
     c = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
     c.row_factory = sqlite3.Row
     try:
-        c.execute("BEGIN IMMEDIATE")
+        c.execute("BEGIN IMMEDIATE")  # a lock timeout here propagates as is: there is nothing to roll back
+    except BaseException:
+        c.close()
+        raise
+    try:
         yield c
         c.execute("COMMIT")
     except BaseException:
@@ -120,10 +125,10 @@ def _write_tx():
 def _snapshot(c, row, reason, label=None):
     c.execute("INSERT INTO project_snapshots(project_id,revision,name,data,reason,label) VALUES(?,?,?,?,?,?)",
               (row["id"], row["revision"], row["name"], row["data"], reason, label))
-    auto, keep = ("('auto','restore')", KEEP_AUTO) if reason != "manual" else ("('manual')", KEEP_MANUAL)
-    c.execute(f"DELETE FROM project_snapshots WHERE project_id=? AND reason IN {auto} AND id NOT IN "
-              f"(SELECT id FROM project_snapshots WHERE project_id=? AND reason IN {auto} ORDER BY id DESC LIMIT ?)",
-              (row["id"], row["id"], keep))
+    keep = {"auto": KEEP_AUTO, "restore": KEEP_RESTORE, "manual": KEEP_MANUAL}[reason]
+    c.execute("DELETE FROM project_snapshots WHERE project_id=? AND reason=? AND id NOT IN "
+              "(SELECT id FROM project_snapshots WHERE project_id=? AND reason=? ORDER BY id DESC LIMIT ?)",
+              (row["id"], reason, row["id"], reason, keep))
 
 
 def _changed(old_json, new_json):
@@ -159,6 +164,12 @@ def create_snapshot(pid, label=None):
             return None
         _snapshot(c, row, "manual", label)
         return c.execute("SELECT max(id) FROM project_snapshots WHERE project_id=?", (pid,)).fetchone()[0]
+
+
+def delete_project(pid):
+    with _write_tx() as c:
+        c.execute("DELETE FROM projects WHERE id=?", (pid,))
+        c.execute("DELETE FROM project_snapshots WHERE project_id=?", (pid,))
 
 
 def restore_snapshot(pid, sid, revision):

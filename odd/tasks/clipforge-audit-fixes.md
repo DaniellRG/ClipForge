@@ -156,7 +156,7 @@ Status legend: *verified* = covered by an automated test that failed before and 
 - T29 — S28 — delegated independent verifier — complete: no blockers; 2 should-fix findings fixed with tests (L46).
 - T30 — S28 — inline — verified (`b6285d0`): verifier nits and backend residuals, `test_residuals.py`; 10 consecutive full runs pass.
 - T32 — S30 — inline — verified (`edd9ed8`): `test_jobs_panel.py` (3 RED → GREEN, 1 regression guard); E2E step "jobs panel lists past jobs and cancels a running export"; 67 pytest, 11 Node, 21/21 E2E.
-- T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier launched.
+- T33 — S31 — inline — verified (`d853686`): `test_snapshots.py` (10 tests, 9 RED → GREEN, includes 4 concurrent saves with one winner), 5 consecutive full runs (77 pytest); E2E step "a saved version can be restored and the replaced state is kept" (22/22). Risk: item 4 → independent verifier: PASS WITH SHOULD-FIX, all fixed (L58).
 - T31 — S25 — inline — verified (`abe4da5`, `cacc45a`): per-tab drafts, keyboard clips/transcript, contrast, narrow layout; E2E 20/20.
 
 ## Log
@@ -331,4 +331,7 @@ Delivered in `edd9ed8`. Remaining product ideas (handoff item 7): project snapsh
 “ok” — approves starting with project snapshots/restore.
 
 ### L57 — Project versions
-Saves now run in one `BEGIN IMMEDIATE` transaction (`db.save_project`) so reading the previous version, snapshotting it and the compare-and-set update cannot interleave with another writer. An unchanged save is detected by comparing parsed JSON (string comparison failed the RED test because the client re-serialises). Committed `d853686`; independent verifier pending.
+Saves now run in one `BEGIN IMMEDIATE` transaction (`db.save_project`) so reading the previous version, snapshotting it and the compare-and-set update cannot interleave with another writer. An unchanged save is detected by comparing parsed JSON (string comparison failed the RED test because the client re-serialises). Committed `d853686`.
+
+### L58 — Verifier findings fixed
+Independent verifier (12 concurrent PUTs → one 200, eleven 409, one snapshot; ownership, pruning scope and request guard confirmed) returned PASS WITH SHOULD-FIX. Fixed with regression tests: a lock timeout on `BEGIN IMMEDIATE` was masked by a failing `ROLLBACK`; restore copies shared the automatic pool (own limit of 10 now); clip counts computed in SQL instead of parsing every snapshot; project + snapshot delete in one transaction; restore button guarded against double use; dialog states the retention limits. 81 pytest (3 runs), 11 Node, 22/22 E2E.

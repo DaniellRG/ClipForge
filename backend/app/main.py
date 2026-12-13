@@ -6,7 +6,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, abort
 
 from . import ai, faces, ingest, media, projects
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
-from .db import create_snapshot, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
+from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, claim_retry, get_job, set_retry_data, start_job
 from .timeline_render import ASPECTS, render_project
@@ -936,8 +936,7 @@ def _conflict(revision):
 
 @app.delete("/api/projects/<int:pid>")
 def project_del(pid):
-    ex("DELETE FROM projects WHERE id=?", (pid,))
-    ex("DELETE FROM project_snapshots WHERE project_id=?", (pid,))
+    delete_project(pid)
     return jsonify({"ok": True})
 
 
@@ -946,13 +945,10 @@ def project_del(pid):
 def snapshots_list(pid):
     if not one("SELECT 1 AS x FROM projects WHERE id=?", (pid,)):
         return err("Proyecto no encontrado", 404)
-    rows = q("SELECT id,revision,name,reason,label,created_at,data FROM project_snapshots WHERE project_id=? ORDER BY id DESC", (pid,))
-    for row in rows:
-        try:
-            row["clips"] = len(json.loads(row.pop("data")).get("clips") or [])
-        except (TypeError, ValueError, AttributeError):
-            row["clips"] = None
-    return jsonify(rows)
+    # Clip count computed in SQLite, so listing never loads every stored project body.
+    return jsonify(q("SELECT id,revision,name,reason,label,created_at, CASE WHEN json_valid(data) "
+                     "AND json_type(data,'$.clips')='array' THEN json_array_length(data,'$.clips') END AS clips "
+                     "FROM project_snapshots WHERE project_id=? ORDER BY id DESC", (pid,)))
 
 
 @app.post("/api/projects/<int:pid>/snapshots")

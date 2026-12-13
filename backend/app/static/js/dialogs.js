@@ -155,15 +155,19 @@ export function openVersions() {
       hydrate(list);
     } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar: ' + e.message)); }
   };
+  let busy = false;
   const restore = async r => {
+    if (busy) return;
     if (!await confirmBox('Restaurar versión', 'El proyecto vuelve a esta versión. Lo que tenés ahora queda guardado como “Antes de restaurar”, así que podés volver.', 'Restaurar')) return;
-    if (!await saveNow() || S.pid !== pid) return toast('No pude guardar el estado actual; no restauré nada.', 'err');
+    busy = true;
     try {
+      if (!await saveNow() || S.pid !== pid) return toast('No pude guardar el estado actual; no restauré nada.', 'err');
       await api(`/api/projects/${pid}/snapshots/${r.id}/restore`, { body: { revision: S.rev } });
       await openProject(pid);
       if (m) m.close();
       toast('Versión restaurada.', 'ok');
     } catch (e) { toast(e.message, 'err'); draw(); }
+    finally { busy = false; }
   };
   const saveVersion = async () => {
     if (!await saveNow() || S.pid !== pid) return toast('No pude guardar el proyecto antes de crear la versión.', 'err');
@@ -171,7 +175,8 @@ export function openVersions() {
     catch (e) { toast(e.message, 'err'); }
   };
   m = modal({ title: 'Versiones del proyecto', wide: true,
-    body: h('div', {}, h('div', { class: 'row mb' }, labelFor('Nombre de la versión', label), label, h('button', { class: 'btn pri', onClick: saveVersion }, 'Guardar versión ahora')), list),
+    body: h('div', {}, h('div', { class: 'row mb' }, labelFor('Nombre de la versión', label), label, h('button', { class: 'btn pri', onClick: saveVersion }, 'Guardar versión ahora')),
+      h('p', { class: 'hint' }, 'Se conservan las últimas 50 versiones con nombre y las últimas 30 copias automáticas (una cada 5 minutos como máximo mientras editás).'), list),
     actions: [{ label: 'Cerrar' }] });
   draw();
 }
