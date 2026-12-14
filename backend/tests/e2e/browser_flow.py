@@ -24,7 +24,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / "backend"
-PORT = 8770
+PORT = int(os.environ.get("CLIPFORGE_E2E_PORT", "8770"))
 BASE = f"http://127.0.0.1:{PORT}"
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 results = []
