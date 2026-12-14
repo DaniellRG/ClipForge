@@ -1137,6 +1137,84 @@ def export(pid):
     return jsonify({"job_id": start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)})
 
 
+PREVIEWS = TEMP / "previews"
+PREVIEW_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _preview_path(token):
+    return PREVIEWS / f"{token}.mp4" if PREVIEW_ID.fullmatch(token) else None
+
+
+def _prune_previews(max_age_s=3600):
+    """Previews are throwaway: drop any left behind by a closed dialog or a crash."""
+    for f in PREVIEWS.glob("*.mp4"):
+        try:
+            if time.time() - f.stat().st_mtime > max_age_s:
+                f.unlink()
+        except OSError:
+            pass
+
+
+@app.post("/api/projects/<int:pid>/preview")
+def export_preview(pid):
+    b = json_object()
+    r = one("SELECT * FROM projects WHERE id=?", (pid,))
+    if not r:
+        return err("Proyecto no encontrado", 404)
+    proj = b.get("data") or json.loads(r["data"])
+    clips = proj.get("clips") if isinstance(proj, dict) else None
+    if not clips:
+        return err("La línea de tiempo está vacía.")
+    try:
+        start = request_number(b.get("start", 0), "El inicio")
+    except InvalidRequest:
+        return err("El inicio de la vista previa no es válido.")
+    if start < 0:
+        return err("El inicio de la vista previa no es válido.")
+    seconds = request_number(b.get("seconds", 15), "La duración")
+    if not 1 <= seconds <= 30:
+        return err("La vista previa debe durar entre 1 y 30 segundos.")
+    end = max(float(c.get("start", 0)) + float(c.get("dur", 0)) for c in clips)
+    if start >= end:
+        return err("El inicio está después del final del video.")
+    opts = {"resolution": "480", "fps": b.get("fps") or proj.get("fps") or 30, "quality": "ligera",
+            "window": [start, min(seconds, end - start)]}
+    token = uuid.uuid4().hex
+
+    def run(upd):
+        PREVIEWS.mkdir(parents=True, exist_ok=True)
+        _prune_previews()
+        out = PREVIEWS / f"{token}.mp4"
+        partial = PREVIEWS / f".{token}.partial.mp4"
+        try:
+            render_project(proj, asset_map(), opts, upd, partial)
+            partial.replace(out)
+        finally:
+            partial.unlink(missing_ok=True)
+        return {"preview_id": token}
+    return jsonify({"job_id": start_job("preview", run)})
+
+
+@app.get("/api/previews/<token>/stream")
+def preview_stream(token):
+    path = _preview_path(token)
+    if not path or not path.exists():
+        return err("Esa vista previa ya no existe.", 404)
+    return send_file(path, mimetype="video/mp4", conditional=True, max_age=0)
+
+
+@app.delete("/api/previews/<token>")
+def preview_delete(token):
+    path = _preview_path(token)
+    if not path or not path.exists():
+        return err("Esa vista previa ya no existe.", 404)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass        # still being streamed (Windows keeps it open): _prune_previews removes it later
+    return jsonify({"ok": True})
+
+
 def _can_retry(row):
     """True when a failed/interrupted job still holds a payload retry_job can rebuild."""
     if row["status"] not in ("failed", "interrupted") or not row.get("retry_data"):

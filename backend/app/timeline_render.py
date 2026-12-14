@@ -270,6 +270,16 @@ def build_command(proj, assets, W, H, fps):
     return inputs, maps, ";\n".join(fc), warns, D, has_ass
 
 
+def window_args(window, D):
+    """Output-side trim for previews: (["-ss", start, "-t", length], length) or ([], D) for a full render.
+    Trimming after the filter graph keeps every layer (captions, overlays, audio) in sync."""
+    if not window:
+        return [], D
+    start = float(window[0])
+    length = max(0.0, min(float(window[1]), D - start))
+    return ["-ss", f"{start:.3f}", "-t", f"{length:.3f}"], length
+
+
 def render_project(proj, assets, opts, upd, out_path):
     """assets: dict id -> fila de assets. opts: resolution, fps, quality."""
     res = opts.get("resolution", "1080")
@@ -284,7 +294,8 @@ def render_project(proj, assets, opts, upd, out_path):
         if has_ass:
             (work / "subs.ass").write_text(build_ass(proj, W, H, D), encoding="utf-8")
         (work / "graph.txt").write_text(graph, encoding="utf-8")
-        tail = ["-t", f"{D:.3f}", "-r", str(fps), "-c:v", "libx264", "-preset", PRESET.get(quality, "medium"),
+        win, out_len = window_args(opts.get("window"), D)
+        tail = (win or ["-t", f"{D:.3f}"]) + ["-r", str(fps), "-c:v", "libx264", "-preset", PRESET.get(quality, "medium"),
                 "-crf", str(CRF.get(quality, 18)), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(out_path)]
         upd(5, "Renderizando…")
@@ -292,7 +303,7 @@ def render_project(proj, assets, opts, upd, out_path):
         last = None
         for opt in (["-/filter_complex", "graph.txt"], ["-filter_complex_script", "graph.txt"]):
             try:
-                run_ffmpeg(inputs + opt + maps + tail, D, lambda f: upd(5 + f * 94, "Renderizando…"), cwd=str(work))
+                run_ffmpeg(inputs + opt + maps + tail, out_len, lambda f: upd(5 + f * 94, "Renderizando…"), cwd=str(work))
                 last = None
                 break
             except RuntimeError as e:
@@ -303,4 +314,4 @@ def render_project(proj, assets, opts, upd, out_path):
             raise last
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return {"width": W, "height": H, "fps": fps, "duration_ms": int(D * 1000), "warning": " ".join(warns) or None}
+    return {"width": W, "height": H, "fps": fps, "duration_ms": int(out_len * 1000), "warning": " ".join(warns) or None}

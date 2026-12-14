@@ -16,7 +16,7 @@ Acceptance (fixed at T2 start): `styles` table + `GET/POST/DELETE /api/styles` (
 
 ### S3 — 15-second preview before exporting
 From the review table (L2): “Vista previa de 15 s antes de exportar | ❌ No | ✅ Fácil”. Agreed plan (L3): in *Exportar*, a “Vista previa (15 s)” button renders quickly at 480p only the stretch from the playhead and shows it in the dialog; background job (cancellable, listed in *Trabajos*); the temporary file is deleted when the dialog closes.
-Acceptance: details fixed when T3 starts (explore the export pipeline first); the preview never appears in the exports list; start and length validated server-side.
+Acceptance (fixed at T3 start): `POST /api/projects/<id>/preview {data, start, seconds=15}` → `preview` job rendering the same graph as the export at 480p/`ligera`, trimmed on the output (`-ss/-t`, so captions and overlays stay in sync), window clipped at the timeline end; start finite ≥ 0 and before the end, seconds 1–30, empty timeline rejected (Spanish errors, no job); file in `TEMP/previews/<uuid hex>.mp4`, served by `GET /api/previews/<token>/stream`, removed by `DELETE` (a file still open is left to the 1-hour prune); tokens must be 32 lowercase hex; never written to the exports table.
 
 ### S4 — Future, not in this feature: selling the product
 User (L3): web page + installable app with subscription, free tier, “eso es mas adelante”. Only constraint now: new features are written so they can later be gated per plan (one entry point per tool). No licensing/auth work in this feature.
@@ -24,7 +24,7 @@ User (L3): web page + installable app with subscription, free tier, “eso es ma
 ## Tasks
 - T1 — S1 — inline — verified: `tests/js/retakes.test.mjs` (6 tests, RED module missing → GREEN); E2E step "repeated takes are listed with the kept phrase and only the checked ones are cut in one undo step" (26/26, transcript fixture written to the E2E SQLite); 94 pytest, 39 Node. Risk: none (no backend change; reuses `silenceCuts`, `cutRange`, marks event).
 - T2 — S2 — inline — verified: `test_styles.py` (16 tests, RED no table → GREEN; caption-style endpoint regression kept), `tests/js/mystyle.test.mjs` (5, RED module missing → GREEN); E2E step "a saved style restores format and text look in one undo step" (27/27 twice); 110 pytest, 45 Node. Risk: item 3 (caption-style validation extracted into the shared `_clean_caption_style`; covered by `test_caption_style_endpoint_keeps_its_validation`).
-- T3 — S3 — inline — pending.
+- T3 — S3 — inline — verified: `test_preview.py` (13 tests, RED → GREEN), E2E step "15 s preview renders from the playhead, stays out of the exports list and is deleted on close" (real FFmpeg render, 15.0 s; 28/28); 123 pytest, 45 Node. Risk: item 3 (shared `render_project` gained the optional output window; full export unchanged and covered by the E2E export step) + item 2 (new file-serving route, token allow-list) → feature-end independent verifier.
 - T4 — S1–S3 — close: full suites, README, plan, memory; independent verifier only if a task's Risk line names a high-risk item.
 
 ## Log

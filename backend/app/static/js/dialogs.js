@@ -20,6 +20,25 @@ export function openExport() {
   const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
+  // 15 s preview: temporary file on the server, deleted when a new one is made or the dialog closes.
+  const pv = h('div', { class: 'mb' });
+  let previewId = null, previewBusy = false;
+  const dropPreview = () => {
+    const v = pv.querySelector('video'); if (v) { v.removeAttribute('src'); v.load(); }
+    pv.replaceChildren();
+    if (previewId) api(`/api/previews/${previewId}`, { method: 'DELETE' }).catch(() => {});
+    previewId = null;
+  };
+  const makePreview = async () => {
+    if (previewBusy) return; previewBusy = true;
+    try {
+      dropPreview();
+      const r = await runJob('Vista previa…', `/api/projects/${S.pid}/preview`, { data: S.p, start: Math.min(S.t, Math.max(0, duration() - .5)), seconds: 15, fps: o.fps });
+      previewId = r.preview_id;
+      pv.replaceChildren(h('video', { src: `/api/previews/${previewId}/stream`, controls: true, autoplay: true, 'aria-label': 'Vista previa de 15 segundos', style: { maxHeight: '260px', maxWidth: '100%', borderRadius: '8px', background: '#000' } }));
+    } catch (e) { /* runJob already showed the error */ }
+    finally { previewBusy = false; }
+  };
   const body = h('div', {},
     field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
     field('Fotogramas', sel([['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], o.fps, v => { o.fps = v; S.settings.fps = v; saveSettings(); })),
@@ -27,9 +46,11 @@ export function openExport() {
     h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`),
     h('div', { class: 'row mb' }, h('span', { class: 'small muted' }, 'Lista de cortes para otro editor:'),
       h('button', { class: 'btn sm', onClick: () => exportCutList('csv') }, 'CSV'), h('button', { class: 'btn sm', onClick: () => exportCutList('edl') }, 'EDL')),
+    h('div', { class: 'row mb' }, h('button', { class: 'btn', onClick: () => makePreview() }, icon('play'), 'Vista previa (15 s desde el cursor)'),
+      h('span', { class: 'small muted' }, 'Rápida, en 480p, no se guarda en tus videos.')), pv,
     prog, msg, out);
   let busy = false;
-  const m = modal({ title: 'Exportar video', body, actions: [{ label: 'Cerrar' }, {
+  const m = modal({ title: 'Exportar video', body, onClose: dropPreview, actions: [{ label: 'Cerrar' }, {
     label: 'Exportar', primary: true, keepOpen: true, onClick: async (e) => {
       if (busy) return false; busy = true; e.target.disabled = true;
       prog.style.display = 'block'; out.replaceChildren();
@@ -92,7 +113,7 @@ export async function openDownloads() {
 
 // ---------- trabajos ----------
 const JOB_LABEL = { export: 'Exportación', import: 'Importación', relink: 'Relocalizar medio', youtube: 'Descarga de YouTube',
-  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas', silences: 'Detección de silencios',
+  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas', silences: 'Detección de silencios', preview: 'Vista previa',
   reframe: 'Reencuadre IA', aiclips: 'Buscar clips con IA', aiproject: 'Proyecto desde clips IA', aibatch: 'Exportación de clips IA' };
 const JOB_STATUS = { queued: 'En cola', running: 'En curso', done: 'Terminado', failed: 'Falló', interrupted: 'Interrumpido',
   cancelled: 'Cancelado', retried: 'Reintentado' };

@@ -45,6 +45,15 @@ def api(path, method="GET", body=None):
         return e.code, json.loads(e.read() or b"null")
 
 
+def status_of(path):
+    """HTTP status of a GET without reading the body as JSON (for media streams)."""
+    try:
+        with urllib.request.urlopen(BASE + path, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
 def wait_for(fn, timeout=30, every=0.25):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -342,6 +351,23 @@ def main():
                  f"changed={changed_look}, applied={applied_look}, undo={undone_look}, saved={saved_styles}")
             page.keyboard.press("Escape")
             page.evaluate("import('/js/store.js').then(m => m.change(p => { p.aspect = '9:16'; }))")
+
+            # --- 15 s preview from the playhead: real render, not listed in exports, deleted on close ---
+            exports_before = len(api("/api/exports")[1])
+            page.evaluate("import('/js/preview.js').then(m => m.seek(30))")
+            page.evaluate("import('/js/dialogs.js').then(m => m.openExport())")
+            exp_dlg = page.locator(".modal", has_text="Exportar video")
+            exp_dlg.get_by_role("button", name="Vista previa (15 s desde el cursor)").click()
+            pv_video = exp_dlg.get_by_label("Vista previa de 15 segundos")
+            pv_ready = wait_for(lambda: pv_video.count() == 1, 120)
+            pv_src = pv_video.get_attribute("src") if pv_ready else ""
+            pv_dur = wait_for(lambda: page.evaluate("(() => { const v = document.querySelector('video[aria-label=\"Vista previa de 15 segundos\"]'); return v && v.readyState >= 1 ? v.duration : 0; })()"), 20)
+            exports_mid = len(api("/api/exports")[1])
+            page.keyboard.press("Escape")
+            gone = wait_for(lambda: status_of(pv_src) == 404, 10) if pv_src else False
+            step("15 s preview renders from the playhead, stays out of the exports list and is deleted on close",
+                 pv_ready and pv_dur and abs(pv_dur - 15) < 0.6 and exports_mid == exports_before and gone,
+                 f"video={bool(pv_ready)}, duration={pv_dur}, exports {exports_before}->{exports_mid}, deleted on close={bool(gone)}")
 
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
