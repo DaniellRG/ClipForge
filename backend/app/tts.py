@@ -3,6 +3,7 @@
 Piper is GPL-3.0, so it is an optional tool run as a separate process with the venv's Python and never imported
 here: the editor works without it, and it can be removed or replaced without touching the rest of the app."""
 import importlib.util
+import json
 import sys
 import uuid
 
@@ -29,7 +30,15 @@ def piper_available():
 
 
 def installed(voice):
-    return (VOICES / f"{voice}.onnx").is_file() and (VOICES / f"{voice}.onnx.json").is_file()
+    """Both files present, the model not empty and the config valid JSON (an interrupted download fails this)."""
+    model, config = VOICES / f"{voice}.onnx", VOICES / f"{voice}.onnx.json"
+    try:
+        if not model.is_file() or model.stat().st_size == 0:
+            return False
+        json.loads(config.read_text(encoding="utf-8"))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def voices():
@@ -65,7 +74,7 @@ def validate(body):
     if len(text) > MAX_CHARS:
         raise TTSError(f"El texto puede tener hasta {MAX_CHARS} caracteres.")
     voice = body.get("voice")
-    if voice not in CATALOG:
+    if not isinstance(voice, str) or voice not in CATALOG:
         raise TTSError("Esa voz no está en la lista.")
     if not installed(voice):
         raise TTSError("Primero descargá esa voz.")

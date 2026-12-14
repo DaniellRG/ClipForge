@@ -29,8 +29,8 @@ def fake_piper(monkeypatch):
         calls.append(cmd)
         if "piper_tts.download_voices" in cmd:
             d = Path(cmd[cmd.index("--download-dir") + 1]); d.mkdir(parents=True, exist_ok=True)
-            for ext in (".onnx", ".onnx.json"):
-                (d / f"{cmd[3]}{ext}").write_text("x")
+            (d / f"{cmd[3]}.onnx").write_text("x")
+            (d / f"{cmd[3]}.onnx.json").write_text("{}")
         else:
             out = cmd[cmd.index("-f") + 1]
             subprocess.run([ffbin("ffmpeg"), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=220:d=1.5", out], check=True)
@@ -44,7 +44,7 @@ def fake_piper(monkeypatch):
 def install_voice(voice=VOICE):
     tts.VOICES.mkdir(parents=True, exist_ok=True)
     for ext in (".onnx", ".onnx.json"):
-        (tts.VOICES / f"{voice}{ext}").write_text("x")
+        (tts.VOICES / f"{voice}{ext}").write_text("{}" if ext == ".onnx.json" else "x")
 
 
 def test_voices_list_reports_spanish_voices_and_what_is_installed(client, fake_piper):
@@ -100,6 +100,8 @@ def test_generate_creates_an_audio_asset_from_the_text(client, fake_piper):
     ({"text": "x" * 5001, "voice": VOICE}, "El texto puede tener hasta 5000 caracteres."),
     ({"text": 5, "voice": VOICE}, "Escribí el texto que querés escuchar."),
     ({"text": "Hola", "voice": "nope"}, "Esa voz no está en la lista."),
+    ({"text": "Hola", "voice": ["x"]}, "Esa voz no está en la lista."),
+    ({"text": "Hola", "voice": {"a": 1}}, "Esa voz no está en la lista."),
     ({"text": "Hola", "voice": "es_ES-davefx-medium"}, "Primero descargá esa voz."),
     ({"text": "Hola", "voice": VOICE, "speed": 3}, "La velocidad debe estar entre 0,5 y 2."),
     ({"text": "Hola", "voice": VOICE, "speed": "rápido"}, "La velocidad debe estar entre 0,5 y 2."),
@@ -109,3 +111,12 @@ def test_generate_validates_its_input(client, fake_piper, body, msg):
     r = client.post("/api/tts", json=body)
     assert r.status_code == 400 and r.get_json()["error"] == msg
     assert fake_piper == []
+
+
+def test_a_voice_with_an_empty_model_or_broken_config_is_not_installed(client, fake_piper):
+    install_voice()
+    (tts.VOICES / f"{VOICE}.onnx.json").write_text("{trunc")
+    assert client.get("/api/tts/voices").get_json()["voices"][0]["installed"] is False
+    install_voice()
+    (tts.VOICES / f"{VOICE}.onnx").write_bytes(b"")
+    assert client.get("/api/tts/voices").get_json()["voices"][0]["installed"] is False

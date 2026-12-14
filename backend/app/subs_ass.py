@@ -162,6 +162,8 @@ def _eased_events(anim, o, content, fs, sx, sy, px, py, s0, e0, opacity, style, 
             out.append("".join(chars))
         text = "\\N".join(out)
     return _dialogue(style, s0, e0, o, text)
+
+
 def _caption_events(c, cs, W, H, px, py, s0, e0):
     words = c.get("caption", {}).get("words") or []
     if not words:

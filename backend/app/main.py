@@ -396,10 +396,9 @@ def sfx_list():
 
 @app.post("/api/sfx/<name>")
 def sfx_asset(name):
-    try:
-        aid, created = sfx.ensure(name)
-    except KeyError:
+    if name not in sfx.LIBRARY:
         return err("Ese efecto no existe.", 404)
+    aid, created = sfx.ensure(name)
     return jsonify({"asset_id": aid}), 201 if created else 200
 
 

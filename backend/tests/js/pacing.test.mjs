@@ -39,3 +39,10 @@ test('out-of-range options are clamped; a clip too short gets no cuts', () => {
   assert.deepEqual(pacingPlan(clip(0, 2), { every: 3, hook: false }).cuts, []);
   assert.deepEqual(pacingPlan(clip(0, 30), { every: 'x', zoom: null }).cuts.slice(0, 2), [1.5, 4.5]);
 });
+
+test('hook still applies to a clip too short for a second cut, if at least 0.5 s remains after it', () => {
+  const plan = pacingPlan(clip(0, 3), { every: 3, zoom: 1.2, hook: true });
+  assert.deepEqual(plan.cuts, [1.5]);
+  near(plan.scales[0], 1.2); near(plan.scales[1], 1);
+  assert.deepEqual(pacingPlan(clip(0, 1.9), { every: 3, hook: true }).cuts, []);
+});

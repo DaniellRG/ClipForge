@@ -59,3 +59,12 @@ def test_unknown_effect_is_rejected(client):
     r = client.post("/api/sfx/explosion")
     assert r.status_code == 404
     assert r.get_json()["error"] == "Ese efecto no existe."
+
+
+def test_a_failure_while_registering_is_not_reported_as_an_unknown_effect(client, monkeypatch):
+    from app import ingest
+    def boom(*a, **k):
+        raise KeyError("duration_ms")
+    monkeypatch.setattr(ingest, "register_asset", boom)
+    r = client.post("/api/sfx/pop")
+    assert r.status_code == 500
