@@ -387,12 +387,36 @@ def main():
             step("typewriter text reveals letter by letter in the preview and the inspector offers 'Letra por letra'",
                  tw_partial and tw_full and "Letra por letra" in tw_opts and tw_w_part > 0 and tw_w_part == tw_w_full,
                  f"partial={tw_part_text!r}, full={bool(tw_full)}, width partial/full={tw_w_part}/{tw_w_full}, options has label={'Letra por letra' in tw_opts}")
+            # --- sound effect: one click adds the suggested effect under the animated text, as one undo step ---
+            page.evaluate("""import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.type === 'text' && c.text.anim === 'typewriter'); m.select(c.id); })""")
+            sfx_btn = page.locator("#inspector button", has_text="Agregar sonido")
+            sfx_visible = wait_for(lambda: sfx_btn.count() > 0, 5)
+            sfx_default = page.evaluate("[...document.querySelectorAll('#inspector select')].map(s => s.selectedOptions[0]?.textContent).includes('Clic')")
+            sfx_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            if sfx_visible:
+                sfx_btn.first.click()
+            sfx_js = """import('/js/store.js').then(m => { const tx = m.S.p.clips.find(c => c.type === 'text' && c.text.anim === 'typewriter');
+                const tr = m.S.p.tracks.find(t => t.kind === 'audio' && t.name === 'Efectos');
+                const a = tr && m.S.p.clips.find(c => c.track === tr.id && c.type === 'audio');
+                const asset = a && m.assetById(a.asset);
+                return a ? { start: a.start, tx: tx.start, src: asset && asset.source_url, undo: m.S.undo.length } : null; })"""
+            sfx_added = wait_for(lambda: page.evaluate(sfx_js), 15)
+            sfx_info = page.evaluate(sfx_js) or {}
+            sfx_ok = bool(sfx_added) and abs(sfx_info.get("start", -1) - sfx_info.get("tx", -2)) < 1e-6 and sfx_info.get("src") == "sfx:click" \
+                and sfx_info.get("undo") == sfx_undo_before + 1
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            # Remove the effect asset again so later library steps see only the imported video.
+            sfx_deleted = [a["id"] for a in api("/api/assets")[1] if a.get("source_type") == "sfx" and api(f"/api/assets/{a['id']}", "DELETE")[0] < 300]
+            page.evaluate("import('/js/store.js').then(m => m.loadAssets())")
+            step("animated text offers a sound effect; one click adds the suggested click at the text start as one undo step",
+                 sfx_visible and sfx_default and sfx_ok and len(sfx_deleted) == 1, f"button={bool(sfx_visible)}, default Clic={sfx_default}, added={sfx_info}, undo before={sfx_undo_before}, cleaned={sfx_deleted}")
+
             # --- transition: split a clip in two, add a fade on the second, render a preview and look at real frames ---
             tr_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
             tr_t0 = page.evaluate("""import('/js/store.js').then(m => {
                 const t0 = Math.ceil(m.duration()) + 1;
                 m.change(p => { const tr = m.addTrack('video', 'E2E transicion');
-                    p.clips.push(m.newClip('video', { asset: m.S.assets[0].id, track: tr.id, start: t0, dur: 6, in: 22 })); });
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: t0, dur: 6, in: 22 })); });
                 const c = m.S.p.clips.at(-1), rid = m.splitClip(c.id, t0 + 3);
                 m.change(p => { p.clips.find(x => x.id === rid).in = 2; });
                 const a = m.S.undo.length;

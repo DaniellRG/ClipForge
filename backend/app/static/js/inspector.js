@@ -2,7 +2,8 @@ import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canv
 import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
 import { $, h, icon, hydrate, toast, labelFor } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes } from './actions.js';
+import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect } from './actions.js';
+import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 
 const root = $('#inspector');
@@ -110,6 +111,17 @@ function transitionRows(c) {
   rows.push(h('p', { class: 'hint' }, 'El clip anterior se mantiene visible durante la transición; la duración total del video no cambia.'));
   return rows;
 }
+// "Efecto de sonido": one click adds a built-in effect where the text animation or transition starts.
+const sfxChoice = {};
+function sfxRows(c) {
+  const suggested = sfxFor(c);
+  if (!suggested) return [];
+  const pick = () => sfxChoice[c.id] || suggested;
+  return [h('div', { class: 'sec' }, h('h4', {}, 'Efecto de sonido')),
+    select('Efecto', SFX_NAMES.map(k => [k, SFX_LABELS[k]]), pick, v => { sfxChoice[c.id] = v; }),
+    h('button', { class: 'btn sm', onClick: () => addSoundEffect(c, pick()) }, 'Agregar sonido'),
+    h('p', { class: 'hint' }, 'Se agrega en la pista de audio “Efectos”, al inicio del clip. Los sonidos se generan en tu PC.')];
+}
 function tabVideo(c) {
   const a = assetById(c.asset), box = h('div', {});
   box.append(chips([['fill', 'Llenar'], ['fit', 'Ajustar']], c.fit, v => { change(() => { c.fit = v; }); }),
@@ -132,7 +144,7 @@ function tabVideo(c) {
       slider('Suavidad del borde', 0, .5, .005, () => c.chroma?.blend ?? .08, v => chromaSet('blend', v), v => v.toFixed(2)),
       h('p', { class: 'hint' }, 'El verde se vuelve transparente y deja ver las pistas inferiores. Ajusta la tolerancia para limpiar el fondo y la suavidad para los bordes.'));
   }
-  box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), ...fadeRows(c), ...transitionRows(c),
+  box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), ...fadeRows(c), ...transitionRows(c), ...sfxRows(c),
     h('button', { class: 'btn sm mt', onClick: () => change(() => { Object.assign(c, { x: .5, y: .5, scale: 1, rot: 0, opacity: 1, crop: null, keys: null, frame: null, sx: 1, sy: 1, fadeIn: 0, fadeOut: 0 }); }) }, 'Restablecer transformación'));
   return box;
 }
@@ -184,7 +196,7 @@ function tabText(c) {
     color('Color', () => t.color, v => set('color', v)), toggle('Negrita', () => t.bold !== false, v => set('bold', v)), toggle('Cursiva', () => !!t.italic, v => set('italic', v)), toggle('MAYÚSCULAS', () => !!t.upper, v => set('upper', v)),
     color('Contorno', () => t.stroke || '#000000', v => set('stroke', v)), slider('Grosor', 0, .25, .005, () => t.strokeW || 0, v => set('strokeW', v)),
     color('Fondo', () => t.bg || '#000000', v => set('bg', v)), slider('Op. fondo', 0, 1, .01, () => t.bgOpacity || 0, v => set('bgOpacity', v), pct),
-    slider('Sombra', 0, .15, .005, () => t.shadow || 0, v => set('shadow', v)), select('Animación', [['none', 'Ninguna'], ['pop', 'Pop'], ['fade', 'Aparecer'], ['bounce', 'Rebote'], ['slide', 'Subir'], ['zoom', 'Zoom'], ['blur', 'Desenfoque'], ['typewriter', 'Letra por letra']], () => t.anim || 'none', v => set('anim', v)));
+    slider('Sombra', 0, .15, .005, () => t.shadow || 0, v => set('shadow', v)), select('Animación', [['none', 'Ninguna'], ['pop', 'Pop'], ['fade', 'Aparecer'], ['bounce', 'Rebote'], ['slide', 'Subir'], ['zoom', 'Zoom'], ['blur', 'Desenfoque'], ['typewriter', 'Letra por letra']], () => t.anim || 'none', v => set('anim', v)), ...sfxRows(c));
 }
 function tabCaption(c) {
   const ta = h('textarea', { onChange: e => {

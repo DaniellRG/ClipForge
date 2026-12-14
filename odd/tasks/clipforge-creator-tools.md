@@ -37,8 +37,8 @@ Acceptance:
 - Editor preview shows the transition; the inspector offers it on the incoming clip, plus “Aplicar a todos los cortes” for the clip's track; one undo step per action; invalid types/durations are rejected or clamped by the renderer.
 - Tests: pure transition math in Node, FFmpeg filter-graph assertions in pytest, a real-render E2E check of a frame in the middle of a transition.
 
-### S7 — Sound effects on animations (planned)
-From the review table (L2): “Efecto de sonido en cada animación | ❌ No | ✅ Medio: biblioteca de sonidos libres (CC0)”. Plan: a small built-in library generated locally with FFmpeg synthesis (whoosh, pop, click, swoosh, ding) so there is no licensing or download; add one to a text or transition with one click. Spec details fixed at T7 start.
+### S7 — Sound effects on animations
+From the review table (L2): “Efecto de sonido en cada animación | ❌ No | ✅ Medio: biblioteca de sonidos libres (CC0)”. Fixed at T7 start: a built-in library of five effects (whoosh, pop, click, swoosh, ding) synthesized locally with FFmpeg on first use (no download, no licence), registered once as an audio asset (`source_type='sfx'`) and reused; recreated if deleted. A text with an animation or a video/image clip with an entrance transition shows “Efecto de sonido” in the inspector with a suggestion (pop for texts, click for typewriter, whoosh for transitions); “Agregar sonido” places it on the audio track “Efectos” at the clip start as one undo step. Unknown effect → 404 “Ese efecto no existe.”
 
 ### S8 — Auto-pacing (planned)
 From the review table (L2): “Reglas de ritmo: cortes o zoom cada X segundos, gancho al inicio | ❌ No | ✅ Medio: "auto-ritmo" con zoom tipo punch-in”. Spec details fixed at T8 start.
@@ -52,7 +52,7 @@ From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: P
 - T3 — S3 — inline — verified: `test_preview.py` (13 tests, RED → GREEN), E2E step "15 s preview renders from the playhead, stays out of the exports list and is deleted on close" (real FFmpeg render, 15.0 s; 28/28); 123 pytest, 45 Node. Risk: item 3 (shared `render_project` gained the optional output window; full export unchanged and covered by the E2E export step) + item 2 (new file-serving route, token allow-list) → feature-end independent verifier.
 - T5 — S5 — delegated writer A (worktree; trigger: parallel independent unit + long-session context backstop) — done, `8e81804` (merged). RED: pytest 11 fail / Node ERR_MODULE_NOT_FOUND → GREEN: pytest 146, Node 53, E2E 29/29 (worktree). Known gap: typewriter preview shows the revealed prefix (centred text may shift) while export keeps layout via alpha; slide export is piecewise linear.
 - T6 — S6 — delegated writer B (worktree; same trigger) — done, `d0db772` merged in `d9aa7f2`. Snapshot of the no-transition filter graph taken before the change (unchanged after); pytest RED 9 fail on the old renderer → GREEN; seam check on merged code: pytest 163, Node 60, E2E 31/31.
-- T7 — S7 — pending.
+- T7 — S7 — inline (no writer reason: one unit, ~250 lines) — done. RED: pytest 9 fail, Node ERR_MODULE_NOT_FOUND → GREEN: pytest 172, Node 63, E2E 32/32.
 - T8 — S8 — pending.
 - T9 — S9 — pending (ask before adding the TTS dependency).
 - T4 — S1–S3 — close — verified: feature-end independent verifier (no blocker; caption-style validation identical to baseline on 30 000 fuzzed bodies; normal export command unchanged); 2 should-fix + retake false positives + overlap + fps fixed with tests (L6); 134 pytest, 47 Node, 28/28 E2E; verifier scratch removed.
@@ -82,3 +82,7 @@ After the creator-tools report (“¿Sigo con esas, empezando por textos animado
 ### L-T5T6 — 2026-12-14 merge of the parallel writers
 Both worktree branches merged into `feat/creator-tools` (conflicts only in import lines of `preview.js` and adjacent E2E steps; kept both). Parent fix on merge: the typewriter preview kept only the revealed prefix, so centred text shifted while typing; unrevealed characters now stay in the layout as an invisible span (matches the export, which reveals with alpha). E2E asserts equal width partial vs full (195/195); its RED on the old preview was not run. Writer B also made `splitClip` drop `transIn` from the right half (a cut inside one clip must not clone the transition) and added `backend/tests/snapshots/` outside its declared surface (test-only snapshot; accepted). Known limits: black dip goes to the project background colour; transition preview rendering checked only for JS errors, export frames checked for a real blend. Risk: none — the no-transition render arguments are pinned by the snapshot test. Worktrees, branches and writer scratch removed.
 
+
+
+### L-T7 — 2026-12-14 sound effects
+`sfx.py` synthesizes with lavfi (`anoisesrc` + filters for whoosh/swoosh, `aevalsrc` for pop/click/ding) into IMPORTS and registers through `ingest.register_asset` under a lock (no duplicates on double click). Tests check each effect is a short, audible (peak > 3000) 48 kHz WAV asset. The new library asset exposed two E2E steps that assumed the first library asset is the video (`S.assets[0]`, `.card.first`); the transition step now picks a video asset and the SFX step deletes the asset it created. Risk: none.

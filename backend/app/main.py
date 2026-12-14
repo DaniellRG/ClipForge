@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
 
-from . import ai, faces, ingest, media, projects
+from . import ai, faces, ingest, media, projects, sfx
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -387,6 +387,20 @@ def relink_asset(aid):
     # The uploaded replacement is removed if the job fails or is cancelled before adopting it.
     return jsonify({"job_id": start_job("relink", lambda upd: ingest.relink_asset(aid, dest, upd),
                                         cleanup=lambda: _discard_unregistered_upload(dest))})
+
+
+@app.get("/api/sfx")
+def sfx_list():
+    return jsonify(sfx.listing())
+
+
+@app.post("/api/sfx/<name>")
+def sfx_asset(name):
+    try:
+        aid, created = sfx.ensure(name)
+    except KeyError:
+        return err("Ese efecto no existe.", 404)
+    return jsonify({"asset_id": aid}), 201 if created else 200
 
 
 @app.post("/api/assets/import-path")

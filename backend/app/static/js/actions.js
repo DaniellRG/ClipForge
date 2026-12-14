@@ -4,6 +4,7 @@ import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmB
 import { findRetakes, takeCuts } from './retakes.js';
 import { silenceCuts, totalCut } from './silence.js';
 import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js';
+import { SFX_LABELS } from './sfx.js';
 import { cropDialog } from './dialogs.js';
 
 // ---------- importar ----------
@@ -332,4 +333,22 @@ export function pickCutList() {
   const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.csv,.edl,.txt' });
   input.addEventListener('change', () => importCutList(input.files[0]));
   input.click();
+}
+
+// ---------- sound effects ----------
+// Adds a built-in effect on the "Efectos" audio track at the clip's start, as one undo step.
+export async function addSoundEffect(clip, name) {
+  try {
+    const { asset_id } = await api(`/api/sfx/${encodeURIComponent(name)}`, { method: 'POST' });
+    if (!assetById(asset_id)) await loadAssets();
+    const asset = assetById(asset_id);
+    if (!asset) throw new Error('No encontré el efecto en la biblioteca.');
+    let id;
+    change(p => { id = placeAssetClip(p, asset, { t: clip.start, trackId: ensureTrack('audio', 'Efectos').id }).id; });
+    toast(`Efecto «${SFX_LABELS[name] || name}» agregado`);
+    return id;
+  } catch (e) {
+    toast(e.message, 'err');
+    return null;
+  }
 }
