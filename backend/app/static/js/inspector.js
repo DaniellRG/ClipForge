@@ -1,7 +1,7 @@
 import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow } from './store.js';
 import { $, h, icon, hydrate, toast, labelFor } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, clearReframe, autoCaptions, removeSilences } from './actions.js';
+import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes } from './actions.js';
 import { api } from './api.js';
 
 const root = $('#inspector');
@@ -152,7 +152,8 @@ function tabAudio(c) {
     toggle('Silenciar este clip', () => !!c.mute, v => apply(k => { k.mute = v; })),
     ...(c.type === 'audio' ? [...fadeRows(c), toggle('Bajar durante la voz', () => !!c.duck, v => apply(k => { k.duck = v; }))] : []),
     h('p', { class: 'hint' }, 'Arrastrá los puntos de la línea de volumen para automatizarlo. En la exportación, “Bajar durante la voz” usa el audio de los otros clips como referencia. Máximo en vista previa: 100%.'),
-    c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeSilences(c) }, icon('sparkle'), 'Quitar silencios') : null);
+    c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeSilences(c) }, icon('sparkle'), 'Quitar silencios') : null,
+    c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeRetakes(c) }, icon('scissors'), 'Quitar tomas repetidas') : null);
 }
 function tabText(c) {
   const t = c.text, set = (k, v) => apply(x => { x.text[k] = v; });

@@ -5,7 +5,7 @@ import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
 import { LOOKS, captionControls } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks } from './dialogs.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList } from './actions.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes } from './actions.js';
 
 const root = $('#library');
 export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Efectos', 'fx'], ['tpl', 'Plantillas', 'layers']];
@@ -183,7 +183,7 @@ async function pAI() {
       sel([['fill', 'Centrado'], ['follow', 'Seguir persona'], ['blur', 'Fondo desenfocado']], aiState.layout, v => aiState.layout = v)),
     h('div', { class: 'row' }, sel(captionOptions, aiState.style, v => { aiState.style = v; deleteStyle.disabled = !v.startsWith('saved:'); }), deleteStyle), expBtn);
   wrap.append(sec('Herramientas sobre el clip seleccionado',
-    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'),
+    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'), h('button', { class: 'btn sm', onClick: () => removeRetakes() }, 'Quitar tomas repetidas'),
       h('button', { class: 'btn sm', onClick: () => reframe('follow') }, 'Reencuadre: seguir a quien habla'), h('button', { class: 'btn sm', onClick: () => reframe('person') }, 'Reencuadre: persona fija'),
       h('button', { class: 'btn sm', onClick: () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); } }, 'Ideas de gancho'))));
   load(false).catch(e => toast(e.message, 'err'));

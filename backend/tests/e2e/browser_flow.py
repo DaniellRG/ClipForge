@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -234,6 +235,31 @@ def main():
                  found and marks == 1 and 1.4 < removed < 2.0 and abs(dur_undo - dur_before) < 0.01
                  and page.locator(".sil-mark").count() == 0,
                  f"ranges found={bool(found)}, marks={marks}, removed {removed:.2f} s, after undo {dur_undo:.2f}/{dur_before:.2f}")
+
+            # --- repeated takes: transcript fixture with two retakes, keep one, one undo step ---
+            with sqlite3.connect(storage / "db" / "app.db") as con:
+                con.executemany("INSERT INTO segments(asset_id,start_ms,end_ms,text,confidence) VALUES(?,?,?,?,1)",
+                                [(asset["id"], s0, e0, t) for s0, e0, t in [
+                                    (2000, 3000, "Hola, soy"), (3500, 6000, "Hola, soy Daniel y hoy te muestro algo"),
+                                    (15000, 17000, "Primero abrí la carpeta"), (18000, 19500, "te cuento un truco"),
+                                    (20000, 22000, "te cuento un truco muy bueno")]])
+                con.execute("UPDATE assets SET transcribed=1 WHERE id=?", (asset["id"],))
+            page.evaluate("import('/js/store.js').then(m => m.loadAssets())")
+            dur_before = page.evaluate(dur_js)
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
+            page.evaluate("import('/js/actions.js').then(m => m.removeRetakes())")
+            takes_dlg = page.locator(".modal", has_text="Quitar tomas repetidas")
+            take_boxes = takes_dlg.get_by_role("checkbox")
+            two_takes = wait_for(lambda: take_boxes.count() == 2, 10)
+            if two_takes:
+                take_boxes.nth(1).uncheck()
+            take_marks = page.locator(".sil-mark").count()
+            takes_dlg.get_by_role("button", name="Quitar las tomas marcadas").click()
+            removed_take = dur_before - page.evaluate(dur_js)
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            step("repeated takes are listed with the kept phrase and only the checked ones are cut in one undo step",
+                 two_takes and take_marks == 1 and abs(removed_take - 1.5) < 0.05 and abs(page.evaluate(dur_js) - dur_before) < 0.01,
+                 f"takes listed={bool(two_takes)}, marks={take_marks}, removed {removed_take:.2f} s")
 
             # --- scene detection: threshold, minimum distance, split only the checked cuts ---
             clips_js = "import('/js/store.js').then(m => m.S.p.clips.length)"

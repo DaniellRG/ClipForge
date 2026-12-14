@@ -1,6 +1,7 @@
 import { S, emit, change, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
 import { api, runJob } from './api.js';
-import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp } from './util.js';
+import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
+import { findRetakes, takeCuts } from './retakes.js';
 import { silenceCuts, totalCut } from './silence.js';
 import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js';
 import { cropDialog } from './dialogs.js';
@@ -156,6 +157,51 @@ export function removeSilences(clip) {
       summary, list),
     actions: [{ label: 'Cancelar' }, { label: 'Quitar los tramos marcados', primary: true, onClick: apply }],
     onClose: () => { S.silenceMarks = null; emit('marks'); } });
+}
+
+// ---------- IA: quitar tomas repetidas ----------
+// Finds phrases said again shortly after (keeps the last take), lets the user review them, applies in one undo step.
+export async function removeRetakes(clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  let a = assetById(clip.asset); if (!a) return toast('El medio de ese clip ya no está en la biblioteca.', 'err'); if (!a.has_audio) return toast('Ese video no tiene audio.');
+  if (!a.transcribed) {
+    if (!await confirmBox('Transcribir primero', 'Para encontrar tomas repetidas necesito la transcripción de este video. ¿La hago ahora?', 'Transcribir')) return;
+    if (!await ensureTranscribed(a)) return;
+    a = assetById(clip.asset) || a;
+  }
+  let segs;
+  try { segs = await api(`/api/assets/${a.id}/transcript`); } catch (e) { return toast(e.message, 'err'); }
+  const clipId = clip.id, current = () => clipById(clipId);
+  const takes = findRetakes(segs).filter(t => takeCuts(clip, [t]).length).map(t => ({ ...t, on: true }));
+  if (!takes.length) return toast('No encontré tomas repetidas en este clip.');
+  const list = h('div', { class: 'list sil-list' }), summary = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const draw = () => {
+    const c = current();
+    const picked = c ? takeCuts(c, takes.filter(t => t.on)) : [];
+    S.silenceMarks = picked; emit('marks');
+    summary.textContent = `${takes.filter(t => t.on).length} de ${takes.length} tomas marcadas · se quitan ${totalCut(picked).toFixed(1)} s. Se conserva siempre la última toma.`;
+    list.replaceChildren(...takes.map((t, i) => {
+      const box = h('input', { type: 'checkbox', checked: t.on, onChange: () => { t.on = box.checked; draw(); } });
+      const cut = c && takeCuts(c, [t])[0];
+      return h('div', { class: 'it' }, labelFor(`Toma ${i + 1} (${fmtDur(t.start)}): “${t.text.trim()}” → queda “${t.keptText.trim()}”`, box), box,
+        cut ? h('button', { class: 'btn sm', title: 'Escuchar esta toma', onClick: () => import('./preview.js').then(p => { p.seek(Math.max(0, cut[0] - .3)); p.play(); }) }, 'Escuchar') : null);
+    }));
+    hydrate(list);
+  };
+  const apply = () => {
+    const c = current();
+    if (!c) { toast('El clip ya no está en la línea de tiempo.', 'err'); return false; }
+    const cuts = takeCuts(c, takes.filter(t => t.on));
+    if (!cuts.length) { toast('No hay tomas marcadas para quitar.'); return false; }
+    change(() => { for (const [a0, b0] of cuts.slice().sort((x, y) => y[0] - x[0])) cutRange(a0, b0, { quiet: true }); });
+    toast(`Quité ${cuts.length} toma${cuts.length === 1 ? '' : 's'} repetida${cuts.length === 1 ? '' : 's'} (${totalCut(cuts).toFixed(1)} s).`, 'ok');
+  };
+  modal({ title: 'Quitar tomas repetidas', wide: true,
+    body: h('div', {}, h('p', { class: 'hint' }, 'Estas frases se repiten poco después. Destildá las que quieras conservar.'), summary, list),
+    actions: [{ label: 'Cancelar' }, { label: 'Quitar las tomas marcadas', primary: true, onClick: apply }],
+    onClose: () => { S.silenceMarks = null; emit('marks'); } });
+  draw();
 }
 
 // ---------- IA: reencuadre automático ----------

@@ -117,7 +117,7 @@ export function renderTimeline() {
     const sub = step >= 10 ? 5 : step >= 2 ? 4 : 2;
     for (let k = 1; k < sub; k++) rb.append(h('div', { class: 'tick minor', style: { left: (t + step * k / sub) * pps + 'px' } }));
   }
-  for (const [a, b] of S.silenceMarks || []) rb.append(h('div', { class: 'sil-mark', title: 'Silencio a quitar', style: { left: a * pps + 'px', width: Math.max(2, (b - a) * pps) + 'px' } }));
+  for (const [a, b] of S.silenceMarks || []) rb.append(h('div', { class: 'sil-mark', title: 'Tramo a quitar', style: { left: a * pps + 'px', width: Math.max(2, (b - a) * pps) + 'px' } }));
   rb.append(h('div', { class: 'rph' }));
   rb.addEventListener('pointerdown', e => {
     e.preventDefault();
