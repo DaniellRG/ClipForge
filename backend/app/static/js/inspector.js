@@ -162,7 +162,7 @@ function tabText(c) {
     color('Color', () => t.color, v => set('color', v)), toggle('Negrita', () => t.bold !== false, v => set('bold', v)), toggle('Cursiva', () => !!t.italic, v => set('italic', v)), toggle('MAYÚSCULAS', () => !!t.upper, v => set('upper', v)),
     color('Contorno', () => t.stroke || '#000000', v => set('stroke', v)), slider('Grosor', 0, .25, .005, () => t.strokeW || 0, v => set('strokeW', v)),
     color('Fondo', () => t.bg || '#000000', v => set('bg', v)), slider('Op. fondo', 0, 1, .01, () => t.bgOpacity || 0, v => set('bgOpacity', v), pct),
-    slider('Sombra', 0, .15, .005, () => t.shadow || 0, v => set('shadow', v)), select('Animación', [['none', 'Ninguna'], ['pop', 'Pop'], ['fade', 'Aparecer']], () => t.anim || 'none', v => set('anim', v)));
+    slider('Sombra', 0, .15, .005, () => t.shadow || 0, v => set('shadow', v)), select('Animación', [['none', 'Ninguna'], ['pop', 'Pop'], ['fade', 'Aparecer'], ['bounce', 'Rebote'], ['slide', 'Subir'], ['zoom', 'Zoom'], ['blur', 'Desenfoque'], ['typewriter', 'Letra por letra']], () => t.anim || 'none', v => set('anim', v)));
 }
 function tabCaption(c) {
   const ta = h('textarea', { onChange: e => {

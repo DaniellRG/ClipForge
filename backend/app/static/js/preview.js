@@ -1,5 +1,6 @@
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
 import { $, clamp, h, toast } from './util.js';
+import { textAnimState, revealText } from './textanim.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -223,7 +224,7 @@ function updateShape(n, c, tr, t, active, z) {
 function updateText(n, c, tr, t, active, z) {
   const el = n.el, tx = c.text || {};
   const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (c.x * SW) + 'px', top: (c.y * SH) + 'px', maxWidth: (SW * .88) + 'px' };
-  let scale = 1, op = c.opacity ?? 1;
+  let scale = 1, op = c.opacity ?? 1, dyPx = 0, blurPx = 0;
   if (c.type === 'text') {
     const fs = SH * (tx.size ?? .05) * (c.scale || 1);
     Object.assign(el.style, base, {
@@ -233,9 +234,10 @@ function updateText(n, c, tr, t, active, z) {
       background: tx.bgOpacity > .01 ? rgba(tx.bg, tx.bgOpacity) : 'transparent', padding: tx.bgOpacity > .01 ? '.1em .28em' : '0', borderRadius: tx.bgOpacity > .01 ? '.12em' : '0',
       textShadow: tx.shadow ? `0 ${(fs * tx.shadow).toFixed(1)}px ${(fs * tx.shadow * 1.6).toFixed(1)}px rgba(0,0,0,.7)` : 'none',
     });
-    if (el.textContent !== (tx.content || '')) el.textContent = tx.content || '';
-    if (tx.anim === 'pop') scale = .7 + .3 * clamp((t - c.start) / .16, 0, 1);
-    if (tx.anim === 'fade') op *= clamp(Math.min((t - c.start) / .25, (endOf(c) - t) / .25), 0, 1);
+    const st = textAnimState(tx.anim, t - c.start, endOf(c) - t, tx.content);
+    const shown = st.visibleChars == null ? (tx.content || '') : revealText(tx.content, st.visibleChars);
+    if (el.textContent !== shown) el.textContent = shown;
+    scale = st.scale; op *= st.opacity; dyPx = st.dy * fs; blurPx = st.blur * fs;
   } else {
     const cs = { ...(S.p.captionStyle || {}), ...(c.style || {}) };
     const fs = SH * (cs.size ?? .045) * (c.scale || 1);
@@ -262,7 +264,8 @@ function updateText(n, c, tr, t, active, z) {
     if (cs.anim && rel < .12) scale = .85 + .15 * clamp(rel / .11, 0, 1);
   }
   el.style.opacity = op;
-  el.style.transform = `translate(-50%,-50%) rotate(${c.rot || 0}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
+  el.style.filter = blurPx > .05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+  el.style.transform = `translate(-50%,-50%) translateY(${dyPx.toFixed(1)}px) rotate(${c.rot || 0}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
 }
 
 // ---------- render ----------

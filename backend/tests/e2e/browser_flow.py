@@ -369,6 +369,22 @@ def main():
                  pv_ready and pv_dur and abs(pv_dur - 15) < 0.6 and exports_mid == exports_before and gone,
                  f"video={bool(pv_ready)}, duration={pv_dur}, exports {exports_before}->{exports_mid}, deleted on close={bool(gone)}")
 
+            # --- typewriter text: preview reveals characters progressively; inspector offers the option ---
+            page.evaluate("""import('/js/store.js').then(m => { const tr = m.ensureTrack('text', 'Texto');
+                const c = m.newClip('text', { start: 0, dur: 4, track: tr.id, text: { content: 'ABCDEFGHIJ', anim: 'typewriter', size: .06 } });
+                m.addClip(c); m.select(c.id); })""")
+            tw_start = page.evaluate("import('/js/store.js').then(m => m.S.p.clips.find(c => c.type === 'text' && c.text.anim === 'typewriter').start)")
+            page.evaluate(f"import('/js/preview.js').then(m => m.seek({tw_start + 0.12}))")
+            tw_js = "[...document.querySelectorAll('.txt')].map(e => e.textContent).find(s => s && 'ABCDEFGHIJ'.startsWith(s)) || ''"
+            tw_partial = wait_for(lambda: 0 < len(page.evaluate(tw_js)) < 10, 5)
+            tw_part_text = page.evaluate(tw_js)
+            page.evaluate(f"import('/js/preview.js').then(m => m.seek({tw_start + 2}))")
+            tw_full = wait_for(lambda: page.evaluate(tw_js) == "ABCDEFGHIJ", 5)
+            tw_opts = page.evaluate("[...document.querySelectorAll('select option')].map(o => o.textContent)")
+            step("typewriter text reveals letter by letter in the preview and the inspector offers 'Letra por letra'",
+                 tw_partial and tw_full and "Letra por letra" in tw_opts,
+                 f"partial={tw_part_text!r}, full={bool(tw_full)}, options has label={'Letra por letra' in tw_opts}")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

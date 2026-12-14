@@ -214,7 +214,7 @@ def _clean_text_style(text):
         elif key in ("bold", "italic", "upper"):
             clean[key] = bool(value)
         elif key == "anim":
-            if value not in ("none", "pop", "fade"):
+            if value not in ("none", "pop", "fade", "bounce", "slide", "zoom", "blur", "typewriter"):
                 return None, "La animación del texto no es válida."
             clean[key] = value
         elif key == "font":

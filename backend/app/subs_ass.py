@@ -73,7 +73,7 @@ def _text_event(c, W, H, px, py, s0, e0):
     outline = max(0, round(fs * float(t.get("strokeW", 0))))
     box = float(t.get("bgOpacity", 0)) > 0.01
     style = "B" if box else "N"
-    o = [f"\\an5\\pos({px},{py})", f"\\fn{t.get('font') or 'Arial'}", f"\\fs{fs}", f"\\1c{_c(t.get('color'))}",
+    o = ["\\an5", f"\\pos({px},{py})", f"\\fn{t.get('font') or 'Arial'}", f"\\fs{fs}", f"\\1c{_c(t.get('color'))}",
          f"\\b{1 if t.get('bold', True) else 0}", f"\\i{1 if t.get('italic') else 0}"]
     if box:
         pad = max(2, int(fs * .22))
@@ -92,10 +92,76 @@ def _text_event(c, W, H, px, py, s0, e0):
         o.append(f"\\fscx{round(sx * .7)}\\fscy{round(sy * .7)}\\t(0,160,\\fscx{sx}\\fscy{sy})")
     elif anim == "fade":
         o.append("\\fad(250,250)")
+    elif anim in _EASED:
+        return _eased_events(anim, o, content, fs, sx, sy, px, py, s0, e0, c.get("opacity", 1), style, box, t)
     text = "\\N".join(_esc(line) for line in content.split("\n"))
+    return _dialogue(style, s0, e0, o, text)
+
+
+def _dialogue(style, s0, e0, o, text):
     return f"Dialogue: 1,{_t(s0)},{_t(e0)},{style},,0,0,0,,{{{''.join(o)}}}{text}"
 
 
+# Entrance animations. Timings and curves mirror static/js/textanim.js (keep both in sync).
+_EASED = ("bounce", "slide", "zoom", "blur", "typewriter")
+_ENTRANCE_MS = 400
+_ACCEL = 0.4          # ease-out exponent (p ** 0.4)
+_SLIDE_EM, _ZOOM_FROM, _BLUR_EM = 0.6, 2, 0.12
+_BOUNCE_FROM, _BOUNCE_PEAK, _BOUNCE_T1 = 0.5, 1.12, 240
+_CHAR_STEP, _TYPE_CAP = 0.05, 1.5
+_SLIDE_SEGMENTS = 4
+
+
+def _alpha(opacity, factor):
+    return f"\\alpha&H{int(round((1 - opacity * factor) * 255)):02X}&"
+
+
+def _eased_events(anim, o, content, fs, sx, sy, px, py, s0, e0, opacity, style, box, t):
+    opacity = opacity if opacity < 0.99 else 1
+    if anim == "bounce":
+        pk, fr = _BOUNCE_PEAK, _BOUNCE_FROM
+        o += [f"\\fscx{round(sx * fr)}\\fscy{round(sy * fr)}",
+              f"\\t(0,{_BOUNCE_T1},{_ACCEL},\\fscx{round(sx * pk)}\\fscy{round(sy * pk)})",
+              f"\\t({_BOUNCE_T1},{_ENTRANCE_MS},{_ACCEL},\\fscx{sx}\\fscy{sy})"]
+    elif anim == "zoom":
+        o += [f"\\fscx{round(sx * _ZOOM_FROM)}\\fscy{round(sy * _ZOOM_FROM)}{_alpha(opacity, 0)}",
+              f"\\t(0,{_ENTRANCE_MS},{_ACCEL},\\fscx{sx}\\fscy{sy}{_alpha(opacity, 1)})"]
+    elif anim == "blur":
+        o += [f"\\blur{max(1, round(fs * _BLUR_EM))}{_alpha(opacity, 0)}",
+              f"\\t(0,{_ENTRANCE_MS},{_ACCEL},\\blur0{_alpha(opacity, 1)})"]
+    text = "\\N".join(_esc(line) for line in content.split("\n"))
+    if anim == "slide":
+        pos = o.pop(1)
+        n = _SLIDE_SEGMENTS
+        seg_ms = _ENTRANCE_MS // n
+        events = []
+        for k in range(n):
+            a, b = s0 + k * seg_ms / 1000, min(s0 + (k + 1) * seg_ms / 1000, e0)
+            if a >= e0:
+                break
+            f0, f1 = (k / n) ** _ACCEL, ((k + 1) / n) ** _ACCEL
+            y0, y1 = py + round(fs * _SLIDE_EM * (1 - f0)), py + round(fs * _SLIDE_EM * (1 - f1))
+            seg = o + [f"\\move({px},{y0},{px},{y1},0,{seg_ms})", _alpha(opacity, f0),
+                       f"\\t(0,{seg_ms},{_alpha(opacity, f1)})"]
+            events.append(_dialogue(style, a, b, seg, text))
+        if s0 + _ENTRANCE_MS / 1000 < e0:
+            events.append(_dialogue(style, s0 + _ENTRANCE_MS / 1000, e0, o + [pos], text))
+        return "\n".join(events)
+    if anim == "typewriter":
+        lines = content.split("\n")
+        n = sum(len(line) for line in lines)
+        step = min(_CHAR_STEP, min(_TYPE_CAP, (e0 - s0) / 2) / n) if n else _CHAR_STEP
+        shown = _alpha(opacity, 1) + (f"\\3a&H{int((1 - float(t['bgOpacity'])) * 255):02X}&" if box and opacity == 1 else "")
+        i, out = 0, []
+        for line in lines:
+            chars = []
+            for ch in line:
+                ms = int(round(i * step * 1000))
+                chars.append(f"{{\\alpha&HFF&\\t({ms},{ms + 1},{shown})}}{_esc(ch)}")
+                i += 1
+            out.append("".join(chars))
+        text = "\\N".join(out)
+    return _dialogue(style, s0, e0, o, text)
 def _caption_events(c, cs, W, H, px, py, s0, e0):
     words = c.get("caption", {}).get("words") or []
     if not words:
