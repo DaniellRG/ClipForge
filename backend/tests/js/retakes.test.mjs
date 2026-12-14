@@ -39,3 +39,13 @@ test('take cuts map to timeline time inside the clip, with speed', () => {
   assert.deepEqual(near(takeCuts({ start: 10, dur: 10, in: 1 }, takes)), [[11, 13]]);
   assert.deepEqual(near(takeCuts({ start: 0, dur: 5, in: 0, speed: 2 }, takes)), [[1, 2]]);
 });
+
+// Verifier findings (L6).
+test('phrases that only share a common two-word opening are not takes', () => {
+  assert.deepEqual(findRetakes([seg(0, 2, 'Vamos a ver'), seg(2.5, 5, 'Vamos a hacer el primer paso')]), []);
+  assert.deepEqual(findRetakes([seg(0, 2, 'Y luego pasamos'), seg(5, 8, 'Y luego vamos al final')]), []);
+});
+
+test('an overlapping next segment does not leave the end of the discarded take', () => {
+  assert.deepEqual(spans(findRetakes([seg(0, 5, 'hola soy daniel'), seg(2, 4, 'otra cosa'), seg(6, 8, 'hola soy daniel')])), [[0, 5]]);
+});

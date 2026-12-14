@@ -80,3 +80,17 @@ def test_window_trims_the_output_and_sets_progress_length():
     assert timeline_render.window_args(None, 40) == ([], 40)
     assert timeline_render.window_args([30, 15], 40) == (["-ss", "30.000", "-t", "10.000"], 10)
     assert timeline_render.window_args([0, 15], 40) == (["-ss", "0.000", "-t", "15.000"], 15)
+
+
+@pytest.mark.parametrize("clips", ["abc", [1], {"a": 1}, [{"start": "x", "dur": 3}], [{"start": None, "dur": 3}]])
+def test_malformed_clips_are_rejected_not_a_server_error(client, pid, clips):
+    r = client.post(f"/api/projects/{pid}/preview", json={"data": {**PROJECT, "clips": clips}})
+    assert r.status_code == 400
+    assert r.get_json()["error"] == "La línea de tiempo no es válida."
+
+
+@pytest.mark.parametrize("fps", ["abc", "1e9", 0, 500, True])
+def test_preview_fps_is_validated(client, pid, fps):
+    r = client.post(f"/api/projects/{pid}/preview", json={"data": PROJECT, "fps": fps})
+    assert r.status_code == 400
+    assert r.get_json()["error"] == "Los fotogramas deben estar entre 1 y 120."

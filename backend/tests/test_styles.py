@@ -66,3 +66,8 @@ def test_caption_style_endpoint_keeps_its_validation(client):
     r = client.post("/api/caption-styles", json={"name": "K", "style": {"base": "red"}})
     assert r.status_code == 400 and r.get_json()["error"] == "El color base no es válido."
     assert client.post("/api/caption-styles", json={"name": "K", "style": {"base": "#FFFFFF", "size": 9}}).status_code == 200
+
+
+def test_non_text_format_is_rejected_not_a_server_error(client):
+    r = client.post("/api/styles", json={"name": "a", "data": {"aspect": ["9:16"]}})
+    assert r.status_code == 400 and r.get_json()["error"] == "El formato no es válido."

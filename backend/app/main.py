@@ -239,7 +239,7 @@ def _style_payload(body):
         return None, "El estilo contiene opciones no compatibles."
     clean = {}
     if "aspect" in data:
-        if data["aspect"] not in ASPECTS:
+        if not isinstance(data["aspect"], str) or data["aspect"] not in ASPECTS:
             return None, "El formato no es válido."
         clean["aspect"] = data["aspect"]
     if "captionStyle" in data:
@@ -1174,10 +1174,25 @@ def export_preview(pid):
     seconds = request_number(b.get("seconds", 15), "La duración")
     if not 1 <= seconds <= 30:
         return err("La vista previa debe durar entre 1 y 30 segundos.")
-    end = max(float(c.get("start", 0)) + float(c.get("dur", 0)) for c in clips)
+    try:
+        if not isinstance(clips, list) or not all(isinstance(c, dict) for c in clips):
+            raise TypeError
+        end = max(float(c.get("start", 0)) + float(c.get("dur", 0)) for c in clips)
+        if not math.isfinite(end):
+            raise ValueError
+    except (TypeError, ValueError):
+        return err("La línea de tiempo no es válida.")
+    fps = b.get("fps") if b.get("fps") is not None else (proj.get("fps") or 30)
+    try:
+        fps = request_number(fps, "fps")
+    except InvalidRequest:
+        fps = 0
+    if fps != int(fps) or not 1 <= fps <= 120:
+        return err("Los fotogramas deben estar entre 1 y 120.")
     if start >= end:
         return err("El inicio está después del final del video.")
-    opts = {"resolution": "480", "fps": b.get("fps") or proj.get("fps") or 30, "quality": "ligera",
+    _prune_previews()
+    opts = {"resolution": "480", "fps": int(fps), "quality": "ligera",
             "window": [start, min(seconds, end - start)]}
     token = uuid.uuid4().hex
 
