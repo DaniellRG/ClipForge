@@ -357,7 +357,8 @@ def main():
             page.evaluate("import('/js/preview.js').then(m => m.seek(30))")
             page.evaluate("import('/js/dialogs.js').then(m => m.openExport())")
             exp_dlg = page.locator(".modal", has_text="Exportar video")
-            exp_dlg.get_by_role("button", name="Vista previa (15 s desde el cursor)").click()
+            # The preview starts by itself when the dialog opens: no button to press.
+            pv_no_button = exp_dlg.get_by_role("button", name="Vista previa (15 s desde el cursor)").count() == 0
             pv_video = exp_dlg.get_by_label("Vista previa de 15 segundos")
             pv_ready = wait_for(lambda: pv_video.count() == 1, 120)
             pv_src = pv_video.get_attribute("src") if pv_ready else ""
@@ -365,9 +366,9 @@ def main():
             exports_mid = len(api("/api/exports")[1])
             page.keyboard.press("Escape")
             gone = wait_for(lambda: status_of(pv_src) == 404, 10) if pv_src else False
-            step("15 s preview renders from the playhead, stays out of the exports list and is deleted on close",
-                 pv_ready and pv_dur and abs(pv_dur - 15) < 0.6 and exports_mid == exports_before and gone,
-                 f"video={bool(pv_ready)}, duration={pv_dur}, exports {exports_before}->{exports_mid}, deleted on close={bool(gone)}")
+            step("15 s preview renders by itself from the playhead when export opens, stays out of the exports list and is deleted on close",
+                 pv_no_button and pv_ready and pv_dur and abs(pv_dur - 15) < 0.6 and exports_mid == exports_before and gone,
+                 f"automatic={pv_no_button}, video={bool(pv_ready)}, duration={pv_dur}, exports {exports_before}->{exports_mid}, deleted on close={bool(gone)}")
 
             # --- typewriter text: preview reveals characters progressively; inspector offers the option ---
             page.evaluate("""import('/js/store.js').then(m => { const tr = m.ensureTrack('text', 'Texto');
@@ -531,7 +532,7 @@ def main():
             page.click("#btn-export")
             page.select_option(".modal select >> nth=0", "720")
             page.locator(".modal").get_by_role("button", name="Exportar", exact=True).click()
-            done = wait_for(lambda: page.locator(".modal video").count() > 0, 120)
+            done = wait_for(lambda: page.locator(".modal video[src*='/api/exports/']").count() > 0, 120)
             exports = api("/api/exports")[1]
             step("export finishes and is listed", done and len(exports) == 1 and exports[0]["exists"],
                  exports and f"{exports[0]['name']} {exports[0]['width']}x{exports[0]['height']}")

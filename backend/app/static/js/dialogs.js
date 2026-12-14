@@ -1,4 +1,4 @@
-import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
+import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
 import { exportCutList } from './actions.js';
 import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.js';
@@ -20,24 +20,34 @@ export function openExport() {
   const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
-  // 15 s preview: temporary file on the server, deleted when a new one is made or the dialog closes.
-  const pv = h('div', { class: 'mb' });
-  let previewId = null, previewBusy = false;
+  // 15 s preview: starts by itself when the dialog opens; temporary file on the server, deleted when the dialog closes.
+  const pvBox = { width: '146px', aspectRatio: '9 / 16', maxHeight: '260px', borderRadius: '8px', background: '#000' };
+  const [cw, ch] = canvasDims(); pvBox.aspectRatio = `${cw} / ${ch}`; if (cw > ch) { pvBox.width = '100%'; pvBox.maxWidth = '420px'; }
+  const pvMsg = h('div', { class: 'small muted', 'aria-live': 'polite' }, 'Preparando vista previa…');
+  const pvBar = h('div', { class: 'prog', style: { width: '80%' } }, h('div'));
+  const pv = h('div', { class: 'mb' }, h('div', { style: { ...pvBox, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '10px', boxSizing: 'border-box', textAlign: 'center' } }, pvMsg, pvBar));
+  let previewId = null, previewJob = null, closed = false;
   const dropPreview = () => {
+    closed = true;
     const v = pv.querySelector('video'); if (v) { v.removeAttribute('src'); v.load(); }
-    pv.replaceChildren();
+    if (previewJob) cancelJob(previewJob).catch(() => {});
     if (previewId) api(`/api/previews/${previewId}`, { method: 'DELETE' }).catch(() => {});
-    previewId = null;
+    previewId = previewJob = null;
   };
   const makePreview = async () => {
-    if (previewBusy) return; previewBusy = true;
     try {
-      dropPreview();
-      const r = await runJob('Vista previa…', `/api/projects/${S.pid}/preview`, { data: S.p, start: Math.min(S.t, Math.max(0, duration() - .5)), seconds: 15, fps: o.fps });
+      const { job_id } = await api(`/api/projects/${S.pid}/preview`, { body: { data: S.p, start: Math.min(S.t, Math.max(0, duration() - .5)), seconds: 15, fps: o.fps } });
+      previewJob = job_id;
+      if (closed) return dropPreview();
+      const r = await pollJob(job_id, j => { pvBar.firstChild.style.width = j.progress + '%'; pvMsg.textContent = `Generando vista previa… ${Math.round(j.progress)}%`; });
+      previewJob = null;
+      if (closed) { api(`/api/previews/${r.preview_id}`, { method: 'DELETE' }).catch(() => {}); return; }
       previewId = r.preview_id;
-      pv.replaceChildren(h('video', { src: `/api/previews/${previewId}/stream`, controls: true, autoplay: true, 'aria-label': 'Vista previa de 15 segundos', style: { maxHeight: '260px', maxWidth: '100%', borderRadius: '8px', background: '#000' } }));
-    } catch (e) { /* runJob already showed the error */ }
-    finally { previewBusy = false; }
+      pv.replaceChildren(h('video', { src: `/api/previews/${previewId}/stream`, controls: true, autoplay: true, 'aria-label': 'Vista previa de 15 segundos', style: { ...pvBox, display: 'block' } }));
+    } catch (e) {
+      previewJob = null;
+      if (!closed && !e.cancelled) { pvMsg.textContent = 'No se pudo generar la vista previa: ' + e.message; pvBar.remove(); }
+    }
   };
   const body = h('div', {},
     field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
@@ -46,8 +56,7 @@ export function openExport() {
     h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`),
     h('div', { class: 'row mb' }, h('span', { class: 'small muted' }, 'Lista de cortes para otro editor:'),
       h('button', { class: 'btn sm', onClick: () => exportCutList('csv') }, 'CSV'), h('button', { class: 'btn sm', onClick: () => exportCutList('edl') }, 'EDL')),
-    h('div', { class: 'row mb' }, h('button', { class: 'btn', onClick: () => makePreview() }, icon('play'), 'Vista previa (15 s desde el cursor)'),
-      h('span', { class: 'small muted' }, 'Rápida, en 480p, no se guarda en tus videos.')), pv,
+    h('p', { class: 'small muted' }, 'Vista previa de 15 s desde el cursor, en 480p. No se guarda en tus videos.'), pv,
     prog, msg, out);
   let busy = false;
   const m = modal({ title: 'Exportar video', body, onClose: dropPreview, actions: [{ label: 'Cerrar' }, {
@@ -70,6 +79,7 @@ export function openExport() {
       } catch (er) { out.replaceChildren(); msg.textContent = er.cancelled ? 'Exportación cancelada.' : ''; if (!er.cancelled) toast(er.message, 'err'); }
       busy = false; e.target.disabled = false; return false;
     } }] });
+  makePreview();
 }
 
 // ---------- descargas ----------
