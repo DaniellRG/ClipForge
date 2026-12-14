@@ -50,3 +50,9 @@ export function pruneDrafts(st, now = Date.now(), maxAge = 30 * 86400000) {
   }
   stale.forEach(k => st.removeItem(k));
 }
+
+// Same project content regardless of object key order (the server stores JSON with sorted keys,
+// the editor builds new clips in its own order, so comparing JSON text gives false differences).
+const canonical = v => Array.isArray(v) ? v.map(canonical)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
+export const sameProjectData = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));

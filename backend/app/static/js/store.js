@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
-import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts } from './drafts.js';
+import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameProjectData } from './drafts.js';
 
 export const bus = new EventTarget();
 export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d || {} }));
@@ -115,7 +115,7 @@ export async function openProject(id) {
   try {
     pruneDrafts(localStorage);
     const draft = newestDraft(localStorage, id);
-    if (draft && JSON.stringify(draft.data) !== JSON.stringify(r.data)
+    if (draft && !sameProjectData(draft.data, r.data)
       && await confirmBox('Recuperar cambios', 'Encontré cambios locales más recientes que el proyecto guardado. ¿Querés recuperarlos?', 'Recuperar')) { data = draft.data; recovered = true; }
     removeDrafts(localStorage, id);  // a recovered copy is saved again below
   } catch (e) { /* storage unavailable: the server copy is used */ }
