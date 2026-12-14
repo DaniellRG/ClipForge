@@ -1,10 +1,11 @@
-import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
+import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip } from './store.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
 import { findRetakes, takeCuts } from './retakes.js';
 import { silenceCuts, totalCut } from './silence.js';
 import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js';
 import { SFX_LABELS } from './sfx.js';
+import { pacingPlan, PACING_DEFAULTS } from './pacing.js';
 import { cropDialog } from './dialogs.js';
 
 // ---------- importar ----------
@@ -351,4 +352,47 @@ export async function addSoundEffect(clip, name) {
     toast(e.message, 'err');
     return null;
   }
+}
+
+// ---------- auto-pacing ----------
+// Cuts the clip every few seconds and alternates a punch-in zoom (optionally a short zoomed hook first), as one undo step.
+export function autoPace(clip) {
+  clip = clip || selClip();
+  if (!clip || (clip.type !== 'video' && clip.type !== 'image')) return toast('Seleccioná un clip de video o imagen.');
+  const clipId = clip.id, saved = { ...PACING_DEFAULTS, ...(S.settings.pacing || {}) };
+  const every = h('input', { type: 'number', min: 1, max: 10, step: .5, value: saved.every, class: 'inp' });
+  const zoom = h('input', { type: 'number', min: 5, max: 50, step: 1, value: Math.round((saved.zoom - 1) * 100), class: 'inp' });
+  const hook = h('input', { type: 'checkbox', checked: saved.hook });
+  const summary = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const opts = () => ({ every: +every.value, zoom: 1 + (+zoom.value) / 100, hook: hook.checked });
+  const current = () => clipById(clipId);
+  const draw = () => {
+    const c = current(), plan = c && pacingPlan(c, opts());
+    S.silenceMarks = plan ? plan.cuts.map(t => [t, t + .04]) : null; emit('marks');
+    summary.textContent = !plan ? 'El clip ya no está en la línea de tiempo.'
+      : plan.cuts.length ? `Se harán ${plan.cuts.length} cortes y ${plan.scales.filter(s => s !== (c.scale || 1)).length} tramos con zoom.` : 'El clip es demasiado corto para este ritmo.';
+  };
+  const apply = () => {
+    const c = current();
+    if (!c) { toast('El clip ya no está en la línea de tiempo.', 'err'); return false; }
+    const o = opts(), plan = pacingPlan(c, o);
+    if (!plan.cuts.length) { toast('El clip es demasiado corto para este ritmo.'); return false; }
+    S.settings.pacing = { every: o.every, zoom: o.zoom, hook: o.hook }; saveSettings();
+    change(() => {
+      let id = c.id;
+      const ids = [id];
+      for (const t of plan.cuts) { id = splitClip(id, t, true); if (!id) break; ids.push(id); }
+      ids.forEach((k, i) => { const seg = clipById(k); if (seg && plan.scales[i] != null) seg.scale = plan.scales[i]; });
+    });
+    toast(`Auto-ritmo aplicado: ${plan.cuts.length} cortes.`, 'ok');
+  };
+  [every, zoom, hook].forEach(el => el.addEventListener('input', draw));
+  modal({ title: 'Auto-ritmo', wide: true,
+    body: h('div', {},
+      h('div', { class: 'row mb sil-opts' }, labelFor('Cortar cada (s)', every), every, labelFor('Zoom (%)', zoom), zoom, labelFor('Gancho al inicio', hook), hook),
+      h('p', { class: 'hint' }, 'Corta el clip cada pocos segundos y alterna un zoom de acercamiento para mantener la atención. El gancho hace el primer tramo más corto y ya con zoom. La duración total no cambia.'),
+      summary),
+    actions: [{ label: 'Cancelar' }, { label: 'Aplicar auto-ritmo', primary: true, onClick: apply }],
+    onClose: () => { S.silenceMarks = null; emit('marks'); } });
+  draw();
 }

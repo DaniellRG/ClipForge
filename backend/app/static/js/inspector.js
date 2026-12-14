@@ -2,7 +2,7 @@ import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canv
 import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
 import { $, h, icon, hydrate, toast, labelFor } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect } from './actions.js';
+import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace } from './actions.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 
@@ -131,7 +131,8 @@ function tabVideo(c) {
     h('button', { class: 'btn sm', onClick: async () => { try { const r = await cropDialog(a, c.in + (Math.max(0, S.t - c.start)) * (c.speed || 1), (W * (fr.w ?? 1)) / (H * (fr.h ?? 1)), 'Elegí la zona que se verá'); change(() => { c.crop = r; c.keys = null; }); } catch (e) { /* cancelado */ } } }, icon('crop'), 'Recortar…'),
     c.crop ? h('button', { class: 'btn sm', onClick: () => change(() => { c.crop = null; }) }, 'Quitar recorte') : null,
     c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => reframe('follow', c) }, icon('sparkle'), c.keys ? 'Repetir reencuadre IA' : 'Reencuadre IA') : null,
-    c.keys ? h('button', { class: 'btn sm', onClick: () => clearReframe(c) }, 'Quitar reencuadre') : null));
+    c.keys ? h('button', { class: 'btn sm', onClick: () => clearReframe(c) }, 'Quitar reencuadre') : null,
+    h('button', { class: 'btn sm', onClick: () => autoPace(c) }, icon('sparkle'), 'Auto-ritmo…')));
   if (c.keys) box.append(h('p', { class: 'hint mt' }, '✓ Reencuadre automático activo: la cámara virtual sigue a la persona.'));
   if (c.type === 'video') {
     const chromaSet = (key, value) => apply(x => {

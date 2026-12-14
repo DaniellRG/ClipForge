@@ -6,7 +6,7 @@ import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZ
 import { renderInspector } from './inspector.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openStyles, openSettings, openHelp, openPalette } from './dialogs.js';
-import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList } from './actions.js';
+import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace } from './actions.js';
 
 async function init() {
   hydrate(document);
@@ -43,7 +43,7 @@ function commands() {
   return [
     { label: 'Exportar video', key: '', run: openExport }, { label: 'Guardar proyecto', key: 'Ctrl S', run: () => saveNow().then(() => toast('Guardado', 'ok')) },
     { label: 'Dividir en el cursor', key: 'S', run: splitAtPlayhead }, { label: 'Subtítulos automáticos', run: autoCaptions },
-    { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Quitar tomas repetidas del clip seleccionado', run: () => removeRetakes() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
+    { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Quitar tomas repetidas del clip seleccionado', run: () => removeRetakes() }, { label: 'Auto-ritmo: cortes y zoom cada pocos segundos', run: () => autoPace() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
     { label: 'Buscar mejores clips con IA', run: () => setTab('ai') }, { label: 'Importar medios', run: pickFiles },
     { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Mi estilo (guardar y aplicar)', run: openStyles }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', run: openDownloads }, { label: 'Trabajos en segundo plano', run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
     { label: 'Ajustes', run: openSettings }, { label: 'Ayuda y atajos', run: openHelp }, { label: 'Ir al texto', run: () => setTab('text') }, { label: 'Ir a plantillas', run: () => setTab('tpl') },

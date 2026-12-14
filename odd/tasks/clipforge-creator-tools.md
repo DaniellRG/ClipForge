@@ -40,8 +40,8 @@ Acceptance:
 ### S7 — Sound effects on animations
 From the review table (L2): “Efecto de sonido en cada animación | ❌ No | ✅ Medio: biblioteca de sonidos libres (CC0)”. Fixed at T7 start: a built-in library of five effects (whoosh, pop, click, swoosh, ding) synthesized locally with FFmpeg on first use (no download, no licence), registered once as an audio asset (`source_type='sfx'`) and reused; recreated if deleted. A text with an animation or a video/image clip with an entrance transition shows “Efecto de sonido” in the inspector with a suggestion (pop for texts, click for typewriter, whoosh for transitions); “Agregar sonido” places it on the audio track “Efectos” at the clip start as one undo step. Unknown effect → 404 “Ese efecto no existe.”
 
-### S8 — Auto-pacing (planned)
-From the review table (L2): “Reglas de ritmo: cortes o zoom cada X segundos, gancho al inicio | ❌ No | ✅ Medio: "auto-ritmo" con zoom tipo punch-in”. Spec details fixed at T8 start.
+### S8 — Auto-pacing
+From the review table (L2): “Reglas de ritmo: cortes o zoom cada X segundos, gancho al inicio | ❌ No | ✅ Medio: "auto-ritmo" con zoom tipo punch-in”. Fixed at T8 start: “Auto-ritmo” on a selected video/image clip (inspector, IA panel, palette) cuts it every N s (1–10, default 3) and alternates a punch-in zoom (5–50 %, default 15 %, multiplying the clip's own scale). “Gancho al inicio” (default on) makes the first segment at most 1.5 s and zoomed. A tail shorter than half the interval stays on the last segment; total duration unchanged; cuts marked on the ruler before applying; values remembered in settings; one undo step.
 
 ### S9 — Local voice-over (TTS) (planned, needs a dependency decision)
 From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: Piper o Kokoro en local, con voces en español”. Adds a new dependency and downloads voice models: the user is asked before installing anything (no unattended installs).
@@ -53,7 +53,7 @@ From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: P
 - T5 — S5 — delegated writer A (worktree; trigger: parallel independent unit + long-session context backstop) — done, `8e81804` (merged). RED: pytest 11 fail / Node ERR_MODULE_NOT_FOUND → GREEN: pytest 146, Node 53, E2E 29/29 (worktree). Known gap: typewriter preview shows the revealed prefix (centred text may shift) while export keeps layout via alpha; slide export is piecewise linear.
 - T6 — S6 — delegated writer B (worktree; same trigger) — done, `d0db772` merged in `d9aa7f2`. Snapshot of the no-transition filter graph taken before the change (unchanged after); pytest RED 9 fail on the old renderer → GREEN; seam check on merged code: pytest 163, Node 60, E2E 31/31.
 - T7 — S7 — inline (no writer reason: one unit, ~250 lines) — done. RED: pytest 9 fail, Node ERR_MODULE_NOT_FOUND → GREEN: pytest 172, Node 63, E2E 32/32.
-- T8 — S8 — pending.
+- T8 — S8 — inline — done. RED: Node ERR_MODULE_NOT_FOUND → GREEN: Node 69, pytest 172, E2E 33/33.
 - T9 — S9 — pending (ask before adding the TTS dependency).
 - T4 — S1–S3 — close — verified: feature-end independent verifier (no blocker; caption-style validation identical to baseline on 30 000 fuzzed bodies; normal export command unchanged); 2 should-fix + retake false positives + overlap + fps fixed with tests (L6); 134 pytest, 47 Node, 28/28 E2E; verifier scratch removed.
 
@@ -86,3 +86,7 @@ Both worktree branches merged into `feat/creator-tools` (conflicts only in impor
 
 ### L-T7 — 2026-12-14 sound effects
 `sfx.py` synthesizes with lavfi (`anoisesrc` + filters for whoosh/swoosh, `aevalsrc` for pop/click/ding) into IMPORTS and registers through `ingest.register_asset` under a lock (no duplicates on double click). Tests check each effect is a short, audible (peak > 3000) 48 kHz WAV asset. The new library asset exposed two E2E steps that assumed the first library asset is the video (`S.assets[0]`, `.card.first`); the transition step now picks a video asset and the SFX step deletes the asset it created. Risk: none.
+
+### L-T8 — 2026-12-14 auto-pacing
+Pure planner `pacing.js` (cuts + per-segment scales, options clamped); the dialog reuses `splitClip(id, t, true)` inside one `change()` and the silence ruler marks for the cut preview. One test expectation of mine was wrong (a 10 s clip with a cut at 19 s would leave a 1 s tail, which the rule merges) and was corrected to an 11 s clip before implementing. Risk: none.
+

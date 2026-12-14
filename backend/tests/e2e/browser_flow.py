@@ -411,6 +411,32 @@ def main():
             step("animated text offers a sound effect; one click adds the suggested click at the text start as one undo step",
                  sfx_visible and sfx_default and sfx_ok and len(sfx_deleted) == 1, f"button={bool(sfx_visible)}, default Clic={sfx_default}, added={sfx_info}, undo before={sfx_undo_before}, cleaned={sfx_deleted}")
 
+            # --- auto-pacing: cuts every N seconds with alternating punch-in zoom, same total duration, one undo step ---
+            ap_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.evaluate("""import('/js/store.js').then(m => { let id;
+                m.change(p => { const tr = m.addTrack('video', 'E2E ritmo');
+                    const c = m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: Math.ceil(m.duration()) + 1, dur: 7, in: 2 });
+                    p.clips.push(c); id = c.id; });
+                m.select(id); })""")
+            ap_btn = page.locator("#inspector button", has_text="Auto-ritmo")
+            wait_for(lambda: ap_btn.count() > 0, 5)
+            ap_btn.first.click()
+            ap_dlg = page.locator(".modal", has_text="Auto-ritmo")
+            ap_dlg.get_by_label("Cortar cada (s)").fill("2")
+            ap_dlg.get_by_label("Zoom (%)").fill("20")
+            ap_summary = ap_dlg.locator("p.hint[aria-live]").inner_text()
+            ap_dlg.get_by_role("button", name="Aplicar auto-ritmo").click()
+            ap_js = """import('/js/store.js').then(m => { const tr = m.S.p.tracks.find(t => t.name === 'E2E ritmo');
+                const cs = m.S.p.clips.filter(c => c.track === tr.id).sort((a, b) => a.start - b.start);
+                return { n: cs.length, total: cs.reduce((s, c) => s + c.dur, 0), scales: cs.map(c => +c.scale.toFixed(3)),
+                         starts: cs.map(c => +c.start.toFixed(3)), undo: m.S.undo.length }; })"""
+            ap = page.evaluate(ap_js)
+            ap_ok = ap["n"] == 4 and abs(ap["total"] - 7) < 1e-6 and ap["scales"] == [1.2, 1, 1.2, 1] and ap["undo"] == ap_undo_before + 2
+            page.evaluate("import('/js/store.js').then(m => { m.undo(); m.undo(); })")
+            ap_restored = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)") == ap_undo_before
+            step("auto-pacing cuts a 7 s clip into a zoomed 1.5 s hook plus 2 s segments, keeps the duration and is one undo step",
+                 ap_ok and ap_restored and "3 cortes" in ap_summary, f"summary={ap_summary!r}, result={ap}, restored={ap_restored}")
+
             # --- transition: split a clip in two, add a fade on the second, render a preview and look at real frames ---
             tr_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
             tr_t0 = page.evaluate("""import('/js/store.js').then(m => {
