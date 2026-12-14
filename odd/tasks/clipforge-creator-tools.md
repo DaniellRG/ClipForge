@@ -43,8 +43,8 @@ From the review table (L2): “Efecto de sonido en cada animación | ❌ No | �
 ### S8 — Auto-pacing
 From the review table (L2): “Reglas de ritmo: cortes o zoom cada X segundos, gancho al inicio | ❌ No | ✅ Medio: "auto-ritmo" con zoom tipo punch-in”. Fixed at T8 start: “Auto-ritmo” on a selected video/image clip (inspector, IA panel, palette) cuts it every N s (1–10, default 3) and alternates a punch-in zoom (5–50 %, default 15 %, multiplying the clip's own scale). “Gancho al inicio” (default on) makes the first segment at most 1.5 s and zoomed. A tail shorter than half the interval stays on the last segment; total duration unchanged; cuts marked on the ruler before applying; values remembered in settings; one undo step.
 
-### S9 — Local voice-over (TTS) (planned, needs a dependency decision)
-From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: Piper o Kokoro en local, con voces en español”. Adds a new dependency and downloads voice models: the user is asked before installing anything (no unattended installs).
+### S9 — Local voice-over (TTS)
+From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: Piper o Kokoro en local, con voces en español”. User approved Piper (L-T9: “ok dale”). Fixed at T9 start: Piper (`piper-tts==1.9.1`, GPL-3.0) is optional (`requirements-tts.txt`) and only run as a separate process with the venv's Python, never imported. Catalog: es_AR-daniela-high, es_ES-davefx-medium, es_MX-claude-high, downloaded on demand into `STORAGE/voices` by a job. “Voz en off” (IA panel, palette) takes text (≤ 5000 chars, prefilled from a selected text clip), voice and speed (0.5–2), generates a WAV asset (`source_type='tts'`) and places it on the audio track “Voz en off” at the playhead as one undo step. Without Piper the dialog explains how to install it.
 
 ## Tasks
 - T1 — S1 — inline — verified: `tests/js/retakes.test.mjs` (6 tests, RED module missing → GREEN); E2E step "repeated takes are listed with the kept phrase and only the checked ones are cut in one undo step" (26/26, transcript fixture written to the E2E SQLite); 94 pytest, 39 Node. Risk: none (no backend change; reuses `silenceCuts`, `cutRange`, marks event).
@@ -54,7 +54,7 @@ From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: P
 - T6 — S6 — delegated writer B (worktree; same trigger) — done, `d0db772` merged in `d9aa7f2`. Snapshot of the no-transition filter graph taken before the change (unchanged after); pytest RED 9 fail on the old renderer → GREEN; seam check on merged code: pytest 163, Node 60, E2E 31/31.
 - T7 — S7 — inline (no writer reason: one unit, ~250 lines) — done. RED: pytest 9 fail, Node ERR_MODULE_NOT_FOUND → GREEN: pytest 172, Node 63, E2E 32/32.
 - T8 — S8 — inline — done. RED: Node ERR_MODULE_NOT_FOUND → GREEN: Node 69, pytest 172, E2E 33/33.
-- T9 — S9 — pending (ask before adding the TTS dependency).
+- T9 — S9 — inline — done. RED: pytest collection error (no `app.tts`) → GREEN: pytest 184, Node 69, E2E 34/34 with and without a pre-downloaded voice. Risk: item 5 (new dependency).
 - T4 — S1–S3 — close — verified: feature-end independent verifier (no blocker; caption-style validation identical to baseline on 30 000 fuzzed bodies; normal export command unchanged); 2 should-fix + retake false positives + overlap + fps fixed with tests (L6); 134 pytest, 47 Node, 28/28 E2E; verifier scratch removed.
 
 ## Log
@@ -89,4 +89,7 @@ Both worktree branches merged into `feat/creator-tools` (conflicts only in impor
 
 ### L-T8 — 2026-12-14 auto-pacing
 Pure planner `pacing.js` (cuts + per-segment scales, options clamped); the dialog reuses `splitClip(id, t, true)` inside one `change()` and the silence ruler marks for the cut preview. One test expectation of mine was wrong (a 10 s clip with a cut at 19 s would leave a 1 s tail, which the rule merges) and was corrected to an 11 s clip before implementing. Risk: none.
+
+### L-T9 — 2026-12-14 user approved Piper; voice-over delivered
+Question: “¿Te parece bien que instale Piper (`pip install piper-tts` en el venv) y descargue una voz en español?” — user: “ok dale”. Installed `piper-tts 1.9.1` into `.venv` (wheel inspected first: GPL-3.0-or-later, deps onnxruntime + pathvalidate). Because the user plans to sell the product, Piper is kept optional and process-separated. Voices are downloaded by the user from the dialog (none placed in the real data dir by me). Real smoke test in scratch storage: download 8 s, synthesis 8 s (model load), 4.1 s of audible 22 kHz speech. pytest fakes Piper (no network/models); E2E generates real speech only when `CLIPFORGE_E2E_VOICES` points to downloaded voices.
 

@@ -396,3 +396,60 @@ export function autoPace(clip) {
     onClose: () => { S.silenceMarks = null; emit('marks'); } });
   draw();
 }
+
+// ---------- voice-over (local text-to-speech with Piper) ----------
+export async function openVoiceOver() {
+  let info;
+  try { info = await api('/api/tts/voices'); } catch (e) { return toast(e.message, 'err'); }
+  if (!info.available) {
+    return modal({ title: 'Voz en off', body: h('div', {},
+      h('p', {}, 'Para generar voz en off hace falta Piper, el motor de voz local (gratis y sin internet una vez instalado).'),
+      h('p', { class: 'hint' }, 'Instalalo una vez desde la carpeta del programa con:'),
+      h('pre', {}, '.venv\\Scripts\\python -m pip install -r requirements-tts.txt'),
+      h('p', { class: 'hint' }, 'Después reiniciá ClipForge Studio.')),
+      actions: [{ label: 'Cerrar', primary: true }] });
+  }
+  const saved = S.settings.tts || {}, sel = selClip();
+  const text = h('textarea', { rows: 6, maxlength: 5000, placeholder: 'Escribí lo que querés que diga la voz…' }, sel && sel.type === 'text' ? sel.text.content : '');
+  const voice = h('select', {});
+  const speed = h('input', { type: 'number', min: .5, max: 2, step: .05, value: saved.speed || 1, class: 'inp' });
+  const dl = h('button', { class: 'btn sm' }, 'Descargar voz');
+  const note = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const fill = () => {
+    const cur = voice.value || saved.voice || info.voices[0].id;
+    voice.replaceChildren(...info.voices.map(v => h('option', { value: v.id, selected: v.id === cur }, v.installed ? v.label : `${v.label} · sin descargar (~${v.size_mb} MB)`)));
+    const v = info.voices.find(x => x.id === voice.value);
+    dl.hidden = !v || v.installed;
+    note.textContent = v && !v.installed ? 'Esta voz se descarga una sola vez; después funciona sin internet.' : '';
+  };
+  voice.addEventListener('change', fill);
+  dl.addEventListener('click', async () => {
+    dl.disabled = true;
+    try { await runJob('Descargando voz…', `/api/tts/voices/${encodeURIComponent(voice.value)}/download`, {}); info = await api('/api/tts/voices'); fill(); }
+    catch (e) { /* runJob already showed the error */ }
+    finally { dl.disabled = false; }
+  });
+  const generate = async () => {
+    const v = info.voices.find(x => x.id === voice.value);
+    if (!text.value.trim()) { toast('Escribí el texto que querés escuchar.'); return false; }
+    if (!v || !v.installed) { toast('Primero descargá esa voz.'); return false; }
+    S.settings.tts = { voice: voice.value, speed: +speed.value }; saveSettings();
+    const at = S.t;
+    try {
+      const r = await runJob('Generando voz…', '/api/tts', { text: text.value, voice: voice.value, speed: +speed.value });
+      await loadAssets();
+      const asset = assetById(r.asset_id);
+      if (!asset) throw new Error('No encontré el audio generado en la biblioteca.');
+      let id;
+      change(p => { id = placeAssetClip(p, asset, { t: at, trackId: ensureTrack('audio', 'Voz en off').id }).id; });
+      S.sel = id; emit('select');
+      toast('Voz en off agregada en el cursor.', 'ok');
+    } catch (e) { return false; }
+  };
+  modal({ title: 'Voz en off', wide: true,
+    body: h('div', {}, labelFor('Texto', text), text,
+      h('div', { class: 'row mt' }, labelFor('Voz', voice), voice, dl, labelFor('Velocidad', speed), speed),
+      note, h('p', { class: 'hint' }, 'La voz se genera en tu PC con Piper y se agrega en la pista “Voz en off”, en la posición del cursor.')),
+    actions: [{ label: 'Cancelar' }, { label: 'Generar e insertar', primary: true, onClick: generate }] });
+  fill();
+}

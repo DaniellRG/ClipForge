@@ -113,7 +113,7 @@ export async function openDownloads() {
 
 // ---------- trabajos ----------
 const JOB_LABEL = { export: 'Exportación', import: 'Importación', relink: 'Relocalizar medio', youtube: 'Descarga de YouTube',
-  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas', silences: 'Detección de silencios', preview: 'Vista previa',
+  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas', silences: 'Detección de silencios', preview: 'Vista previa', tts: 'Voz en off', 'tts-voice': 'Descarga de voz',
   reframe: 'Reencuadre IA', aiclips: 'Buscar clips con IA', aiproject: 'Proyecto desde clips IA', aibatch: 'Exportación de clips IA' };
 const JOB_STATUS = { queued: 'En cola', running: 'En curso', done: 'Terminado', failed: 'Falló', interrupted: 'Interrumpido',
   cancelled: 'Cancelado', retried: 'Reintentado' };

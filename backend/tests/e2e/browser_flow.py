@@ -437,6 +437,36 @@ def main():
             step("auto-pacing cuts a 7 s clip into a zoomed 1.5 s hook plus 2 s segments, keeps the duration and is one undo step",
                  ap_ok and ap_restored and "3 cortes" in ap_summary, f"summary={ap_summary!r}, result={ap}, restored={ap_restored}")
 
+            # --- voice-over: dialog lists the Spanish voices; with a pre-downloaded voice (CLIPFORGE_E2E_VOICES) it generates and inserts ---
+            voices_src = os.environ.get("CLIPFORGE_E2E_VOICES")
+            if voices_src:
+                shutil.copytree(voices_src, storage / "voices", dirs_exist_ok=True)
+            page.evaluate("import('/js/actions.js').then(m => m.openVoiceOver())")
+            vo_dlg = page.locator(".modal", has_text="Generar e insertar")
+            vo_open = wait_for(lambda: vo_dlg.count() > 0, 5)
+            vo_opts = vo_dlg.locator("select option").all_inner_texts() if vo_open else []
+            vo_detail = f"options={vo_opts}"
+            vo_ok = vo_open and len(vo_opts) == 3 and any("Argentina" in o for o in vo_opts)
+            if voices_src and vo_ok:
+                vo_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+                vo_dlg.get_by_label("Texto").fill("Hola, esto es una prueba de voz en off.")
+                vo_dlg.get_by_role("button", name="Generar e insertar").click()
+                vo_js = """import('/js/store.js').then(m => { const tr = m.S.p.tracks.find(t => t.kind === 'audio' && t.name === 'Voz en off');
+                    const c = tr && m.S.p.clips.find(c => c.track === tr.id); const a = c && m.assetById(c.asset);
+                    return c ? { dur: c.dur, src: a && a.source_url, undo: m.S.undo.length } : null; })"""
+                vo_res = wait_for(lambda: page.evaluate(vo_js), 90)
+                vo_info = page.evaluate(vo_js) or {}
+                vo_ok = bool(vo_res) and vo_info.get("dur", 0) > 1 and vo_info.get("src") == "tts:es_AR-daniela-high" and vo_info.get("undo") == vo_undo_before + 1
+                page.evaluate("import('/js/store.js').then(m => m.undo())")
+                vo_cleaned = [a["id"] for a in api("/api/assets")[1] if a.get("source_type") == "tts" and api(f"/api/assets/{a['id']}", "DELETE")[0] < 300]
+                page.evaluate("import('/js/store.js').then(m => m.loadAssets())")
+                vo_ok = vo_ok and len(vo_cleaned) == 1
+                vo_detail += f", generated={vo_info}, cleaned={vo_cleaned}"
+            else:
+                page.keyboard.press("Escape")
+            step("voice-over dialog offers the Spanish voices" + (" and inserts generated speech as one undo step" if voices_src else ""),
+                 vo_ok, vo_detail)
+
             # --- transition: split a clip in two, add a fade on the second, render a preview and look at real frames ---
             tr_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
             tr_t0 = page.evaluate("""import('/js/store.js').then(m => {

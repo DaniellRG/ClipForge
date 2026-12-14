@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
 
-from . import ai, faces, ingest, media, projects, sfx
+from . import ai, faces, ingest, media, projects, sfx, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -401,6 +401,29 @@ def sfx_asset(name):
     except KeyError:
         return err("Ese efecto no existe.", 404)
     return jsonify({"asset_id": aid}), 201 if created else 200
+
+
+@app.get("/api/tts/voices")
+def tts_voices():
+    return jsonify({"available": tts.piper_available(), "voices": tts.voices()})
+
+
+@app.post("/api/tts/voices/<voice>/download")
+def tts_download(voice):
+    if voice not in tts.CATALOG:
+        return err("Esa voz no está en la lista.", 404)
+    if not tts.piper_available():
+        return err("Falta Piper, el motor de voz. Instalalo con: .venv\\Scripts\\python -m pip install -r requirements-tts.txt")
+    return jsonify({"job_id": start_job("tts-voice", lambda upd: tts.download(voice, upd))})
+
+
+@app.post("/api/tts")
+def tts_generate():
+    try:
+        text, voice, speed = tts.validate(json_object())
+    except tts.TTSError as e:
+        return err(str(e))
+    return jsonify({"job_id": start_job("tts", lambda upd: tts.synthesize(text, voice, speed, upd))})
 
 
 @app.post("/api/assets/import-path")
