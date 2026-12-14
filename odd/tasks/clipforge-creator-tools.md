@@ -21,10 +21,40 @@ Acceptance (fixed at T3 start): `POST /api/projects/<id>/preview {data, start, s
 ### S4 — Future, not in this feature: selling the product
 User (L3): web page + installable app with subscription, free tier, “eso es mas adelante”. Only constraint now: new features are written so they can later be gated per plan (one entry point per tool). No licensing/auth work in this feature.
 
+### S5 — Animated texts with easing
+From the review table (L2): “Textos animados letra por letra, rebotes, curvas (GSAP) | 🟡 Solo pop y aparecer | ✅ Medio: más animaciones con curvas en el render”. User (L7): “si dale” to “¿Sigo con esas, empezando por textos animados y transiciones?”.
+Acceptance:
+- New entrance animations for text clips, besides the existing `none`, `pop`, `fade`: `bounce` (scale up with overshoot and settle), `slide` (rises into place), `zoom` (scales down from large), `blur` (unblurs while fading in), `typewriter` (letter by letter). Motion is eased (ease-out / overshoot), never linear.
+- Export (ASS via libass, `backend/app/subs_ass.py`) and editor preview (`static/js/preview.js` `updateText`) use the same timings: entrance ≤ 0.4 s except `typewriter`, which reveals one character every ~0.05 s capped so the whole text appears within 1.5 s or half the clip, whichever is shorter.
+- The inspector animation select lists all of them with Spanish labels; the server text-style validation for “Mi estilo” accepts them.
+- Tests: pure animation math in Node (values at given times), ASS override tags per animation in pytest, one E2E check.
+
+### S6 — Transitions between clips
+From the review table (L2): “Transiciones | ❌ No | ✅ Medio: FFmpeg `xfade`”. User (L7) as in S5.
+Acceptance:
+- A video/image clip can have an incoming transition when it starts where the previous clip on the same track ends (within one frame): `fade` (cross-dissolve), `black` (dip to black), `slide` (pushes in from the right), `wipe` (left-to-right reveal), `zoom` (zooms in while dissolving). Duration 0.2–2 s, default 0.5 s, never more than half of either clip.
+- Export performs a true overlap: the outgoing clip keeps showing during the transition (using more source media when available, otherwise holding its last frame); timeline duration and audio stay unchanged.
+- Editor preview shows the transition; the inspector offers it on the incoming clip, plus “Aplicar a todos los cortes” for the clip's track; one undo step per action; invalid types/durations are rejected or clamped by the renderer.
+- Tests: pure transition math in Node, FFmpeg filter-graph assertions in pytest, a real-render E2E check of a frame in the middle of a transition.
+
+### S7 — Sound effects on animations (planned)
+From the review table (L2): “Efecto de sonido en cada animación | ❌ No | ✅ Medio: biblioteca de sonidos libres (CC0)”. Plan: a small built-in library generated locally with FFmpeg synthesis (whoosh, pop, click, swoosh, ding) so there is no licensing or download; add one to a text or transition with one click. Spec details fixed at T7 start.
+
+### S8 — Auto-pacing (planned)
+From the review table (L2): “Reglas de ritmo: cortes o zoom cada X segundos, gancho al inicio | ❌ No | ✅ Medio: "auto-ritmo" con zoom tipo punch-in”. Spec details fixed at T8 start.
+
+### S9 — Local voice-over (TTS) (planned, needs a dependency decision)
+From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: Piper o Kokoro en local, con voces en español”. Adds a new dependency and downloads voice models: the user is asked before installing anything (no unattended installs).
+
 ## Tasks
 - T1 — S1 — inline — verified: `tests/js/retakes.test.mjs` (6 tests, RED module missing → GREEN); E2E step "repeated takes are listed with the kept phrase and only the checked ones are cut in one undo step" (26/26, transcript fixture written to the E2E SQLite); 94 pytest, 39 Node. Risk: none (no backend change; reuses `silenceCuts`, `cutRange`, marks event).
 - T2 — S2 — inline — verified: `test_styles.py` (16 tests, RED no table → GREEN; caption-style endpoint regression kept), `tests/js/mystyle.test.mjs` (5, RED module missing → GREEN); E2E step "a saved style restores format and text look in one undo step" (27/27 twice); 110 pytest, 45 Node. Risk: item 3 (caption-style validation extracted into the shared `_clean_caption_style`; covered by `test_caption_style_endpoint_keeps_its_validation`).
 - T3 — S3 — inline — verified: `test_preview.py` (13 tests, RED → GREEN), E2E step "15 s preview renders from the playhead, stays out of the exports list and is deleted on close" (real FFmpeg render, 15.0 s; 28/28); 123 pytest, 45 Node. Risk: item 3 (shared `render_project` gained the optional output window; full export unchanged and covered by the E2E export step) + item 2 (new file-serving route, token allow-list) → feature-end independent verifier.
+- T5 — S5 — delegated writer A (worktree; trigger: parallel independent unit + long-session context backstop) — in progress.
+- T6 — S6 — delegated writer B (worktree; same trigger) — in progress.
+- T7 — S7 — pending.
+- T8 — S8 — pending.
+- T9 — S9 — pending (ask before adding the TTS dependency).
 - T4 — S1–S3 — close — verified: feature-end independent verifier (no blocker; caption-style validation identical to baseline on 30 000 fuzzed bodies; normal export command unchanged); 2 should-fix + retake false positives + overlap + fps fixed with tests (L6); 134 pytest, 47 Node, 28/28 E2E; verifier scratch removed.
 
 ## Log
@@ -45,3 +75,6 @@ Adding the E2E step made the old intermittent reload failure deterministic: draf
 
 ### L6 — Feature-end verification
 Independent verifier (sonnet) over d2d690a..546ec99: S2 PASS (differential fuzz of the caption-style validator vs baseline: 0 diffs), S3 PASS (path traversal blocked by the 32-hex token allow-list, partial files removed on failure/cancel, previews never in exports), draft fix PASS, S1 plausible issue. Fixed with RED→GREEN tests: `/api/styles` 500 on a non-string aspect; preview 500 on malformed clips (now “La línea de tiempo no es válida.”); preview fps validated 1–120 (0 no longer silently means "default"); previews also pruned when a preview is requested; retakes: a 2-word common opening no longer counts unless it is the whole earlier phrase, and overlapping segments no longer leave the tail of a discarded take. Accepted nits: NaN equals null in the draft compare (JSON has no NaN). Scratch removed: /tmp/tmp.bfI4JpG4t7, /tmp/tmp.xtXQ254dJH, /tmp/vd, /tmp/vprobe-*.
+
+### L7 — 2026-12-14 user
+After the creator-tools report (“¿Sigo con esas, empezando por textos animados y transiciones?”): “si dale”. Plan extended with S5–S9; T5 and T6 run as two parallel bounded writers in isolated worktrees from `99b1edd` (shared files `preview.js`, `inspector.js`, `browser_flow.py`, `README.md` are merged by the parent).
