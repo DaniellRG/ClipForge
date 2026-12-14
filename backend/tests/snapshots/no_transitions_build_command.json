@@ -1,0 +1,29 @@
+{
+ "inputs": [
+  "-ss",
+  "2.000",
+  "-t",
+  "4.100",
+  "-i",
+  "ASSET",
+  "-ss",
+  "2.000",
+  "-t",
+  "3.100",
+  "-i",
+  "ASSET",
+  "-loop",
+  "1",
+  "-t",
+  "2.100",
+  "-i",
+  "ASSET"
+ ],
+ "maps": [
+  "-map",
+  "[vout]",
+  "-map",
+  "[aout]"
+ ],
+ "graph": "color=c=0x000000:s=360x640:r=30:d=11.000,format=yuv420p[base];\n[0:v]setpts=(PTS-STARTPTS)/1.0000,fps=30,scale=360:640:force_original_aspect_ratio=increase:flags=lanczos,crop=360:640,setsar=1,format=yuva420p,trim=duration=4.000,fade=t=out:st=3.500:d=0.50:alpha=1,setpts=PTS-STARTPTS+0.000/TB[v1];\n[base][v1]overlay=x=main_w*0.5000-overlay_w/2:y=main_h*0.5000-overlay_h/2:eof_action=pass:format=auto:enable='between(t,0.000,4.000)'[o1];\n[0:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=4.000,afade=t=out:st=3.500:d=0.50[a0];\n[1:v]setpts=(PTS-STARTPTS)/1.0000,fps=30,scale=360:640:force_original_aspect_ratio=increase:flags=lanczos,crop=360:640,setsar=1,format=yuva420p,trim=duration=3.000,fade=t=in:st=0:d=0.40:alpha=1,setpts=PTS-STARTPTS+4.000/TB[v2];\n[o1][v2]overlay=x=main_w*0.5000-overlay_w/2:y=main_h*0.5000-overlay_h/2:eof_action=pass:format=auto:enable='between(t,4.000,7.000)'[o2];\n[2:v]setpts=(PTS-STARTPTS)/1.0000,fps=30,scale=360:640:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,format=yuva420p,trim=duration=2.000,setpts=PTS-STARTPTS+9.000/TB[v3];\n[o2][v3]overlay=x=main_w*0.5000-overlay_w/2:y=main_h*0.5000-overlay_h/2:eof_action=pass:format=auto:enable='between(t,9.000,11.000)'[o3];\n[o3]null[vout];\n[a0]apad=whole_dur=11.000[aout]"
+}

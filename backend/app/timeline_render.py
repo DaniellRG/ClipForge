@@ -77,6 +77,37 @@ def _volume_expr(keys, dur):
     return expression
 
 
+TRANSITION_TYPES = ("fade", "black", "slide", "wipe", "zoom")
+TRANSITION_DEFAULT, TRANSITION_MIN, TRANSITION_MAX = 0.5, 0.2, 2.0
+
+
+def _track_transitions(clips, fps):
+    """Pair each clip with a valid incoming transition (clip["transIn"]) to the clip right before it.
+
+    Returns (incoming, outgoing): incoming maps clip id -> (type, dur); outgoing maps the previous clip id -> (type, dur).
+    Project data comes from the client, so anything invalid is ignored or clamped instead of raising."""
+    incoming, outgoing = {}, {}
+    tol = 1.0 / max(1, fps) + 1e-3
+    media = [c for c in clips if c.get("type") in ("video", "image")]
+    for prev, cur in zip(media, media[1:]):
+        spec = cur.get("transIn")
+        if not isinstance(spec, dict) or spec.get("type") not in TRANSITION_TYPES:
+            continue
+        try:
+            if abs(prev["start"] + prev["dur"] - cur["start"]) > tol:
+                continue
+            dur = spec.get("dur", TRANSITION_DEFAULT)
+            dur = TRANSITION_DEFAULT if isinstance(dur, bool) or not isinstance(dur, (int, float)) or not math.isfinite(dur) else float(dur)
+            dur = min(max(dur, TRANSITION_MIN), TRANSITION_MAX, float(prev["dur"]) / 2, float(cur["dur"]) / 2)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if dur < 0.05 or not cur.get("id") or not prev.get("id"):
+            continue
+        incoming[cur["id"]] = (spec["type"], dur)
+        outgoing[prev["id"]] = (spec["type"], dur)
+    return incoming, outgoing
+
+
 def build_command(proj, assets, W, H, fps):
     """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración)."""
     D = project_duration(proj)
@@ -95,6 +126,7 @@ def build_command(proj, assets, W, H, fps):
         if tr.get("hidden") and tr["kind"] != "audio":
             continue
         clips = sorted([c for c in proj["clips"] if c["track"] == tr["id"]], key=lambda c: c["start"])
+        t_in, t_out = _track_transitions(clips, fps)
         for c in clips:
             typ, s0, dur = c["type"], c["start"], c["dur"]
             e0 = s0 + dur
@@ -117,10 +149,12 @@ def build_command(proj, assets, W, H, fps):
             speed = float(c.get("speed") or 1)
             speed = min(8.0, max(0.1, speed))
             k = n_in
+            out_t = t_out.get(c.get("id")) if typ in ("video", "image") and not tr.get("hidden") else None
+            extra = out_t[1] if out_t else 0.0      # the outgoing clip keeps showing while the next one transitions in
             if typ == "image":
-                inputs += ["-loop", "1", "-t", f"{dur + .1:.3f}", "-i", a["path"]]
+                inputs += ["-loop", "1", "-t", f"{dur + extra + .1:.3f}", "-i", a["path"]]
             else:
-                inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{dur * speed + .1:.3f}", "-i", a["path"]]
+                inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{(dur + extra) * speed + .1:.3f}", "-i", a["path"]]
             n_in += 1
             # ---- video ----
             if typ in ("video", "image") and not (tr.get("hidden")):
@@ -185,20 +219,50 @@ def build_command(proj, assets, W, H, fps):
                 if c.get("rot"):
                     rad = float(c["rot"]) * math.pi / 180
                     ch.append(f"rotate={rad:.5f}:c=none:ow=rotw({rad:.5f}):oh=roth({rad:.5f})")
-                ch.append(f"trim=duration={dur:.3f}")
+                if extra:
+                    ch.append(f"tpad=stop_mode=clone:stop_duration={extra:.3f}")   # no more source media: hold the last frame
+                ch.append(f"trim=duration={dur + extra:.3f}")
                 fi, fo = float(c.get("fadeIn", 0)), float(c.get("fadeOut", 0))
+                in_t = t_in.get(c.get("id")) if not tr.get("hidden") else None
                 if fi > 0:
                     ch.append(f"fade=t=in:st=0:d={fi:.2f}:alpha=1")
-                if fo > 0:
+                if out_t:
+                    if out_t[0] == "black":
+                        ch.append(f"fade=t=out:st={dur:.3f}:d={extra / 2:.3f}:alpha=1")
+                elif fo > 0:
                     ch.append(f"fade=t=out:st={max(0, dur - fo):.3f}:d={fo:.2f}:alpha=1")
+                if in_t and in_t[0] == "fade":
+                    ch.append(f"fade=t=in:st=0:d={in_t[1]:.3f}:alpha=1")
+                elif in_t and in_t[0] == "black":
+                    ch.append(f"fade=t=in:st={in_t[1] / 2:.3f}:d={in_t[1] / 2:.3f}:alpha=1")
                 if float(c.get("opacity", 1)) < 0.995:
                     ch.append(f"colorchannelmixer=aa={float(c['opacity']):.3f}")
-                ch.append(f"setpts=PTS-STARTPTS+{s0:.3f}/TB")
+                xe, ye = f"main_w*{float(c.get('x', .5)):.4f}-overlay_w/2", f"main_h*{float(c.get('y', .5)):.4f}-overlay_h/2"
                 seq += 1
-                fc.append(f"[{k}:v]{','.join(ch)}[v{seq}]")
-                fc.append(f"[{cur}][v{seq}]overlay=x=main_w*{float(c.get('x', .5)):.4f}-overlay_w/2:"
-                          f"y=main_h*{float(c.get('y', .5)):.4f}-overlay_h/2:eof_action=pass:format=auto:"
-                          f"enable='between(t,{s0:.3f},{e0:.3f})'[o{seq}]")
+                if in_t and in_t[0] in ("wipe", "zoom"):
+                    # the effect needs per-frame expressions: run it on the first T seconds only, then overlay the rest untouched
+                    T = in_t[1]
+                    fc.append(f"[{k}:v]{','.join(ch)}[vp{seq}]")
+                    fc.append(f"[vp{seq}]split=2[vh{seq}][vr{seq}]")
+                    if in_t[0] == "wipe":
+                        fx_head = f"geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X/W,T/{T:.3f}),alpha(X,Y),0)'"
+                    else:
+                        zs = f"(1+.3*(1-min(1,t/{T:.3f})))"
+                        fx_head = (f"fade=t=in:st=0:d={T:.3f}:alpha=1,scale=w='trunc(iw*{zs}/2)*2':h='trunc(ih*{zs}/2)*2':eval=frame")
+                    fc.append(f"[vh{seq}]trim=duration={T:.3f},setpts=PTS-STARTPTS,{fx_head},setpts=PTS-STARTPTS+{s0:.3f}/TB[vi{seq}]")
+                    fc.append(f"[vr{seq}]trim=start={T:.3f},setpts=PTS-STARTPTS+{s0 + T:.3f}/TB[vt{seq}]")
+                    fc.append(f"[{cur}][vi{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                              f"enable='between(t,{s0:.3f},{s0 + T:.3f})'[oh{seq}]")
+                    fc.append(f"[oh{seq}][vt{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                              f"enable='between(t,{s0 + T:.3f},{e0 + extra:.3f})'[o{seq}]")
+                else:
+                    ch.append(f"setpts=PTS-STARTPTS+{s0:.3f}/TB")
+                    fc.append(f"[{k}:v]{','.join(ch)}[v{seq}]")
+                    if in_t and in_t[0] == "slide":
+                        xe = f"'{xe}+main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})'"
+                    fc.append(f"[{cur}][v{seq}]overlay=x={xe}:"
+                              f"y={ye}:eof_action=pass:format=auto:"
+                              f"enable='between(t,{s0:.3f},{e0 + extra:.3f})'[o{seq}]")
                 cur = f"o{seq}"
             # ---- audio ----
             has_a = typ == "audio" or (typ == "video" and a.get("has_audio"))

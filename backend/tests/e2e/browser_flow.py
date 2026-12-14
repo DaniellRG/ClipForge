@@ -375,15 +375,66 @@ def main():
                 m.addClip(c); m.select(c.id); })""")
             tw_start = page.evaluate("import('/js/store.js').then(m => m.S.p.clips.find(c => c.type === 'text' && c.text.anim === 'typewriter').start)")
             page.evaluate(f"import('/js/preview.js').then(m => m.seek({tw_start + 0.12}))")
-            tw_js = "[...document.querySelectorAll('.txt')].map(e => e.textContent).find(s => s && 'ABCDEFGHIJ'.startsWith(s)) || ''"
+            tw_js = "[...document.querySelectorAll('.txt')].map(e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('')).find(s => s && 'ABCDEFGHIJ'.startsWith(s)) || ''"
             tw_partial = wait_for(lambda: 0 < len(page.evaluate(tw_js)) < 10, 5)
             tw_part_text = page.evaluate(tw_js)
+            tw_w = "Math.round([...document.querySelectorAll('.txt')].find(e => e.textContent === 'ABCDEFGHIJ')?.getBoundingClientRect().width || 0)"
+            tw_w_part = page.evaluate(tw_w)
             page.evaluate(f"import('/js/preview.js').then(m => m.seek({tw_start + 2}))")
             tw_full = wait_for(lambda: page.evaluate(tw_js) == "ABCDEFGHIJ", 5)
+            tw_w_full = page.evaluate(tw_w)
             tw_opts = page.evaluate("[...document.querySelectorAll('select option')].map(o => o.textContent)")
             step("typewriter text reveals letter by letter in the preview and the inspector offers 'Letra por letra'",
-                 tw_partial and tw_full and "Letra por letra" in tw_opts,
-                 f"partial={tw_part_text!r}, full={bool(tw_full)}, options has label={'Letra por letra' in tw_opts}")
+                 tw_partial and tw_full and "Letra por letra" in tw_opts and tw_w_part > 0 and tw_w_part == tw_w_full,
+                 f"partial={tw_part_text!r}, full={bool(tw_full)}, width partial/full={tw_w_part}/{tw_w_full}, options has label={'Letra por letra' in tw_opts}")
+            # --- transition: split a clip in two, add a fade on the second, render a preview and look at real frames ---
+            tr_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            tr_t0 = page.evaluate("""import('/js/store.js').then(m => {
+                const t0 = Math.ceil(m.duration()) + 1;
+                m.change(p => { const tr = m.addTrack('video', 'E2E transicion');
+                    p.clips.push(m.newClip('video', { asset: m.S.assets[0].id, track: tr.id, start: t0, dur: 6, in: 22 })); });
+                const c = m.S.p.clips.at(-1), rid = m.splitClip(c.id, t0 + 3);
+                m.change(p => { p.clips.find(x => x.id === rid).in = 2; });
+                const a = m.S.undo.length;
+                m.change(p => { p.clips.find(x => x.id === rid).transIn = { type: 'fade', dur: 1 }; });
+                m.undo(); const gone = !m.S.p.clips.find(x => x.id === rid).transIn; m.redo();
+                window.__tr = { t0, rid, oneStep: m.S.undo.length === a + 1 && gone };
+                return t0; })""")
+            tr_state = page.evaluate("window.__tr")
+            tr_proj = page.evaluate("import('/js/store.js').then(m => JSON.parse(JSON.stringify(m.S.p)))")
+            tr_right = next(c for c in tr_proj["clips"] if c["id"] == tr_state["rid"])
+            tr_job = api(f"/api/projects/{pid}/preview", "POST", {"data": tr_proj, "start": tr_t0 + 1, "seconds": 5})[1]
+            tr_done = wait_for(lambda: (lambda j: j if j["status"] not in ("queued", "running") else None)(api(f"/api/jobs/{tr_job['job_id']}")[1]), 120)
+            tr_ok, tr_detail = False, f"job={tr_done and tr_done['status']}"
+            if tr_done and tr_done["status"] == "done":
+                tr_file = scratch / "transition_preview.mp4"
+                with urllib.request.urlopen(f"{BASE}/api/previews/{tr_done['result']['preview_id']}/stream", timeout=30) as r:
+                    tr_file.write_bytes(r.read())
+                api(f"/api/previews/{tr_done['result']['preview_id']}", "DELETE")
+
+                def frame_at(sec):
+                    raw = subprocess.run([ffmpeg, "-v", "error", "-ss", str(sec), "-i", str(tr_file), "-frames:v", "1", "-s", "36x64",
+                                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+                    return list(raw)
+
+                dist = lambda a, b: sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+                fa, fm, fb = frame_at(0.5), frame_at(2.5), frame_at(4.6)   # outgoing only, mid-transition, incoming only
+                tr_ok = bool(fa and fm and fb) and dist(fa, fb) > 20 and dist(fm, fa) < dist(fa, fb) - 8 and dist(fm, fb) < dist(fa, fb) - 8
+                tr_detail = f"d(out,in)={dist(fa, fb):.1f}, d(mid,out)={dist(fm, fa):.1f}, d(mid,in)={dist(fm, fb):.1f}"
+            step("a fade between two adjacent clips renders a blended frame mid-transition and is one undo step",
+                 tr_ok and tr_state["oneStep"] and tr_right.get("transIn") == {"type": "fade", "dur": 1}, tr_detail)
+            # inspector: the select shows the transition, "Aplicar a todos los cortes" copies it to every eligible cut, one undo step
+            page.evaluate("import('/js/store.js').then(m => m.select(window.__tr.rid))")
+            ins_sel = page.get_by_label("Transición de entrada")
+            ins_ok = wait_for(lambda: ins_sel.count() == 1, 5)
+            ins_val = ins_sel.input_value() if ins_ok else None
+            ins_undo = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.get_by_role("button", name="Aplicar a todos los cortes").click()
+            ins_after = page.evaluate("import('/js/store.js').then(m => [m.S.undo.length, m.S.p.clips.filter(c => c.transIn).length])")
+            step("inspector offers the incoming transition and applies it to every cut in one undo step",
+                 ins_ok and ins_val == "fade" and ins_after == [ins_undo + 1, 1], f"select={ins_val!r}, undo/with-transition={ins_after}")
+            page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
+                m.S.redo = []; m.select(null); })""" % tr_undo_before)
 
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []

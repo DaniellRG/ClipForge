@@ -1,6 +1,7 @@
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
+import { transitionMap, transitionState } from './transitions.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -44,10 +45,10 @@ function keyAt(keys, t) {
   for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) { const [t0, x0] = keys[i - 1], [t1, x1] = keys[i]; return t1 > t0 ? x0 + (x1 - x0) * (t - t0) / (t1 - t0) : x1; }
   return keys[keys.length - 1][1];
 }
-const fadeGain = (c, t) => {
+const fadeGain = (c, t, noOut = false) => {
   let f = 1;
   if (c.fadeIn > 0) f = Math.min(f, (t - c.start) / c.fadeIn);
-  if (c.fadeOut > 0) f = Math.min(f, (endOf(c) - t) / c.fadeOut);
+  if (c.fadeOut > 0 && !noOut) f = Math.min(f, (endOf(c) - t) / c.fadeOut);
   return clamp(f, 0, 1);
 };
 const volumeGain = (c, t) => c.volKeys && c.volKeys.length ? volumeAt(c.volKeys, t - c.start, c.vol ?? 1) : (c.vol ?? 1);
@@ -151,33 +152,44 @@ function drawKeyer(n, c) {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
-function syncMedia(n, c, tr, t, active) {
+function syncMedia(n, c, tr, t, active, ext = 0) {
   const m = n.media, sp = clamp(c.speed || 1, .1, 8);
-  const want = c.in + clamp(t - c.start, 0, c.dur) * sp;
+  const want = c.in + clamp(t - c.start, 0, c.dur + ext) * sp;
   try {
     m.playbackRate = sp;
-    m.muted = !!(tr.muted || tr.hidden || c.mute);
+    m.muted = !!(tr.muted || tr.hidden || c.mute || t >= endOf(c));   // the held tail of a transition is silent (as in the export)
     m.volume = clamp(volumeGain(c, t) * fadeGain(c, t), 0, 1);
     if (active && S.playing) {
       if (m.paused) m.play().catch(() => {});
       if (Math.abs(m.currentTime - want) > .35) m.currentTime = want;
     } else {
       if (!m.paused) m.pause();
-      const target = active ? want : (t < c.start ? c.in : c.in + srcSpan(c));
+      const target = active ? want : (t < c.start ? c.in : c.in + srcSpan(c) + ext * sp);
       if (Math.abs(m.currentTime - target) > .04) m.currentTime = target;
     }
   } catch (e) { /* medio aún no listo */ }
 }
 
-function updateVisual(n, c, tr, t, active, z) {
+// Visual state from the transitions around this clip: the incoming effect for its first seconds,
+// the outgoing one (the clip is held past its end) for the seconds after it.
+function transitionVisual(c, t, tin, tout) {
+  const v = { opacity: 1, dx: 0, scale: 1, reveal: 1 };
+  if (tin && t < c.start + tin.dur) Object.assign(v, transitionState(tin.type, tin.dur, t - c.start).incoming);
+  if (tout && t >= endOf(c)) v.opacity *= transitionState(tout.type, tout.dur, t - endOf(c)).outgoing.opacity;
+  return v;
+}
+
+function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
   const el = n.el, fr = c.frame || {};
   const bw = SW * (fr.w ?? 1), bh = SH * (fr.h ?? 1);
+  const tv = transitionVisual(c, t, tin, tout);
   el.style.display = active && !tr.hidden ? 'block' : 'none';
-  el.style.zIndex = z;
+  el.style.zIndex = tin ? z + 1 : z;                    // the incoming clip is drawn over the held outgoing one
   el.style.width = bw + 'px'; el.style.height = bh + 'px';
-  el.style.left = (c.x * SW - bw / 2) + 'px'; el.style.top = (c.y * SH - bh / 2) + 'px';
-  el.style.transform = `rotate(${c.rot || 0}deg) scale(${c.scale || 1})`;
-  el.style.opacity = (c.opacity ?? 1) * fadeGain(c, t);
+  el.style.left = (c.x * SW - bw / 2 + tv.dx * SW) + 'px'; el.style.top = (c.y * SH - bh / 2) + 'px';
+  el.style.transform = `rotate(${c.rot || 0}deg) scale(${(c.scale || 1) * tv.scale})`;
+  el.style.clipPath = tv.reveal < 1 ? `inset(0 ${((1 - tv.reveal) * 100).toFixed(2)}% 0 0)` : 'none';
+  el.style.opacity = (c.opacity ?? 1) * fadeGain(c, t, !!tout) * tv.opacity;
   el.style.filter = cssFilter(c.fx);
   const a = assetById(c.asset);
   const video = n.media && c.type === 'video' ? n.media : null;
@@ -235,8 +247,13 @@ function updateText(n, c, tr, t, active, z) {
       textShadow: tx.shadow ? `0 ${(fs * tx.shadow).toFixed(1)}px ${(fs * tx.shadow * 1.6).toFixed(1)}px rgba(0,0,0,.7)` : 'none',
     });
     const st = textAnimState(tx.anim, t - c.start, endOf(c) - t, tx.content);
-    const shown = st.visibleChars == null ? (tx.content || '') : revealText(tx.content, st.visibleChars);
-    if (el.textContent !== shown) el.textContent = shown;
+    // Unrevealed characters stay in the layout (invisible) so centred text does not shift while typing, as in the export.
+    const full = tx.content || '';
+    const shown = st.visibleChars == null ? full : revealText(full, st.visibleChars);
+    if (el.dataset.shown !== shown || el.dataset.full !== full) {
+      el.dataset.shown = shown; el.dataset.full = full; el.textContent = shown;
+      if (shown.length < full.length) el.append(h('span', { class: 'txt-rest', 'aria-hidden': 'true', style: 'visibility:hidden' }, full.slice(shown.length)));
+    }
     scale = st.scale; op *= st.opacity; dyPx = st.dy * fs; blurPx = st.blur * fs;
   } else {
     const cs = { ...(S.p.captionStyle || {}), ...(c.style || {}) };
@@ -272,18 +289,20 @@ function updateText(n, c, tr, t, active, z) {
 export function render() {
   if (!S.p) return;
   const t = S.t, order = S.p.tracks.map(x => x.id), live = new Set();
+  const tm = transitionMap(S.p.clips, fps());
   for (const c of S.p.clips) {
     const tr = trackById(c.track); if (!tr) continue;
-    if (!(t >= c.start - 1.2 && t <= endOf(c) + .4)) continue;
+    const tin = tm.incoming.get(c.id) || null, tout = tm.outgoing.get(c.id) || null, ext = tout ? tout.dur : 0;
+    if (!(t >= c.start - 1.2 && t <= endOf(c) + ext + .4)) continue;
     live.add(c.id);
     let n = nodes.get(c.id);
     if (!n) { n = create(c); nodes.set(c.id, n); }
-    const active = t >= c.start - 1e-6 && t < endOf(c);
+    const active = t >= c.start - 1e-6 && t < endOf(c) + ext;
     const z = (order.length - order.indexOf(c.track)) * 10;
-    if (c.type === 'video' || c.type === 'image') updateVisual(n, c, tr, t, active, z);
+    if (c.type === 'video' || c.type === 'image') updateVisual(n, c, tr, t, active, z, tin, tout);
     else if (c.type === 'shape') updateShape(n, c, tr, t, active, z);
     else if (c.type === 'text' || c.type === 'caption') updateText(n, c, tr, t, active, z);
-    if (n.media) syncMedia(n, c, tr, t, active);
+    if (n.media) syncMedia(n, c, tr, t, active, ext);
   }
   for (const [id, n] of nodes) if (!live.has(id)) { destroy(n); nodes.delete(id); }
   updateSel();
