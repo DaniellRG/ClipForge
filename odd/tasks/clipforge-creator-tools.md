@@ -51,7 +51,7 @@ From the review table (L2): “Voz en off generada (TTS) | ❌ No | ✅ Medio: P
 - T2 — S2 — inline — verified: `test_styles.py` (16 tests, RED no table → GREEN; caption-style endpoint regression kept), `tests/js/mystyle.test.mjs` (5, RED module missing → GREEN); E2E step "a saved style restores format and text look in one undo step" (27/27 twice); 110 pytest, 45 Node. Risk: item 3 (caption-style validation extracted into the shared `_clean_caption_style`; covered by `test_caption_style_endpoint_keeps_its_validation`).
 - T3 — S3 — inline — verified: `test_preview.py` (13 tests, RED → GREEN), E2E step "15 s preview renders from the playhead, stays out of the exports list and is deleted on close" (real FFmpeg render, 15.0 s; 28/28); 123 pytest, 45 Node. Risk: item 3 (shared `render_project` gained the optional output window; full export unchanged and covered by the E2E export step) + item 2 (new file-serving route, token allow-list) → feature-end independent verifier.
 - T5 — S5 — delegated writer A (worktree; trigger: parallel independent unit + long-session context backstop) — done, `8e81804` (merged). RED: pytest 11 fail / Node ERR_MODULE_NOT_FOUND → GREEN: pytest 146, Node 53, E2E 29/29 (worktree). Known gap: typewriter preview shows the revealed prefix (centred text may shift) while export keeps layout via alpha; slide export is piecewise linear.
-- T6 — S6 — delegated writer B (worktree; same trigger) — in progress.
+- T6 — S6 — delegated writer B (worktree; same trigger) — done, `d0db772` merged in `d9aa7f2`. Snapshot of the no-transition filter graph taken before the change (unchanged after); pytest RED 9 fail on the old renderer → GREEN; seam check on merged code: pytest 163, Node 60, E2E 31/31.
 - T7 — S7 — pending.
 - T8 — S8 — pending.
 - T9 — S9 — pending (ask before adding the TTS dependency).
@@ -78,3 +78,7 @@ Independent verifier (sonnet) over d2d690a..546ec99: S2 PASS (differential fuzz 
 
 ### L7 — 2026-12-14 user
 After the creator-tools report (“¿Sigo con esas, empezando por textos animados y transiciones?”): “si dale”. Plan extended with S5–S9; T5 and T6 run as two parallel bounded writers in isolated worktrees from `99b1edd` (shared files `preview.js`, `inspector.js`, `browser_flow.py`, `README.md` are merged by the parent).
+
+### L-T5T6 — 2026-12-14 merge of the parallel writers
+Both worktree branches merged into `feat/creator-tools` (conflicts only in import lines of `preview.js` and adjacent E2E steps; kept both). Parent fix on merge: the typewriter preview kept only the revealed prefix, so centred text shifted while typing; unrevealed characters now stay in the layout as an invisible span (matches the export, which reveals with alpha). E2E asserts equal width partial vs full (195/195); its RED on the old preview was not run. Writer B also made `splitClip` drop `transIn` from the right half (a cut inside one clip must not clone the transition) and added `backend/tests/snapshots/` outside its declared surface (test-only snapshot; accepted). Known limits: black dip goes to the project background colour; transition preview rendering checked only for JS errors, export frames checked for a real blend. Risk: none — the no-transition render arguments are pinned by the snapshot test. Worktrees, branches and writer scratch removed.
+
