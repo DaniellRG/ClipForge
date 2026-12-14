@@ -226,7 +226,7 @@ export function splitClip(id, t, quiet = false) {
       c.volKeys = [...keys.filter(k => k[0] < d), [d, value]];
       r.volKeys = [[0, value], ...keys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
     }
-    c.dur = d; r.fadeIn = 0; c.fadeOut = 0;
+    c.dur = d; r.fadeIn = 0; c.fadeOut = 0; delete r.transIn;
     p.clips.push(r); rid = r.id;
   };
   quiet ? op(S.p) : change(op);

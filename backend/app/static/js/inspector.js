@@ -1,4 +1,5 @@
-import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow } from './store.js';
+import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, fps } from './store.js';
+import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
 import { $, h, icon, hydrate, toast, labelFor } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
 import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes } from './actions.js';
@@ -88,6 +89,27 @@ function stretchRows(c) {
 function fadeRows(c) {
   return [slider('Entrada', 0, 2, .05, () => c.fadeIn || 0, v => apply(k => { k.fadeIn = v; }), v => v.toFixed(1) + 's'), slider('Salida', 0, 2, .05, () => c.fadeOut || 0, v => apply(k => { k.fadeOut = v; }), v => v.toFixed(1) + 's')];
 }
+// "Transición de entrada": only on a video/image clip that starts where the previous clip of its track ends.
+function transitionRows(c) {
+  const prev = previousClip(S.p.clips, c, fps());
+  if (!prev) return [];
+  const type = () => (c.transIn && TRANSITION_TYPES.includes(c.transIn.type) ? c.transIn.type : '');
+  const dur = () => c.transIn?.dur ?? TRANSITION_DEFAULT;
+  const rows = [h('div', { class: 'sec' }, h('h4', {}, 'Transición de entrada')),
+    select('Transición de entrada', [['', 'Ninguna'], ...TRANSITION_TYPES.map(k => [k, TRANSITION_LABELS[k]])], type,
+      v => { change(() => { if (v) c.transIn = { type: v, dur: dur() }; else delete c.transIn; }); })];
+  if (type()) {
+    const max = Math.max(.2, Math.min(2, prev.dur / 2, c.dur / 2));
+    rows.push(slider('Duración', .2, +max.toFixed(2), .05, () => clampDuration(dur(), prev, c) ?? .2,
+      v => apply(k => { k.transIn = { type: type(), dur: v }; }), v => v.toFixed(2) + 's'),
+      h('button', { class: 'btn sm mt', onClick: () => change(p => {
+        const spec = { ...c.transIn };
+        for (const k of eligibleClips(p.clips, c.track, fps())) k.transIn = { ...spec };
+      }) }, 'Aplicar a todos los cortes'));
+  }
+  rows.push(h('p', { class: 'hint' }, 'El clip anterior se mantiene visible durante la transición; la duración total del video no cambia.'));
+  return rows;
+}
 function tabVideo(c) {
   const a = assetById(c.asset), box = h('div', {});
   box.append(chips([['fill', 'Llenar'], ['fit', 'Ajustar']], c.fit, v => { change(() => { c.fit = v; }); }),
@@ -110,7 +132,7 @@ function tabVideo(c) {
       slider('Suavidad del borde', 0, .5, .005, () => c.chroma?.blend ?? .08, v => chromaSet('blend', v), v => v.toFixed(2)),
       h('p', { class: 'hint' }, 'El verde se vuelve transparente y deja ver las pistas inferiores. Ajusta la tolerancia para limpiar el fondo y la suavidad para los bordes.'));
   }
-  box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), ...fadeRows(c),
+  box.append(h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), ...fadeRows(c), ...transitionRows(c),
     h('button', { class: 'btn sm mt', onClick: () => change(() => { Object.assign(c, { x: .5, y: .5, scale: 1, rot: 0, opacity: 1, crop: null, keys: null, frame: null, sx: 1, sy: 1, fadeIn: 0, fadeOut: 0 }); }) }, 'Restablecer transformación'));
   return box;
 }
