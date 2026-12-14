@@ -12,7 +12,7 @@ Acceptance:
 
 ### S2 — "Mi estilo" (saved style presets)
 From the review table (L2): “"Mi estilo" guardado (subtítulos, colores, ritmo) | 🟡 Parcial: hay estilos de subtítulos | ✅ Fácil: presets de estilo completos”. Agreed plan (L3): save the whole look as a named preset — caption style, text font/colours/animation, silence and take parameters, format (9:16, 16:9…); apply with one click to a new or the current project; export/import as a file; reuse the existing caption styles without duplicating.
-Acceptance: details fixed when T2 starts (explore caption-style application first); backend storage validated (name ≤ 60 chars, data ≤ 64 KB JSON object); apply is one undo step; export/import as `.json` with strict validation.
+Acceptance (fixed at T2 start): `styles` table + `GET/POST/DELETE /api/styles` (upsert by name, 201 with id; 404 on unknown delete); data keys only `aspect` (one of the app formats), `captionStyle` (same validation as caption styles, shared helper), `text` (look keys only, hex colours, anim none/pop/fade, numbers clamped), `silence` (noise -90..0, min 0.1..10, pad 0..0.5); name 1–60 chars; JSON ≤ 64 KB; Spanish errors. Capture = format + caption style + look of the selected text (else first text, else saved default) + last silence values; apply = one undo step, restyles every text clip keeping content and size, sets the text default and silence defaults; `.clipforge-style.json` files with strict format check, imported through the same server validation.
 
 ### S3 — 15-second preview before exporting
 From the review table (L2): “Vista previa de 15 s antes de exportar | ❌ No | ✅ Fácil”. Agreed plan (L3): in *Exportar*, a “Vista previa (15 s)” button renders quickly at 480p only the stretch from the playhead and shows it in the dialog; background job (cancellable, listed in *Trabajos*); the temporary file is deleted when the dialog closes.
@@ -23,7 +23,7 @@ User (L3): web page + installable app with subscription, free tier, “eso es ma
 
 ## Tasks
 - T1 — S1 — inline — verified: `tests/js/retakes.test.mjs` (6 tests, RED module missing → GREEN); E2E step "repeated takes are listed with the kept phrase and only the checked ones are cut in one undo step" (26/26, transcript fixture written to the E2E SQLite); 94 pytest, 39 Node. Risk: none (no backend change; reuses `silenceCuts`, `cutRange`, marks event).
-- T2 — S2 — inline — pending.
+- T2 — S2 — inline — verified: `test_styles.py` (16 tests, RED no table → GREEN; caption-style endpoint regression kept), `tests/js/mystyle.test.mjs` (5, RED module missing → GREEN); E2E step "a saved style restores format and text look in one undo step" (27/27 twice); 110 pytest, 45 Node. Risk: item 3 (caption-style validation extracted into the shared `_clean_caption_style`; covered by `test_caption_style_endpoint_keeps_its_validation`).
 - T3 — S3 — inline — pending.
 - T4 — S1–S3 — close: full suites, README, plan, memory; independent verifier only if a task's Risk line names a high-risk item.
 
@@ -39,3 +39,6 @@ Downloaded and transcribed locally (yt-dlp + faster-whisper small on CPU). All s
 
 ### L4 — T1 repeated takes
 Detection is client-side over `GET /api/assets/<id>/transcript` segments (`static/js/retakes.js`, reusing `silenceCuts` for clip/speed mapping), so no backend change. Entry points: inspector, IA panel, palette — one function `removeRetakes`, so it can be gated per plan later (S4). Ruler mark title made generic ("Tramo a quitar").
+
+### L5 — T2 "Mi estilo" and a recovered-draft bug
+Adding the E2E step made the old intermittent reload failure deterministic: drafts were compared with the server copy as JSON text, and the server sorts keys. Fixed separately (`bb72d9a`, logged as L66 in the audit document). Silence dialog now remembers the last values (`S.settings.silence`), which "Mi estilo" captures and restores; text presets show "Mi estilo" first when a text default exists.

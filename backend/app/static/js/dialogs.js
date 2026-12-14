@@ -1,6 +1,7 @@
 import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
 import { exportCutList } from './actions.js';
+import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.js';
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
@@ -650,4 +651,67 @@ export function openPalette(cmds) {
     else if (e.key === 'Enter' && shown[idx]) { m.close(); shown[idx].run(); }
   });
   draw(); inp.focus();
+}
+
+// ---------- Mi estilo ----------
+export function openStyles() {
+  if (!S.p) return;
+  const list = h('div', { class: 'list' }, h('p', { class: 'hint' }, 'Cargando…'));
+  const name = h('input', { type: 'text', maxlength: 60, placeholder: 'Ej.: Reels de tecnología' });
+  const draw = async () => {
+    try {
+      const rows = await api('/api/styles');
+      list.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'it' },
+        h('div', { class: 't' }, h('b', {}, r.name), h('span', { class: 'small muted' },
+          [r.data.aspect, r.data.captionStyle ? 'subtítulos' : '', r.data.text ? 'textos' : '', r.data.silence ? 'silencios' : ''].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn sm pri', onClick: () => use(r) }, 'Aplicar'),
+        h('button', { class: 'btn sm', title: 'Guardar como archivo para compartir o usar en otra PC', onClick: () => download(r) }, 'Exportar'),
+        h('button', { class: 'btn sm danger', title: 'Eliminar este estilo', 'aria-label': `Eliminar el estilo ${r.name}`, onClick: async () => {
+          if (!await confirmBox('Eliminar estilo', `“${r.name}” se borra.`, 'Eliminar')) return;
+          try { await api('/api/styles/' + r.id, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); }
+        } }, icon('trash'))))
+        : [h('p', { class: 'hint' }, 'Todavía no guardaste ningún estilo. Armá un proyecto como te gusta y guardalo acá.')]));
+      hydrate(list);
+    } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar: ' + e.message)); }
+  };
+  const use = r => {
+    let n = 0;
+    change(p => { n = applyStyle(p, r.data); });
+    if (r.data.text) S.settings.textStyle = r.data.text;
+    if (r.data.silence) S.settings.silence = r.data.silence;
+    saveSettings();
+    toast(`Estilo “${r.name}” aplicado${n ? ` (${n} texto${n === 1 ? '' : 's'})` : ''}. Se deshace con Ctrl+Z.`, 'ok');
+  };
+  const download = r => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([styleFile(r.name, r.data)], { type: 'application/json' }));
+    a.download = `${r.name.replace(/[^\w\- ]+/g, '').trim() || 'estilo'}.clipforge-style.json`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  const save = async (styleName, data) => {
+    try { await api('/api/styles', { body: { name: styleName, data } }); toast(`Estilo “${styleName}” guardado.`, 'ok'); draw(); return true; }
+    catch (e) { toast(e.message, 'err'); return false; }
+  };
+  const saveCurrent = async () => {
+    const n = name.value.trim();
+    if (!n) return toast('Poné un nombre para el estilo.');
+    if (await save(n, captureStyle(S.p, S.sel, S.settings))) name.value = '';
+  };
+  const importFile = () => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.json' });
+    input.addEventListener('change', async () => {
+      const file = input.files[0]; if (!file) return;
+      try { const f = parseStyleFile(await file.text()); await save(f.name, f.data); } catch (e) { toast(e.message, 'err'); }
+    });
+    input.click();
+  };
+  modal({ title: 'Mi estilo', wide: true,
+    body: h('div', {},
+      h('p', { class: 'hint' }, 'Guarda el formato, el diseño de los subtítulos, el aspecto de los textos (el seleccionado o el primero) y los valores de “Quitar silencios”. Al aplicarlo, los textos nuevos también usan ese aspecto.'),
+      h('div', { class: 'row mb' }, labelFor('Nombre del estilo', name), name, h('button', { class: 'btn pri', onClick: saveCurrent }, 'Guardar el estilo actual'),
+        h('button', { class: 'btn', onClick: importFile }, 'Importar archivo')),
+      list),
+    actions: [{ label: 'Cerrar' }] });
+  draw();
 }

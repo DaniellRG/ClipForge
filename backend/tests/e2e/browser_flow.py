@@ -318,6 +318,31 @@ def main():
                  f"csv rows={csv_text.count(chr(10)) - 1}, edl events={edl_text.count('FROM CLIP NAME')}, imported={bool(imported)}, "
                  f"duration {dur_before:.2f}→{dur_after:.2f}, after undo {media_undo}/{media_before}, missing reported={bool(missing_toast)}")
 
+            # --- "Mi estilo": save the current look, change it, apply it back in one undo step ---
+            page.evaluate("""import('/js/store.js').then(m => { const tr = m.ensureTrack('text', 'Texto');
+                m.addClip(m.newClip('text', { start: 0, dur: 2, track: tr.id, text: { content: 'Estilo', font: 'Impact', color: '#ffe14a', anim: 'pop', size: .08 } })); })""")
+            page.evaluate("import('/js/dialogs.js').then(m => m.openStyles())")
+            sty = page.locator(".modal", has_text="Mi estilo")
+            sty.get_by_label("Nombre del estilo").fill("E2E estilo")
+            sty.get_by_role("button", name="Guardar el estilo actual").click()
+            sty_row = sty.locator(".it", has_text="E2E estilo")
+            sty_row.wait_for(timeout=10000)
+            look_js = "import('/js/store.js').then(m => { const t = m.S.p.clips.find(c => c.type === 'text' && c.text.content === 'Estilo'); return [m.S.p.aspect, t.text.font, t.text.color]; })"
+            page.evaluate("""import('/js/store.js').then(m => m.change(p => { p.aspect = '16:9';
+                const t = p.clips.find(c => c.type === 'text' && c.text.content === 'Estilo'); t.text.font = 'Arial'; t.text.color = '#00ff00'; }))""")
+            changed_look = page.evaluate(look_js)
+            sty_row.get_by_role("button", name="Aplicar").click()
+            applied_look = page.evaluate(look_js)
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            undone_look = page.evaluate(look_js)
+            saved_styles = [x["name"] for x in api("/api/styles")[1]]
+            step("a saved style restores format and text look in one undo step",
+                 changed_look == ["16:9", "Arial", "#00ff00"] and applied_look == ["9:16", "Impact", "#ffe14a"]
+                 and undone_look == changed_look and saved_styles == ["E2E estilo"],
+                 f"changed={changed_look}, applied={applied_look}, undo={undone_look}, saved={saved_styles}")
+            page.keyboard.press("Escape")
+            page.evaluate("import('/js/store.js').then(m => m.change(p => { p.aspect = '9:16'; }))")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))
@@ -391,7 +416,13 @@ def main():
                     return False
             step("source file can be removed once the editor is closed", wait_for(remove_sources, 20))
             page.goto(BASE)
-            page.wait_for_selector(".card button:has-text('Relocalizar')", timeout=15000)
+            try:
+                page.wait_for_selector(".card button:has-text('Relocalizar')", timeout=15000)
+            except Exception:
+                print("DIAG dialogs:", page.evaluate("[...document.querySelectorAll('.modal')].map(x => x.innerText.slice(0, 200)).join(' | ')"))
+                print("DIAG server project:", json.dumps(api(f"/api/projects/{pid}")[1]["data"])[:3000])
+                print("DIAG draft:", page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('cfs.project-recovery')).map(k => localStorage.getItem(k).slice(0, 3000)).join(' || ')"))
+                raise
             shot(page, "06-missing-media")
             with page.expect_file_chooser() as fc:
                 page.click(".card button:has-text('Relocalizar')")

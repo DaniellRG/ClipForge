@@ -1,4 +1,4 @@
-import { S, emit, change, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
+import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot } from './store.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
 import { findRetakes, takeCuts } from './retakes.js';
@@ -111,7 +111,8 @@ export function removeSilences(clip) {
   const a = assetById(clip.asset); if (!a) return toast('El medio de ese clip ya no está en la biblioteca.', 'err'); if (!a.has_audio) return toast('Ese video no tiene audio.');
   const clipId = clip.id;
   const num = (value, min, max, step) => h('input', { type: 'number', value, min, max, step, class: 'num' });
-  const noise = num(-35, -90, 0, 1), minDur = num(.6, .1, 10, .1), pad = num(.12, 0, .5, .02);
+  const last = S.settings.silence || {};   // last used values, or the ones from a saved style
+  const noise = num(last.noise_db ?? -35, -90, 0, 1), minDur = num(last.min_dur ?? .6, .1, 10, .1), pad = num(last.pad ?? .12, 0, .5, .02);
   const list = h('div', { class: 'list sil-list' }), summary = h('p', { class: 'hint', 'aria-live': 'polite' }, 'Ajustá los valores y tocá “Analizar”.');
   let found = [], busy = false;   // found: [{ sil: [s, e] in media time, on: bool }]
   const opts = () => ({ pad: clamp(+pad.value || 0, 0, .5) });
@@ -134,6 +135,7 @@ export function removeSilences(clip) {
     if (busy) return; busy = true;
     try {
       const r = await runJob('Buscando silencios…', `/api/assets/${a.id}/silences`, { noise_db: +noise.value, min_dur: +minDur.value });
+      S.settings.silence = { noise_db: +noise.value, min_dur: +minDur.value, pad: opts().pad }; saveSettings();
       found = r.silences.map(sil => ({ sil, on: true }));
       if (!found.length) summary.textContent = 'No encontré silencios largos con estos valores.';
       draw();

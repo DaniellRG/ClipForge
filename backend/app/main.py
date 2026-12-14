@@ -161,6 +161,12 @@ def _caption_style_payload(body):
     name, style = body.get("name"), body.get("style")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
         return None, "El nombre debe tener entre 1 y 80 caracteres."
+    clean, error = _clean_caption_style(style)
+    return (None, error) if error else ((name.strip(), clean), None)
+
+
+def _clean_caption_style(style):
+    """Validated copy of a caption style, or (None, Spanish error). Shared by caption styles and "Mi estilo"."""
     if not isinstance(style, dict) or len(style) > 24:
         return None, "El diseño de subtítulos no es válido."
     allowed = {"label", "font", "base", "hl", "key", "out", "ow", "shadow", "upper", "box", "glow", "anim", "preset", "word", "keywords", "size", "brand"}
@@ -187,7 +193,104 @@ def _caption_style_payload(body):
         if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             return None, "El color de la marca no es válido."
         clean["brand"] = {"text": brand["text"].strip(), "color": color}
+    return clean, None
+
+
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
+TEXT_KEYS = {"font", "size", "color", "stroke", "strokeW", "bg", "bgOpacity", "bold", "italic", "upper", "anim", "shadow"}
+
+
+def _clean_text_style(text):
+    if not isinstance(text, dict):
+        return None, "El texto del estilo no es válido."
+    if set(text) - TEXT_KEYS:
+        return None, "El texto contiene opciones no compatibles."
+    clean = {}
+    for key, value in text.items():
+        if key in ("color", "stroke", "bg"):
+            if not isinstance(value, str) or not HEX.fullmatch(value):
+                return None, "El color del texto no es válido."
+            clean[key] = value
+        elif key in ("bold", "italic", "upper"):
+            clean[key] = bool(value)
+        elif key == "anim":
+            if value not in ("none", "pop", "fade"):
+                return None, "La animación del texto no es válida."
+            clean[key] = value
+        elif key == "font":
+            if not isinstance(value, str) or not 0 < len(value) <= 64:
+                return None, "La fuente no es válida."
+            clean[key] = value
+        else:
+            low, high = {"size": (.01, .3), "strokeW": (0, .5), "bgOpacity": (0, 1), "shadow": (0, .5)}[key]
+            clean[key] = max(low, min(high, request_number(value, "El valor del texto")))
+    return clean, None
+
+
+def _style_payload(body):
+    name, data = body.get("name"), body.get("data")
+    if not isinstance(name, str) or not 0 < len(name.strip()) <= 60:
+        return None, "El nombre debe tener entre 1 y 60 caracteres."
+    if not isinstance(data, dict):
+        return None, "El estilo no es válido."
+    if len(json.dumps(data)) > 64_000:
+        return None, "El estilo es demasiado grande."
+    if set(data) - {"aspect", "captionStyle", "text", "silence"}:
+        return None, "El estilo contiene opciones no compatibles."
+    clean = {}
+    if "aspect" in data:
+        if data["aspect"] not in ASPECTS:
+            return None, "El formato no es válido."
+        clean["aspect"] = data["aspect"]
+    if "captionStyle" in data:
+        clean["captionStyle"], error = _clean_caption_style(data["captionStyle"])
+        if error:
+            return None, error
+    if "text" in data:
+        clean["text"], error = _clean_text_style(data["text"])
+        if error:
+            return None, error
+    if "silence" in data:
+        sil = data["silence"]
+        if not isinstance(sil, dict) or set(sil) - {"noise_db", "min_dur", "pad"}:
+            return None, "Los valores de silencios no son válidos."
+        out = {}
+        for key, label, low, high, message in (
+                ("noise_db", "El nivel de ruido", -90, 0, "El nivel de ruido debe estar entre -90 y 0 dB."),
+                ("min_dur", "La duración mínima", .1, 10, "La duración mínima debe estar entre 0,1 y 10 segundos."),
+                ("pad", "El margen", 0, .5, "El margen debe estar entre 0 y 0,5 segundos.")):
+            if key in sil:
+                value = request_number(sil[key], label)
+                if not low <= value <= high:
+                    return None, message
+                out[key] = value
+        clean["silence"] = out
     return (name.strip(), clean), None
+
+
+@app.get("/api/styles")
+def styles_list():
+    return jsonify([{"id": r["id"], "name": r["name"], "data": json.loads(r["data"]), "updated_at": r["updated_at"]}
+                    for r in q("SELECT * FROM styles ORDER BY name COLLATE NOCASE")])
+
+
+@app.post("/api/styles")
+def style_save():
+    payload, error = _style_payload(json_object())
+    if error:
+        return err(error)
+    name, data = payload
+    ex("INSERT INTO styles(name,data) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data,updated_at=CURRENT_TIMESTAMP",
+       (name, json.dumps(data)))
+    return jsonify({"id": one("SELECT id FROM styles WHERE name=?", (name,))["id"]}), 201
+
+
+@app.delete("/api/styles/<int:sid>")
+def style_delete(sid):
+    if not one("SELECT id FROM styles WHERE id=?", (sid,)):
+        return err("Ese estilo ya no existe.", 404)
+    ex("DELETE FROM styles WHERE id=?", (sid,))
+    return jsonify({"ok": True})
 
 
 @app.post("/api/caption-styles")

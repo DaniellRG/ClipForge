@@ -4,7 +4,7 @@ import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
 import { LOOKS, captionControls } from './inspector.js';
-import { openYoutube, openYoutubeClips, openRecord, openHooks } from './dialogs.js';
+import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes } from './actions.js';
 
 const root = $('#library');
@@ -78,7 +78,7 @@ function addText(text, y = .5, dur = 3) {
   addClip(newClip('text', { start: S.t, dur, y, text: JSON.parse(JSON.stringify(text)), track: tr.id }));
 }
 function pText() {
-  const g = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, TEXT_PRESETS.map(([n, t, y]) => h('div', {}, h('div', { class: 'preset', onClick: () => addText(t, y) },
+  const g = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, (S.settings.textStyle ? [['Mi estilo', T({ content: 'Tu texto', ...S.settings.textStyle }), .5], ...TEXT_PRESETS] : TEXT_PRESETS).map(([n, t, y]) => h('div', {}, h('div', { class: 'preset', onClick: () => addText(t, y) },
     h('span', { style: { fontFamily: `"${t.font}",Arial`, fontSize: '13px', color: t.color, fontWeight: t.bold ? 800 : 400, fontStyle: t.italic ? 'italic' : 'normal', textTransform: t.upper ? 'uppercase' : 'none', background: t.bgOpacity > .01 ? t.bg : 'transparent', padding: t.bgOpacity > .01 ? '2px 6px' : 0, webkitTextStroke: t.strokeW ? `${Math.min(2, t.strokeW * 18)}px ${t.stroke}` : 0, paintOrder: 'stroke fill', textShadow: t.shadow ? `0 0 8px ${t.color}` : 'none' } }, t.content)), h('div', { class: 'plabel' }, n))));
   return [head('Texto'), body(g, h('p', { class: 'hint mt' }, 'Tocá un estilo para agregarlo en el cursor. Después editá el texto en el panel del centro y arrastralo en la vista previa.'))];
 }
@@ -183,7 +183,7 @@ async function pAI() {
       sel([['fill', 'Centrado'], ['follow', 'Seguir persona'], ['blur', 'Fondo desenfocado']], aiState.layout, v => aiState.layout = v)),
     h('div', { class: 'row' }, sel(captionOptions, aiState.style, v => { aiState.style = v; deleteStyle.disabled = !v.startsWith('saved:'); }), deleteStyle), expBtn);
   wrap.append(sec('Herramientas sobre el clip seleccionado',
-    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'), h('button', { class: 'btn sm', onClick: () => removeRetakes() }, 'Quitar tomas repetidas'),
+    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'), h('button', { class: 'btn sm', onClick: () => removeRetakes() }, 'Quitar tomas repetidas'), h('button', { class: 'btn sm', onClick: openStyles }, 'Mi estilo'),
       h('button', { class: 'btn sm', onClick: () => reframe('follow') }, 'Reencuadre: seguir a quien habla'), h('button', { class: 'btn sm', onClick: () => reframe('person') }, 'Reencuadre: persona fija'),
       h('button', { class: 'btn sm', onClick: () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); } }, 'Ideas de gancho'))));
   load(false).catch(e => toast(e.message, 'err'));
