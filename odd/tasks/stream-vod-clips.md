@@ -13,7 +13,7 @@ Acceptance: the same dialog accepts YouTube, Twitch VOD (`https://www.twitch.tv/
 Manual ranges download only those ranges (yt-dlp `download_ranges`, as YouTube). AI suggestions work too; assumption: Kick has no audio-only stream, so AI fetches the lowest-quality stream of the whole VOD (Twitch uses `Audio_Only`); the dialog warns that AI on long broadcasts downloads the whole audio/lowest quality first.
 
 ## Tasks
-- T1 — S1–S3 — delegated writer (trigger: long-session context backstop; one unit, backend + frontend depend on each other) — pending.
+- T1 — S1–S3 — delegated writer (trigger: long-session context backstop; one unit, backend + frontend depend on each other) — implemented (`af77322` vendor hls.js 1.7.5, `aa3c82d` feature). RED: new pytest 38 fail + 34 errors on old code → GREEN: pytest 260, Node 75, E2E 36/36. Risk: items 2 (fetch proxy) and 5 (vendored lib) → independent verifier running.
 
 ## Log
 ### L1 — 2026-12-14 user request (verbatim)
@@ -21,3 +21,10 @@ Manual ranges download only those ranges (yt-dlp `download_ranges`, as YouTube).
 
 ### L2 — mapping
 Explorer map: dialog `dialogs.js:279-545` (`youtubeVideoId`, `youtubePlayerApi`, `loadPreview`, ranges, `createManualClips`, `analyzeVideo`); routes `main.py:451-532`; `ingest.py` `normalize_youtube_url` (allow-list), `_yt_opts`, `yt_download_audio_temp` (`ba`), `yt_download_ranges` (+batch); tests fake yt-dlp with `_FakeYDL` in `tests/test_residuals.py:90-136`; no CSP. Pre-existing weakness noted: `/api/youtube/info` and `/api/assets/import-youtube` pass unvalidated URLs to yt-dlp (out of scope unless touched).
+
+### L3 — 2026-12-14 user clarification (verbatim)
+“bueno me exprece mal, la cuestion es utilizar el boton el que ya te dije aprovecharlo al máximo que pueda colcor los enlaces de videso ya grabados ya terminados de twich y de kick esos videos ya terminados hacer lo mismo como se hace en youtube, si me entiendes colocar el enlace que me salga la vista previa, sacar los clic de esos videos entraerlo y listo seguir trabajando normalmente como hemos estado haciendo”. Confirms S1–S3 as written; no extra item.
+
+### L4 — writer delivery
+Deviation accepted pending verification: Kick playlists reference segments by absolute URLs on another host/path (`stream.kick.com/.../hls/160p30/0.ts`), so the proxy resolves references against the playlist and allows https/443/no userinfo on host suffixes `.cloudfront.net .ttvnw.net .twitch.tv .kick.com .live-video.net`; same-directory names stay, others become opaque `x<N>.<ext>` per token; only names seen in a fetched playlist are served; no redirects; caps 2 MB/20 MB, 20 s, 6 h, 50 tokens. Live check (throwaway storage): Kick and Twitch info 200, playlists rewritten (1738 / 1773 segments), segments 200 `video/mp2t`; bad names 404; real 5 s Kick range downloaded in 9 s (ffprobe 5.000 s, h264 1080p + aac). Writer scratch removed by the parent. Not exercised: Safari native HLS fallback.
+
