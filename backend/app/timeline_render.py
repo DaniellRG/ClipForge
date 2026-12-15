@@ -3,11 +3,12 @@ import math, re, shutil
 from pathlib import Path
 from . import faces
 from .config import TEMP
+from . import encoders
 from .ffmpeg_utils import run_ffmpeg
 from .subs_ass import build_ass
 
-CRF = {"alta": 18, "media": 23, "ligera": 28}
-PRESET = {"alta": "medium", "media": "veryfast", "ligera": "ultrafast"}
+# Blend modes the export understands: the ids are FFmpeg `blend=all_mode` names (the editor preview maps them to CSS in blendmodes.js).
+BLEND_MODES = ("screen", "multiply", "overlay", "lighten", "darken", "difference", "addition")
 ASPECTS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "3:4": (3, 4)}
 
 
@@ -170,6 +171,28 @@ def _track_transitions(clips, fps):
     return incoming, outgoing
 
 
+def _blend_mode(c):
+    """The clip's FFmpeg blend mode, or None for normal/absent/unknown values (those keep the plain overlay path)."""
+    mode = c.get("blend")
+    return mode if isinstance(mode, str) and mode in BLEND_MODES else None
+
+
+def _blend_layer(fc, cur, layer, tag, mode, xe, ye, W, H, fps, D, lo, hi, out):
+    """Blend `layer` onto the composited `cur` with `mode`; the new base is labelled `out`.
+    The layer is first placed on a transparent canvas of the output size. blend() ignores alpha and mixes planes (so both go to RGB first), so the blended frame
+    is merged back over the base through the layer's own alpha: outside the clip (in space and time) the base is untouched."""
+    fc.append(f"color=c=black@0:s={W}x{H}:r={fps}:d={D:.3f},format=yuva420p[{tag}c]")
+    fc.append(f"[{tag}c][{layer}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto[{tag}l]")
+    fc.append(f"[{tag}l]split=2[{tag}m][{tag}a]")
+    fc.append(f"[{tag}a]alphaextract[{tag}k]")
+    fc.append(f"[{cur}]split=2[{tag}b][{tag}u]")
+    fc.append(f"[{tag}u]format=gbrp[{tag}g]")        # blend works plane by plane: RGB planes give the same result as the preview's CSS
+    fc.append(f"[{tag}m]format=gbrp[{tag}h]")
+    fc.append(f"[{tag}g][{tag}h]blend=all_mode={mode}[{tag}x]")
+    fc.append(f"[{tag}x][{tag}k]alphamerge,format=yuva420p[{tag}y]")
+    fc.append(f"[{tag}b][{tag}y]overlay=eof_action=pass:format=auto:enable='between(t,{lo:.3f},{hi:.3f})'[{out}]")
+
+
 def build_command(proj, assets, W, H, fps):
     """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración)."""
     D = project_duration(proj)
@@ -278,6 +301,10 @@ def build_command(proj, assets, W, H, fps):
                 if fx.get("vignette"):
                     ch.append("vignette=PI/4")
                 ch.append("format=yuva420p")
+                if c.get("flipH") is True:          # flip the finished layer, then rotate: same order as the preview's CSS transform
+                    ch.append("hflip")
+                if c.get("flipV") is True:
+                    ch.append("vflip")
                 if c.get("rot"):
                     rad = float(c["rot"]) * math.pi / 180
                     ch.append(f"rotate={rad:.5f}:c=none:ow=rotw({rad:.5f}):oh=roth({rad:.5f})")
@@ -301,6 +328,7 @@ def build_command(proj, assets, W, H, fps):
                     ch.append(f"colorchannelmixer=aa={float(c['opacity']):.3f}")
                 xe, ye = f"main_w*{float(c.get('x', .5)):.4f}-overlay_w/2", f"main_h*{float(c.get('y', .5)):.4f}-overlay_h/2"
                 seq += 1
+                blend = _blend_mode(c)
                 if in_t and in_t[0] in ("wipe", "zoom"):
                     # the effect needs per-frame expressions: run it on the first T seconds only, then overlay the rest untouched
                     T = in_t[1]
@@ -313,18 +341,25 @@ def build_command(proj, assets, W, H, fps):
                         fx_head = (f"fade=t=in:st=0:d={T:.3f}:alpha=1,scale=w='trunc(iw*{zs}/2)*2':h='trunc(ih*{zs}/2)*2':eval=frame")
                     fc.append(f"[vh{seq}]trim=duration={T:.3f},setpts=PTS-STARTPTS,{fx_head},setpts=PTS-STARTPTS+{s0:.3f}/TB[vi{seq}]")
                     fc.append(f"[vr{seq}]trim=start={T:.3f},setpts=PTS-STARTPTS+{s0 + T:.3f}/TB[vt{seq}]")
-                    fc.append(f"[{cur}][vi{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
-                              f"enable='between(t,{s0:.3f},{s0 + T:.3f})'[oh{seq}]")
-                    fc.append(f"[oh{seq}][vt{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
-                              f"enable='between(t,{s0 + T:.3f},{e0 + extra:.3f})'[o{seq}]")
+                    if blend:
+                        _blend_layer(fc, cur, f"vi{seq}", f"bh{seq}", blend, xe, ye, W, H, fps, D, s0, s0 + T, f"oh{seq}")
+                        _blend_layer(fc, f"oh{seq}", f"vt{seq}", f"bt{seq}", blend, xe, ye, W, H, fps, D, s0 + T, e0 + extra, f"o{seq}")
+                    else:
+                        fc.append(f"[{cur}][vi{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                                  f"enable='between(t,{s0:.3f},{s0 + T:.3f})'[oh{seq}]")
+                        fc.append(f"[oh{seq}][vt{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                                  f"enable='between(t,{s0 + T:.3f},{e0 + extra:.3f})'[o{seq}]")
                 else:
                     ch.append(f"setpts=PTS-STARTPTS+{s0:.3f}/TB")
                     fc.append(f"[{k}:v]{','.join(ch)}[v{seq}]")
                     if in_t and in_t[0] == "slide":
                         xe = f"'{xe}+main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})'"
-                    fc.append(f"[{cur}][v{seq}]overlay=x={xe}:"
-                              f"y={ye}:eof_action=pass:format=auto:"
-                              f"enable='between(t,{s0:.3f},{e0 + extra:.3f})'[o{seq}]")
+                    if blend:
+                        _blend_layer(fc, cur, f"v{seq}", f"bl{seq}", blend, xe, ye, W, H, fps, D, s0, e0 + extra, f"o{seq}")
+                    else:
+                        fc.append(f"[{cur}][v{seq}]overlay=x={xe}:"
+                                  f"y={ye}:eof_action=pass:format=auto:"
+                                  f"enable='between(t,{s0:.3f},{e0 + extra:.3f})'[o{seq}]")
                 cur = f"o{seq}"
             # ---- audio ----
             has_a = typ == "audio" or (typ == "video" and a.get("has_audio"))
@@ -419,6 +454,7 @@ def render_project(proj, assets, opts, upd, out_path):
     W, H = out_size(proj.get("aspect", "9:16"), res)
     fps = int(opts.get("fps") or proj.get("fps") or 30)
     quality = opts.get("quality", "alta")
+    video_args = encoders.video_args(opts.get("codec") or "h264", quality, bool(opts.get("hardware")))
     inputs, maps, graph, warns, D, has_ass = build_command(proj, assets, W, H, fps)
     work = TEMP / f"render_{abs(hash(str(out_path))) % 10**8}"
     shutil.rmtree(work, ignore_errors=True)
@@ -428,8 +464,7 @@ def render_project(proj, assets, opts, upd, out_path):
             (work / "subs.ass").write_text(build_ass(proj, W, H, D), encoding="utf-8")
         (work / "graph.txt").write_text(graph, encoding="utf-8")
         win, out_len = window_args(opts.get("window"), D)
-        tail = (win or ["-t", f"{D:.3f}"]) + ["-r", str(fps), "-c:v", "libx264", "-preset", PRESET.get(quality, "medium"),
-                "-crf", str(CRF.get(quality, 18)), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        tail = (win or ["-t", f"{D:.3f}"]) + ["-r", str(fps)] + video_args + ["-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(out_path)]
         upd(5, "Renderizando…")
         # FFmpeg >= 7 usa "-/filter_complex archivo"; las versiones viejas, "-filter_complex_script". Probamos ambas.

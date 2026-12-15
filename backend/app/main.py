@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, faces, ingest, media, projects, sfx, tts
+from . import ai, beats, encoders, faces, ingest, media, projects, sfx, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -1327,6 +1327,12 @@ def _do_export(pid, proj, opts, upd):
     return {"export_id": eid, "name": name, "warning": r["warning"]}
 
 
+@app.get("/api/encoders")
+def encoders_list():
+    """Codecs the export dialog can offer on this PC (hardware ones only after a successful test encode)."""
+    return jsonify({"codecs": encoders.codec_options()})
+
+
 @app.post("/api/projects/<int:pid>/export")
 def export(pid):
     b = request.json or {}
@@ -1337,6 +1343,10 @@ def export(pid):
     if not proj.get("clips"):
         return err("La línea de tiempo está vacía.")
     opts = {k: v for k, v in b.items() if k != "data"}
+    try:
+        opts.update(encoders.validate_export_options(opts))     # allow-lists for codec, resolution, fps, hardware
+    except ValueError as e:
+        raise InvalidRequest(str(e))
     retry = {"kind": "export", "project_id": pid, "project": proj, "options": opts}
     return jsonify({"job_id": start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)})
 

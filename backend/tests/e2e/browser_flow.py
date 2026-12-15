@@ -755,6 +755,69 @@ def main():
             page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % au_before)
             step("the audio steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == au_before)
 
+            # --- flip, blend modes and export formats (pro editing S4, S6, S8) ---
+            fb_before = page.evaluate(STORE + "m.S.undo.length)")
+            fb_id = page.evaluate("""import('/js/store.js').then(m => { const c = m.S.p.clips.filter(c => c.type === 'video').sort((a, b) => b.dur - a.dur)[0];
+                if (!c) return null; m.select(c.id); return c.id; })""")
+            page.evaluate("import('/js/preview.js').then(p => import('/js/store.js').then(m => { const c = m.clipById('%s'); p.seek(c.start + 0.3); }))" % fb_id)
+            fb_state = lambda: page.evaluate("import('/js/store.js').then(m => { const c = m.clipById('%s'); return { flipH: c.flipH === true, flipV: c.flipV === true, blend: c.blend || 'normal', undo: m.S.undo.length }; })" % fb_id)
+            layers_js = "[...document.querySelectorAll('#stage .media-frame')].filter(e => e.style.display === 'block').map(e => ({ t: e.style.transform, b: e.style.mixBlendMode }))"
+            page.locator("#inspector .tabs button", has_text="Vídeo").click()
+            page.locator("#inspector .f", has_text="Voltear horizontal").locator(".tog").click()
+            fb1 = fb_state()
+            flipped_layer = wait_for(lambda: any(l["t"].startswith("rotate(0deg) scale(-") for l in page.evaluate(layers_js)), 5)
+            step("Voltear horizontal in the inspector toggles flipH as one undo step and the stage layer gets a negative scaleX",
+                 fb1["flipH"] and not fb1["flipV"] and fb1["undo"] == fb_before + 1 and flipped_layer, f"{fb1}, layers={page.evaluate(layers_js)}")
+            page.locator("#inspector .f", has_text="Modo de fusión").locator("select").select_option("screen")
+            fb2 = fb_state()
+            blend_layer = wait_for(lambda: any(l["b"] == "screen" for l in page.evaluate(layers_js)), 5)
+            shot(page, "inspector-flip-blend")
+            step("choosing Pantalla sets blend=screen as one undo step and the stage layer gets mix-blend-mode: screen",
+                 fb2["blend"] == "screen" and fb2["undo"] == fb1["undo"] + 1 and blend_layer, f"{fb2}, layers={page.evaluate(layers_js)}")
+            page.locator(f".clip[data-id='{fb_id}']").scroll_into_view_if_needed()
+            page.locator(f".clip[data-id='{fb_id}']").click(button="right")
+            page.get_by_role("menuitem", name="Voltear vertical").click()
+            fb3 = fb_state()
+            step("Voltear vertical from the clip context menu toggles flipV as one undo step",
+                 fb3["flipV"] and fb3["flipH"] and fb3["undo"] == fb2["undo"] + 1, f"{fb3}")
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % fb_before)
+            fb_reset = page.evaluate(STORE + "[m.S.undo.length, m.S.p.clips.some(c => c.flipH || c.flipV || c.blend)])")
+            step("undoing the flip and blend steps restores the project", fb_reset == [fb_before, False], f"{fb_reset}")
+
+            page.evaluate("import('/js/dialogs.js').then(m => m.openExport())")
+            fx_dlg = page.locator(".modal", has_text="Exportar video")
+            fx_codec = fx_dlg.get_by_label("Códec")
+            wait_for(lambda: fx_codec.locator("option").count() >= 3, 60)
+            fx_codecs = fx_codec.locator("option").all_inner_texts()
+            fx_res = fx_dlg.get_by_label("Calidad").locator("option").all_inner_texts()
+            fx_fps = fx_dlg.get_by_label("Fotogramas").locator("option").all_inner_texts()
+            shot(page, "export-dialog-codecs")
+            step("the export dialog lists H.264, HEVC and AV1 and offers 2160p and 60 fps",
+                 fx_codecs[:3] == ["H.264", "HEVC (H.265)", "AV1"] and any("2160p" in r for r in fx_res) and "60 fps" in fx_fps,
+                 f"codecs={fx_codecs}, resolutions={fx_res}, fps={fx_fps}")
+            page.keyboard.press("Escape")
+            enc_status, enc_body = api("/api/encoders")
+            step("GET /api/encoders reports the codecs this PC can encode", enc_status == 200 and [c["id"] for c in enc_body["codecs"]][:3] == ["h264", "hevc", "av1"], f"{enc_body}")
+            bad_status = [api(f"/api/projects/{pid}/export", "POST", b)[0] for b in ({"codec": "vp9"}, {"resolution": "9999"}, {"fps": 240})]
+            step("export rejects an unknown codec, resolution or frame rate with 400", bad_status == [400, 400, 400], f"{bad_status}")
+            # A short HEVC export (2 s of the first video clip, 480p) through the same endpoint the dialog uses.
+            hv_proj = page.evaluate("""import('/js/store.js').then(m => { const p = JSON.parse(JSON.stringify(m.S.p));
+                const c = p.clips.filter(c => c.type === 'video')[0]; c.start = 0; c.dur = 2; p.clips = [c]; return p; })""")
+            hv_status, hv_job = api(f"/api/projects/{pid}/export", "POST", {"resolution": "480", "fps": "30", "quality": "ligera", "codec": "hevc", "data": hv_proj})
+            hv_done = wait_for(lambda: (lambda j: j if j["status"] in ("done", "failed", "cancelled") else None)(api(f"/api/jobs/{hv_job['job_id']}")[1]), 180) if hv_status == 200 else None
+            hv_file = storage / "exports" / hv_done["result"]["name"] if hv_done and hv_done["status"] == "done" else None
+            hv_probe = {}
+            if hv_file and hv_file.exists():
+                probed = subprocess.run([ffbin("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string", "-of", "json", str(hv_file)],
+                                        capture_output=True, text=True)
+                hv_probe = (json.loads(probed.stdout or "{}").get("streams") or [{}])[0]
+            step("exporting a short range with HEVC produces a file whose ffprobe codec is hevc (tagged hvc1)",
+                 hv_probe.get("codec_name") == "hevc" and hv_probe.get("codec_tag_string") == "hvc1", f"status={hv_status}, job={hv_done and hv_done['status']}, error={hv_done and hv_done.get('error')}, probe={hv_probe}")
+            if hv_done and hv_done["status"] == "done":
+                api(f"/api/exports/{hv_done['result']['export_id']}", "DELETE")
+            step("the flip, blend and export-format steps leave the project and exports as they were",
+                 page.evaluate(STORE + "m.S.undo.length)") == fb_before and not api("/api/exports")[1])
+
             # --- professional subtitles panel: sub-tabs, style picker, one-click position/size, script and .srt import ---
             sb_undo = page.evaluate(STORE + "m.S.undo.length)")
             sb_tab = page.evaluate(STORE + "m.S.tab)")

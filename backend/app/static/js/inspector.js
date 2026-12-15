@@ -8,6 +8,7 @@ import { api } from './api.js';
 import { seek } from './preview.js';
 import { beatsFor, beatsPending } from './beats.js';
 import { POSITIONS, SIZE_NAMES, posY, sizeValue, activeSize, activePos, sampleStyle } from './subtitles.js';
+import { BLEND_MODES, BLEND_LABELS, blendOf } from './blendmodes.js';
 import { MARKS, TREATMENTS, EFFECTS, formatDb, parseDb, dbToSlider, volToSlider, sliderToVol, linearToDb, fadeCurve, cleanAudio, effectUsesAmount } from './audiofx.js';
 
 const root = $('#inspector');
@@ -186,10 +187,19 @@ function sfxRows(c) {
     h('button', { class: 'btn sm', onClick: () => addSoundEffect(c, pick()) }, 'Agregar sonido'),
     h('p', { class: 'hint' }, 'Se agrega en la pista de audio “Efectos”, al inicio del clip. Los sonidos se generan en tu PC.')];
 }
+// "Voltear" and "Modo de fusión" for video and image clips; each edit is one undo step.
+function flipBlendRows(c) {
+  const flip = key => v => change(() => { if (v) c[key] = true; else delete c[key]; });
+  return [h('div', { class: 'sec' }, h('h4', {}, 'Voltear y fusión')),
+    toggle('Voltear horizontal', () => c.flipH === true, flip('flipH')),
+    toggle('Voltear vertical', () => c.flipV === true, flip('flipV')),
+    select('Modo de fusión', BLEND_MODES.map(m => [m, BLEND_LABELS[m]]), () => blendOf(c), v => change(() => { if (v === 'normal') delete c.blend; else c.blend = v; })),
+    h('p', { class: 'hint' }, 'El modo de fusión mezcla el clip con lo que hay debajo (Pantalla aclara, Multiplicar oscurece). Se ve igual al exportar.')];
+}
 function tabVideo(c) {
   const a = assetById(c.asset), box = h('div', {});
   box.append(chips([['fill', 'Llenar'], ['fit', 'Ajustar']], c.fit, v => { change(() => { c.fit = v; }); }),
-    ...positionRows(c), h('div', { class: 'sec' }, h('h4', {}, 'Recorte y encuadre')));
+    ...positionRows(c), ...flipBlendRows(c), h('div', { class: 'sec' }, h('h4', {}, 'Recorte y encuadre')));
   const [W, H] = canvasDims(), fr = c.frame || {};
   box.append(h('div', { class: 'seg' },
     h('button', { class: 'btn sm', onClick: async () => { try { const r = await cropDialog(a, c.in + (Math.max(0, S.t - c.start)) * (c.speed || 1), (W * (fr.w ?? 1)) / (H * (fr.h ?? 1)), 'Elegí la zona que se verá'); change(() => { c.crop = r; c.keys = null; }); } catch (e) { /* cancelado */ } } }, icon('crop'), 'Recortar…'),

@@ -3,6 +3,7 @@ import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
 import { transitionMap, transitionState } from './transitions.js';
+import { cssBlend } from './blendmodes.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -192,7 +193,10 @@ function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
   el.style.zIndex = tin ? z + 1 : z;                    // the incoming clip is drawn over the held outgoing one
   el.style.width = bw + 'px'; el.style.height = bh + 'px';
   el.style.left = (c.x * SW - bw / 2 + tv.dx * SW) + 'px'; el.style.top = (c.y * SH - bh / 2) + 'px';
-  el.style.transform = `rotate(${c.rot || 0}deg) scale(${(c.scale || 1) * tv.scale})`;
+  const sc = (c.scale || 1) * tv.scale;
+  // Flip is a negative scale applied before the rotation (right-most transform acts first), as the export does hflip/vflip before rotate.
+  el.style.transform = c.flipH === true || c.flipV === true ? `rotate(${c.rot || 0}deg) scale(${c.flipH === true ? -sc : sc}, ${c.flipV === true ? -sc : sc})` : `rotate(${c.rot || 0}deg) scale(${sc})`;
+  el.style.mixBlendMode = cssBlend(c.blend);
   el.style.clipPath = tv.reveal < 1 ? `inset(0 ${((1 - tv.reveal) * 100).toFixed(2)}% 0 0)` : 'none';
   el.style.opacity = (c.opacity ?? 1) * fadeGain(c, t, !!tout) * tv.opacity;
   el.style.filter = cssFilter(c.fx);

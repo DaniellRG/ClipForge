@@ -53,7 +53,7 @@ General rules for every S#:
   - Encoders missing from the user's FFmpeg are hidden.
 
 ## Tasks
-- T1 — S4, S6, S8 — delegated writer W1 (trigger: long-session context backstop; units run sequentially because they share timeline_render.py, preview.js and inspector.js) — pending
+- T1 — S4, S6, S8 — delegated writer W1 (trigger: long-session context backstop; units run sequentially because they share timeline_render.py, preview.js and inspector.js) — done. RED 15 fail (flip/blend) and 10 fail (export wiring) → GREEN. Real FFmpeg check: flip mirrored, screen blend in gbrp. Risk: none (see L3).
 - T2 — S1, S2 — delegated writer W2 — pending (after T1)
 - T3 — S3, S5, S7 — delegated writer W3 — pending (after T2)
 
@@ -62,3 +62,10 @@ L1 (2026-12-15) — The parent compared Concat's README feature list with the ed
 L2 — FFmpeg 9.1 (gyan full build) on this PC has libx265, libsvtav1, libaom-av1, the nvenc/qsv/amf encoders for HEVC and AV1, vidstabdetect/vidstabtransform, deshake, reverse/areverse, hflip/vflip and blend. Another PC's FFmpeg may lack some of them, so features detect them at runtime. Design choices:
 - Reverse and stabilize create derived media through jobs. The `reverse` filter buffers whole clips in RAM, and the preview can then play the derived file natively.
 - Speed ramps export as short constant-speed segments.
+L3 (2026-12-15) — W1 delivery. Deviations:
+- Blend applies to video and image only. Text is drawn by ASS after the overlays.
+- The flip goes right before rotation, matching the CSS order.
+- The flip menu items live in ctxmenu.js.
+- Export now rejects an unknown resolution, fps outside 1–60, or an invalid codec/hardware value with 400.
+Parent check on that stricter validation (named item 3): the old dialog only offered 480–2160 and 24/30/60, and a project's fps is limited to 24/30/60 (inspector select and default 30). No value the app sends is rejected, so it is not an unrequested break and no verifier is needed.
+On this PC, h264_nvenc passes the test encode. Totals: pytest 407, Node 161, E2E 89/89.

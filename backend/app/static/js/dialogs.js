@@ -19,7 +19,7 @@ export function openAspect() {
 // ---------- exportar ----------
 export function openExport() {
   if (!S.p.clips.length) return toast('La línea de tiempo está vacía.');
-  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality };
+  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', hardware: !!S.settings.hw };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
   // 15 s preview: starts by itself when the dialog opens; temporary file on the server, deleted when the dialog closes.
@@ -51,9 +51,28 @@ export function openExport() {
       if (!closed && !e.cancelled) { pvMsg.textContent = 'No se pudo generar la vista previa: ' + e.message; pvBar.remove(); }
     }
   };
+  // Codecs this PC can really encode (detected by the server; hardware ones only after a successful test encode).
+  let codecs = [{ id: 'h264', label: 'H.264', note: 'Compatible con casi todo. Archivos más pesados.', hardware: null }];
+  const codecSel = h('select', { onChange: e => { o.codec = e.target.value; S.settings.codec = o.codec; saveSettings(); drawCodecs(); } });
+  const codecNotes = h('ul', { class: 'hint codec-notes', style: { margin: '0 0 8px', paddingLeft: '18px' } });
+  const hwBox = h('input', { type: 'checkbox', id: 'exp-hw', onChange: e => { o.hardware = e.target.checked; S.settings.hw = o.hardware; saveSettings(); } });
+  const hwLabel = h('label', { for: 'exp-hw', class: 'small' }, 'Usar la placa de video');
+  const hwRow = h('div', { class: 'row mb', style: { display: 'none' } }, hwBox, hwLabel);
+  const drawCodecs = () => {
+    if (!codecs.some(c => c.id === o.codec)) o.codec = 'h264';
+    codecSel.replaceChildren(...codecs.map(c => h('option', { value: c.id, selected: c.id === o.codec }, c.label)));
+    codecNotes.replaceChildren(...codecs.map(c => h('li', { class: c.id === o.codec ? 'on' : '' }, h('b', {}, c.label + ': '), c.note)));
+    const cur = codecs.find(c => c.id === o.codec);
+    hwRow.style.display = cur && cur.hardware ? 'flex' : 'none';
+    hwLabel.textContent = cur && cur.hardware ? `Usar la placa de video (${cur.hardware})` : 'Usar la placa de video';
+    if (!(cur && cur.hardware)) o.hardware = false;          // never ask for hardware the PC cannot do
+    hwBox.checked = o.hardware;
+  };
+  api('/api/encoders').then(r => { if (!closed && r.codecs && r.codecs.length) { codecs = r.codecs; drawCodecs(); } }).catch(() => {});
   const body = h('div', {},
-    field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
+    field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K (2160p)']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
     field('Fotogramas', sel([['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], o.fps, v => { o.fps = v; S.settings.fps = v; saveSettings(); })),
+    field('Códec', codecSel), codecNotes, hwRow,
     field('Compresión', sel([['alta', 'Alta calidad (lento)'], ['media', 'Equilibrada'], ['ligera', 'Rápida (archivo mayor)']], o.quality, v => { o.quality = v; S.settings.quality = v; saveSettings(); })),
     h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`),
     h('div', { class: 'row mb' }, h('span', { class: 'small muted' }, 'Lista de cortes para otro editor:'),
@@ -67,7 +86,7 @@ export function openExport() {
       prog.style.display = 'block'; out.replaceChildren();
       try {
         await saveNow();
-        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, data: S.p } });
+        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, hardware: !!o.hardware, data: S.p } });
         const stop = h('button', { class: 'btn sm', onClick: () => { stop.disabled = true; cancelJob(job_id).catch(er => toast(er.message, 'err')); } }, 'Cancelar exportación');
         out.replaceChildren(stop);
         const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
@@ -81,6 +100,7 @@ export function openExport() {
       } catch (er) { out.replaceChildren(); msg.textContent = er.cancelled ? 'Exportación cancelada.' : ''; if (!er.cancelled) toast(er.message, 'err'); }
       busy = false; e.target.disabled = false; return false;
     } }] });
+  drawCodecs();
   makePreview();
 }
 

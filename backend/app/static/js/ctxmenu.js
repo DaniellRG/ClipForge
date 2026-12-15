@@ -1,5 +1,5 @@
 // Accessible context menu (role=menu) and the two timeline menus built on it.
-import { clipById, trackById } from './store.js';
+import { clipById, trackById, change } from './store.js';
 import { h } from './util.js';
 import { CLIP_COMMANDS, clipboardKind, pasteClipboard, addTextAt, toggleTrackFlag, runClipCommand } from './actions.js';
 
@@ -72,15 +72,23 @@ export function openMenu(items, { x = 0, y = 0, focusBack } = {}) {
 }
 
 // ---------- timeline menus ----------
-const SECTIONS = [['copy', 'duplicate', 'paste'], ['split', 'trimLeft', 'trimRight', 'join', 'freeze'], ['fit', 'fill', 'detach', 'saveAudio', 'captions'], ['mute', 'lock', 'remove'], ['silences', 'retakes', 'pace']];
+// Flip commands live here (not in actions.js CLIP_COMMANDS): same shape, one undo step each.
+const flipCommand = (key, label) => ({
+  label, key: '',
+  why: c => !['video', 'image'].includes(c.type) ? 'Solo para video e imágenes.' : (trackById(c.track) || {}).locked ? 'La pista está bloqueada.' : null,
+  run: c => change(p => { const k = p.clips.find(x => x.id === c.id); if (k) { if (k[key] === true) delete k[key]; else k[key] = true; } }),
+});
+const LOCAL_COMMANDS = { flipH: flipCommand('flipH', 'Voltear horizontal'), flipV: flipCommand('flipV', 'Voltear vertical') };
+const SECTIONS = [['copy', 'duplicate', 'paste'], ['split', 'trimLeft', 'trimRight', 'join', 'freeze'], ['fit', 'fill', 'flipH', 'flipV', 'detach', 'saveAudio', 'captions'], ['mute', 'lock', 'remove'], ['silences', 'retakes', 'pace']];
 
 export function clipMenuItems(c) {
   const items = [];
   for (const group of SECTIONS) {
     if (items.length) items.push({ separator: true });
     for (const name of group) {
-      const cmd = CLIP_COMMANDS[name];
-      items.push({ label: typeof cmd.label === 'function' ? cmd.label(c) : cmd.label, key: cmd.key, why: cmd.why(c), danger: name === 'remove', run: () => runClipCommand(name, clipById(c.id) || c) });
+      const cmd = LOCAL_COMMANDS[name] || CLIP_COMMANDS[name];
+      items.push({ label: typeof cmd.label === 'function' ? cmd.label(c) : cmd.label, key: cmd.key, why: cmd.why(c), danger: name === 'remove',
+        run: () => LOCAL_COMMANDS[name] ? cmd.run(clipById(c.id) || c) : runClipCommand(name, clipById(c.id) || c) });
     }
   }
   return items;
