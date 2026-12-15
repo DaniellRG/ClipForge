@@ -68,6 +68,7 @@ kbd{font:11px var(--font);background:var(--panel3);border-radius:4px;padding:1px
 .card .im{aspect-ratio:16/10;background:#0b0b0b center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:var(--dim)}
 .card .im i[data-i]{width:26px;height:26px}
 .card .nm{padding:5px 7px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.pick-asset{display:block;width:100%;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}.card.pick-asset:hover{border-color:var(--accent)}
 .card .du{position:absolute;right:5px;top:5px;background:rgba(0,0,0,.7);border-radius:4px;padding:0 5px;font-size:10.5px}
 .card .add{position:absolute;right:5px;bottom:28px;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#1a1100;display:flex;align-items:center;justify-content:center}
 /* hidden until hover or keyboard focus; opacity (not display:none) keeps them reachable with Tab */
@@ -104,7 +105,7 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 
 /* preview */
 #preview{background:#0c0c0c;position:relative}
-#stage-wrap{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:14px}
+#stage-wrap{flex:1;min-height:0;position:relative;isolation:isolate;/* own stacking context: stage layers and the selection frame stay under dialogs */ display:flex;align-items:center;justify-content:center;padding:14px}
 #stage{position:relative;background:#000;overflow:hidden;box-shadow:0 0 0 1px #2a2a2a;flex:none;container-type:size}
 #stage .lyr{position:absolute;left:0;top:0;transform-origin:50% 50%;will-change:transform}
 #stage .media-frame{overflow:hidden}
@@ -121,9 +122,12 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 #sel-box .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}#sel-box .h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
 #sel-box .h.n,#sel-box .h.s{width:24px;height:9px;left:calc(50% - 12px);cursor:ns-resize}#sel-box .h.n{top:-6px}#sel-box .h.s{bottom:-6px}
 #sel-box .h.e,#sel-box .h.w{width:9px;height:24px;top:calc(50% - 12px);cursor:ew-resize}#sel-box .h.e{right:-6px}#sel-box .h.w{left:-6px}
-#transport{flex:none;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 10px;padding:8px 14px 12px}
+/* three columns so the buttons sit in the true centre whatever the timecode and side button widths are */
+#transport{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px 10px;padding:8px 14px 12px}
+#transport .tc{justify-self:start;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#transport #tp-guides{justify-self:end}
 .tc{color:var(--accent);font:12px ui-monospace,Consolas,monospace;min-width:170px}
-.tbtns{display:flex;align-items:center;gap:6px;margin:0 auto}
+.tbtns{display:flex;align-items:center;gap:6px}
 .tbtns button{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#cfcfcf}
 .tbtns button:hover{background:var(--panel3)}
 .tbtns .playbtn{width:38px;height:38px;border-radius:50%;background:var(--text);color:#111}
@@ -253,3 +257,6 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .clip .beat-marks{position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:3;overflow:hidden}
 .clip .beat-marks i{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,226,102,.75);box-shadow:0 0 2px rgba(0,0,0,.6)}
 .beat-info{font-size:12px;color:var(--muted);margin:2px 0 8px}
+/* projects list: a frame of each project's first visual clip */
+.proj-thumb{flex:none;width:72px;height:44px;border-radius:6px;background:var(--panel3);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.proj-thumb img{width:100%;height:100%;object-fit:cover;display:block}

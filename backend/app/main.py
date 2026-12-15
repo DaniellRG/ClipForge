@@ -1170,10 +1170,20 @@ def projects_list():
             if not isinstance(clips, list):
                 raise ValueError
             r["aspect"], r["clips"], r["damaged"] = d.get("aspect"), len(clips), False
+            r["thumb_asset"] = _preview_asset(clips)
         except (TypeError, ValueError):
             r["aspect"], r["clips"], r["damaged"] = None, 0, True  # still listed so it can be deleted
+            r["thumb_asset"] = None
         out.append(r)
     return jsonify(out)
+
+
+def _preview_asset(clips):
+    """Asset of the earliest video or image clip, shown as the project's thumbnail in the list; None without one."""
+    visual = [c for c in clips if isinstance(c, dict) and c.get("type") in ("video", "image") and isinstance(c.get("asset"), int) and not isinstance(c.get("asset"), bool)]
+    def start(c):
+        return c.get("start") if isinstance(c.get("start"), (int, float)) else float("inf")
+    return min(visual, key=start)["asset"] if visual else None
 
 
 def _project_payload(body, required=True):

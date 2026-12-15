@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
 import { volumeAt } from './clipops.js';
+import { projectAssetIds, addMedia, keepMedia, newAssetIds } from './projectmedia.js';
 import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameProjectData } from './drafts.js';
 
 export { volumeAt };
@@ -98,8 +99,8 @@ export function snapshot() { S.undo.push(JSON.stringify(S.p)); if (S.undo.length
 export function touch(src) { scheduleSave(); emit('project', { src }); }
 export function change(fn, opts = {}) { if (opts.snap !== false) snapshot(); fn(S.p); touch(opts.src); }
 function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; emit('select'); } }
-export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.undo.pop()); fixSel(); touch(); }
-export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = JSON.parse(S.redo.pop()); fixSel(); touch(); }
+export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.undo.pop())); fixSel(); touch(); }
+export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.redo.pop())); fixSel(); touch(); }
 export function select(id) { if (S.sel === id) return; S.sel = id; emit('select'); }
 
 // ---------- proyecto ----------
@@ -107,6 +108,7 @@ export function migrate(p) {
   p.fps = p.fps || 30; p.bg = p.bg || '#000000'; p.aspect = p.aspect || '9:16';
   p.tracks = p.tracks || []; p.clips = p.clips || [];
   p.captionStyle = p.captionStyle || (S.presets ? { ...S.presets.caption_default } : {});
+  addMedia(p, projectAssetIds(p));   // media used by clips stays in the project's library even after its clips are deleted
   return p;
 }
 export async function openProject(id) {
@@ -132,7 +134,19 @@ export async function newProject(name = 'Proyecto sin título', aspect = '9:16')
   await openProject(r.id);
   return r.id;
 }
-export async function loadAssets() { S.assets = await api('/api/assets'); emit('assets'); }
+// Media imported while a project is open belongs to that project; the library only lists the open project's media.
+let knownAssets = null;
+export async function loadAssets() {
+  const list = await api('/api/assets');
+  const fresh = newAssetIds(knownAssets, list);
+  knownAssets = new Set(list.map(a => a.id));
+  S.assets = list;
+  if (fresh.length && S.p && !S.conflict && addMedia(S.p, fresh)) scheduleSave();
+  emit('assets');
+}
+export const projectAssets = () => { const ids = projectAssetIds(S.p); return S.assets.filter(a => ids.has(a.id)); };
+export const otherAssets = () => { const ids = projectAssetIds(S.p); return S.assets.filter(a => !ids.has(a.id)); };
+export function bringMedia(ids) { change(p => { addMedia(p, ids); }); emit('assets'); }
 
 // ---------- pistas ----------
 const LABEL = { video: 'Video', audio: 'Audio', text: 'Texto' };

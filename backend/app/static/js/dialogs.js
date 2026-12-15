@@ -1,4 +1,4 @@
-import { S, change, saveSettings, openProject, newProject, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
+import { S, change, saveSettings, openProject, newProject, projectAssets, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
 import { exportCutList } from './actions.js';
 import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.js';
@@ -225,6 +225,7 @@ export async function openProjects() {
   const draw = async () => {
     const rows = await api('/api/projects');
     list.replaceChildren(...rows.map(r => h('div', { class: 'it' },
+      h('div', { class: 'proj-thumb', 'aria-hidden': 'true' }, r.thumb_asset != null ? h('img', { src: `/api/assets/${r.thumb_asset}/thumb`, alt: '', loading: 'lazy', onError: e => e.currentTarget.remove() }) : icon('film')),
       h('div', { class: 't' }, h('b', {}, (r.id === S.pid ? '● ' : '') + r.name), h('span', { class: 'small muted' }, `${r.aspect || ''} · ${r.clips} clips · ${r.updated_at}`)),
       r.id === S.pid ? h('button', { class: 'btn sm', onClick: () => { m.close(); openVersions(); } }, 'Versiones')
         : h('button', { class: 'btn sm', onClick: async () => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } } }, 'Abrir'),
@@ -742,7 +743,7 @@ export function openPalette(cmds) {
   const m = modal({ title: 'Buscar', body: h('div', { style: { width: 'min(80vw,520px)' } }, inp, list) });
   const draw = () => {
     const q = inp.value.trim().toLowerCase();
-    const all = [...cmds, ...S.assets.map(a => ({ label: 'Agregar a la línea de tiempo: ' + a.name, run: () => addAssetClip(a) }))];
+    const all = [...cmds, ...projectAssets().map(a => ({ label: 'Agregar a la línea de tiempo: ' + a.name, run: () => addAssetClip(a) }))];
     shown = all.filter(c => !q || c.label.toLowerCase().includes(q)).slice(0, 12); idx = Math.min(idx, Math.max(0, shown.length - 1));
     list.replaceChildren(...shown.map((c, i) => h('div', { class: 'cmd' + (i === idx ? ' on' : ''), onClick: () => { m.close(); c.run(); } }, h('span', {}, c.label), c.key ? h('kbd', { style: { marginLeft: 'auto' } }, c.key) : null)));
   };

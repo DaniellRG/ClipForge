@@ -721,6 +721,52 @@ def main():
             page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % au_before)
             step("the audio steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == au_before)
 
+            # --- player layout: centred play button; stage frame and texts stay under dialogs ---
+            centre = page.evaluate("""(() => { const p = document.querySelector('#preview').getBoundingClientRect(), b = document.querySelector('#tp-play').getBoundingClientRect();
+                return (b.left + b.width / 2) - (p.left + p.width / 2); })()""")
+            step("the play button is centred in the player panel", abs(centre) <= 2, f"offset {centre:.1f}px")
+            page.evaluate(STORE + "m.select('%s'))" % au_id)
+            page.wait_for_timeout(200)
+            page.click("#btn-jobs")
+            page.locator(".modal", has_text="Trabajos").wait_for()
+            leaks = page.evaluate("""(() => { const b = document.querySelector('#sel-box').getBoundingClientRect(), out = [];
+                for (const [x, y] of [[b.left, b.top], [b.right, b.bottom], [b.left + b.width / 2, b.top + b.height / 2], [b.left + b.width / 2, b.top]]) {
+                  const el = document.elementFromPoint(x, y); if (el && el.closest('#stage-wrap')) out.push(el.id || el.className || el.tagName); }
+                return { shown: b.width > 0, out }; })()""")
+            page.keyboard.press("Escape")
+            page.evaluate(STORE + "m.select(null))")
+            step("with a dialog open, the selection frame and stage layers stay under it", leaks["shown"] and not leaks["out"], f"{leaks}")
+
+            # --- per-project library and project thumbnails ---
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
+            pid0 = page.evaluate(STORE + "m.S.pid)")
+            cards0 = page.locator(".card").count()
+            page.click("#btn-projects")
+            projects_modal = page.locator(".modal", has_text="Proyectos")
+            projects_modal.wait_for()
+            thumb_ok = wait_for(lambda: page.evaluate("""(() => { const im = document.querySelector('.modal .proj-thumb img');
+                return !!(im && im.complete && im.naturalWidth > 0); })()"""), 6)
+            projects_modal.locator("button", has_text="Nuevo proyecto").click()
+            wait_for(lambda: page.evaluate(STORE + "m.S.pid)") != pid0, 6)
+            pid1 = page.evaluate(STORE + "m.S.pid)")
+            page.wait_for_timeout(300)
+            cards_new = page.locator(".card").count()
+            page.locator("button", has_text="Medios de otros proyectos").click()
+            picker = page.locator(".modal", has_text="Medios de otros proyectos")
+            picker.wait_for()
+            offered = picker.locator(".pick-asset").count()
+            picker.locator(".pick-asset").first.click()
+            page.keyboard.press("Escape")
+            cards_added = wait_for(lambda: page.locator(".card").count() == 1, 4)
+            page.evaluate(STORE + "m.openProject(%d))" % pid0)
+            page.wait_for_timeout(300)
+            cards_back = page.locator(".card").count()
+            api("/api/projects/%d" % pid1, "DELETE")
+            step("projects list shows a thumbnail of what each project contains", bool(thumb_ok))
+            step("a new project starts with an empty library and can bring media in from other projects; the old project keeps its media",
+                 cards0 > 0 and cards_new == 0 and offered > 0 and bool(cards_added) and cards_back == cards0,
+                 f"before={cards0}, new={cards_new}, offered={offered}, added={bool(cards_added)}, back={cards_back}")
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

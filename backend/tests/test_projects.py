@@ -59,3 +59,17 @@ def test_existing_database_gets_revision_column(storage):
     assert "revision" in cols
     pid = db.ex("INSERT INTO projects(name,data) VALUES(?,?)", ("legacy", json.dumps(VALID)))
     assert db.one("SELECT revision FROM projects WHERE id=?", (pid,))["revision"] == 0
+
+
+def test_project_list_names_the_media_to_preview(client):
+    """Each listed project names the asset of its earliest visual clip (S4); text-only or empty projects name none."""
+    data = {"name": "P", "aspect": "9:16", "tracks": [{"id": "v1", "kind": "video"}, {"id": "a1", "kind": "audio"}],
+            "clips": [{"id": "a", "track": "a1", "type": "audio", "asset": 1, "start": 0, "dur": 5},
+                      {"id": "b", "track": "v1", "type": "video", "asset": 8, "start": 4, "dur": 3},
+                      {"id": "c", "track": "v1", "type": "image", "asset": 6, "start": 1, "dur": 2},
+                      {"id": "t", "track": "v1", "type": "text", "start": 0, "dur": 2}]}
+    pid = client.post("/api/projects", json={"data": data}).get_json()["id"]
+    empty = client.post("/api/projects", json={"name": "Vacío"}).get_json()["id"]
+    rows = {r["id"]: r for r in client.get("/api/projects").get_json()}
+    assert rows[pid]["thumb_asset"] == 6 and rows[pid]["clips"] == 4
+    assert rows[empty]["thumb_asset"] is None

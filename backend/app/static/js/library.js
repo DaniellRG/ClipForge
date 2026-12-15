@@ -1,4 +1,4 @@
-import { S, on, emit, change, selClip, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { S, on, emit, change, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
@@ -22,8 +22,8 @@ const sec = (t, ...k) => h('div', { class: 'sec' }, h('h4', {}, t), ...k);
 
 // ---------- Medios ----------
 function pMedia() {
-  const grid = h('div', { class: 'grid' });
-  for (const a of S.assets) {
+  const grid = h('div', { class: 'grid' }), mine = projectAssets(), others = otherAssets().filter(a => !a.missing);
+  for (const a of mine) {
     const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
       h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? icon('wave') : null),
       h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
@@ -62,7 +62,23 @@ function pMedia() {
   return [head('Medios'), body(h('div', { class: 'seg mb' }, h('button', { class: 'btn pri', onClick: () => emit('import-files') }, icon('plus'), 'Importar'),
     h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', title: 'Crear clips desde un enlace de YouTube, Twitch o Kick', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar'),
     h('button', { class: 'btn', title: 'Agrega los cortes de un CSV o una EDL usando los medios de la biblioteca', onClick: pickCutList }, icon('layers'), 'Lista de cortes')),
-    S.assets.length ? grid : drop)];
+    mine.length ? grid : drop,
+    others.length ? h('button', { class: 'btn mt', title: 'Usar en este proyecto medios que importaste en otros proyectos', onClick: openOtherMedia }, icon('film'), `Medios de otros proyectos (${others.length})`) : null)];
+}
+// Media imported in other projects: picking one adds it to this project's library (nothing is copied or re-imported).
+function openOtherMedia() {
+  const list = h('div', { class: 'grid' });
+  const draw = () => {
+    const others = otherAssets().filter(a => !a.missing);
+    list.replaceChildren(...others.map(a => h('button', { class: 'card pick-asset', title: `Agregar “${a.name}” a este proyecto`, 'aria-label': `Agregar ${a.name} a este proyecto`,
+      onClick: () => { bringMedia([a.id]); draw(); } },
+      h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? icon('wave') : null),
+      h('span', { class: 'du' }, a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000)), h('div', { class: 'nm' }, a.name))));
+    if (!others.length) list.replaceChildren(h('p', { class: 'hint' }, 'No quedan medios de otros proyectos.'));
+    hydrate(list);
+  };
+  modal({ title: 'Medios de otros proyectos', wide: true, body: h('div', {}, h('p', { class: 'hint' }, 'Tocá un medio para usarlo en este proyecto. No se copia ni se vuelve a importar.'), list), actions: [{ label: 'Listo', primary: true }] });
+  draw();
 }
 
 // ---------- Texto ----------
@@ -126,7 +142,7 @@ async function pSubs() {
 // ---------- IA ----------
 let aiState = { asset: null, count: 5, range: '20,60', aspect: '9:16', layout: 'fill', style: 'karaoke', picked: new Set(), clips: [] };
 async function pAI() {
-  const vids = S.assets.filter(a => a.kind === 'video');
+  const vids = projectAssets().filter(a => a.kind === 'video');
   const sc = selClip();
   if (sc && sc.asset && vids.some(a => a.id === sc.asset) && !aiState._touched) aiState.asset = sc.asset;
   if (!vids.some(a => a.id === aiState.asset)) aiState.asset = vids[0] && vids[0].id;
