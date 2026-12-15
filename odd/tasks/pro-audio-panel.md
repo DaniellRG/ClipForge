@@ -1,0 +1,24 @@
+# ClipForge Studio — professional audio panel and level meter
+Objective: redesign the inspector's Audio tab like the user's reference (volume in dB, fades with curves, treatments, audio effects, beat marks) and add a stereo level meter next to the timeline. Branch: `feat/pro-audio` from `4115b39` (local only). Runners: pytest, `node --test backend/tests/js`, E2E `backend/tests/e2e/browser_flow.py`.
+
+## Specs
+### S1 — Audio tab, “Básico”
+User (L1): “vamos a mejorar este apartado de audio por algo asi que se vea profesional como la imagen 2”. Reference sections: “Nivel de volumen” in dB with slider (−∞ … +20 dB, marks −24 −12 −6 0 +6 +12 +20) and numeric field, keyframe prev/add/next buttons (reuse the existing `volKeys` automation; “Agregar punto en el cursor” behaviour kept); “Fundido de entrada / Fundido de salida” numeric seconds with a small curve preview over the clip's waveform; “Cambiar el tono con la velocidad” toggle (off = pitch preserved, current behaviour; on = pitch follows speed, like tape) applied in export and preview; “Silenciar este clip”, “Bajar durante la voz” (existing) kept. Volume stays stored as the existing linear `vol` (0–2 today; dB is a view: 0 dB = 1.0, +6 dB ≈ 2.0; extend the max to +20 dB = 10.0 only if the renderer clamps safely — otherwise keep +6 dB and say so).
+### S2 — “Tratamientos” (export + 15 s preview, server-side FFmpeg)
+“Normalizar sonoridad” (loudnorm to about −14 LUFS), “Reducir ruido” (FFmpeg `afftdn`/`anlmdn`), “Mejorar voz” (gentle high-pass + presence EQ + compressor). Per-clip booleans, validated server-side, applied in `timeline_render` audio chain; a project without them renders byte-identical FFmpeg arguments (snapshot test). The tab says they are heard in the export and the 15 s preview (not in live playback) unless live WebAudio can approximate them honestly.
+### S3 — “Efectos de audio” sub-tab
+A small preset list applied with FFmpeg: Ninguno, Eco, Reverberación, Teléfono, Radio, Voz grave, Voz aguda, Robot (choose well-defined FFmpeg filter chains; one effect per clip, with an intensity 0–100 % where it makes sense). Same validation/snapshot rules as S2.
+### S4 — “Ritmo” (beats)
+“Encuentra los pulsos de la canción, los marca en su clip y hace que los cortes se ajusten a ellos.” Server job detects beats of an audio/video asset locally (FFmpeg decode to mono PCM + numpy onset/tempo; no new dependency, no network); beat marks are drawn on the clip in the timeline and the timeline snapping includes them when the clip's “Ritmo” toggle is on.
+### S5 — Level meter next to the timeline
+Reference image 3: a vertical stereo meter (L/R, dB scale 0 … −60, green/yellow/red, peak hold) at the right edge of the timeline area that moves while the preview plays (WebAudio AnalyserNode on the editor's playback graph); quiet when stopped; can be hidden.
+### Out of scope
+“Aislar la voz” needs a large AI model (user deferred ~2 GB downloads, see timeline-context-menu L2): not shown.
+
+## Tasks
+- T1 — S1–S3, S5 — delegated writer (trigger: long-session context backstop) — pending.
+- T2 — S4 — after T1 (same writer continuation or inline).
+
+## Log
+### L1 — 2026-12-14 user request (verbatim)
+“vamos a mejorar este apartado de audio [Image #1] por algo asi que se vea profesional [Image #2] como la imagen 2 me gustara mejorar hay en la linea de tiempo colocar esa barra de sonido [Image #3] como lo ves hay en la imagen 3”. Image 1: current Audio tab (Volumen %, Agregar punto en el cursor, Silenciar este clip, hint, Quitar silencios, Quitar tomas repetidas). Image 2: reference panel with tabs Video/Audio, sub-tabs Básico / Efectos de audio, “Nivel de volumen” 0 dB slider −∞…+20 with keyframe arrows, fade-in/out curves with seconds fields, “Aislar la voz”, “Cambiar el tono con la velocidad”, “Tratamientos”: Normalizar sonoridad, Reducir ruido, Mejorar voz, “Ritmo”. Image 3: timeline with a stereo L/R level meter on the right (0 to −60).
