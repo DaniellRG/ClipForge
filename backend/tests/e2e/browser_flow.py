@@ -663,6 +663,43 @@ def main():
             cm_restored = page.evaluate(STORE + "m.S.undo.length)") == cm_undo_before and page.locator(".ctx-menu").count() == 0
             step("the context-menu steps leave the project and library as they were", cm_restored)
 
+            # --- professional audio tab: sub-tabs, dB field, treatments, effects, level meter ---
+            au_before = page.evaluate(STORE + "m.S.undo.length)")
+            au_id = page.evaluate("""import('/js/store.js').then(m => { const c = m.S.p.clips.filter(c => c.type === 'video' && (m.assetById(c.asset) || {}).has_audio).sort((a, b) => b.dur - a.dur)[0];
+                if (!c) return null; m.select(c.id); return c.id; })""")
+            au_state = lambda: page.evaluate("import('/js/store.js').then(m => { const c = m.clipById('%s'); return { vol: c.vol ?? 1, audio: c.audio || {}, undo: m.S.undo.length }; })" % au_id)
+            page.locator("#inspector .tabs button", has_text="Audio").click()
+            subs = page.locator("#inspector .subtabs button").all_inner_texts()
+            step("Audio tab shows the Básico and Efectos de audio sub-tabs", subs == ["Básico", "Efectos de audio"], f"{subs}")
+            db_field = page.locator("#inspector .db-field")
+            db_field.fill("-6")
+            db_field.press("Enter")
+            db_field.blur()
+            vol_state = wait_for(lambda: (lambda s: s if abs(s["vol"] - 0.501) < 0.002 else None)(au_state()), 5) or au_state()
+            step("typing -6 in the dB field sets vol to about 0.501 as one undo step",
+                 abs(vol_state["vol"] - 0.501) < 0.002 and vol_state["undo"] == au_before + 1, f"vol={vol_state['vol']:.4f}, undo {au_before}→{vol_state['undo']}")
+            page.locator("#inspector .subtabs button", has_text="Efectos de audio").click()
+            page.locator("#inspector .f", has_text="Reducir ruido").locator(".tog").click()
+            dn = au_state()
+            step("toggling Reducir ruido sets clip.audio.denoise", dn["audio"].get("denoise") is True and dn["undo"] == vol_state["undo"] + 1, f"{dn['audio']}, undo {dn['undo']}")
+            page.locator("#inspector select").select_option("echo")
+            ec = au_state()
+            hint_ok = "se escuchan en la vista previa de 15 s y en la exportación" in page.locator("#inspector").inner_text()
+            step("selecting Eco sets the effect and the tab explains where it is heard", ec["audio"].get("effect") == "echo" and hint_ok, f"{ec['audio']}")
+            page.locator("#inspector .subtabs button", has_text="Básico").click()
+            meter_info = page.evaluate("(() => { const m = document.querySelector('#meter'); return m ? { state: m.dataset.state, l: m.dataset.l } : null; })()")
+            page.evaluate("import('/js/preview.js').then(p => import('/js/store.js').then(m => { const c = m.clipById('%s'); p.seek(c.start + 0.2); }))" % au_id)
+            page.click("#tp-play")
+            moved = wait_for(lambda: page.evaluate("(() => { const v = parseFloat(document.querySelector('#meter').dataset.l); return Number.isFinite(v) && v > -60; })()"), 6)
+            page.wait_for_timeout(400)
+            shot(page, "audio-tab-meter")
+            page.click("#tp-play")
+            idle = wait_for(lambda: page.evaluate("document.querySelector('#meter').dataset.state === 'idle'"), 8)
+            step("level meter is idle, moves while a clip with audio plays, and returns to idle when paused",
+                 bool(meter_info) and meter_info["state"] == "idle" and bool(moved) and bool(idle), f"before={meter_info}, moved={bool(moved)}, idle after pause={bool(idle)}")
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % au_before)
+            step("the audio steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == au_before)
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

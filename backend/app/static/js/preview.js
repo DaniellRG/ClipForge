@@ -1,3 +1,4 @@
+import { tapMedia } from './meter.js';
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
@@ -156,9 +157,13 @@ function syncMedia(n, c, tr, t, active, ext = 0) {
   const m = n.media, sp = clamp(c.speed || 1, .1, 8);
   const want = c.in + clamp(t - c.start, 0, c.dur + ext) * sp;
   try {
+    m.preservesPitch = !(c.audio && c.audio.pitchWithSpeed === true);   // tape-style pitch follows the speed
     m.playbackRate = sp;
     m.muted = !!(tr.muted || tr.hidden || c.mute || t >= endOf(c));   // the held tail of a transition is silent (as in the export)
-    m.volume = clamp(volumeGain(c, t) * fadeGain(c, t), 0, 1);
+    const gain = volumeGain(c, t) * fadeGain(c, t);
+    m.volume = clamp(gain, 0, 1);
+    const tap = tapMedia(m);                                           // WebAudio route (also feeds the level meter) lifts the 100% cap
+    if (tap) tap.gain.value = gain > 1 ? gain : 1;
     if (active && S.playing) {
       if (m.paused) m.play().catch(() => {});
       if (Math.abs(m.currentTime - want) > .35) m.currentTime = want;

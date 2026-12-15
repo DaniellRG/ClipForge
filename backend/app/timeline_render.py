@@ -77,6 +77,68 @@ def _volume_expr(keys, dur):
     return expression
 
 
+AUDIO_EFFECTS = ("none", "echo", "reverb", "phone", "radio", "deep", "high", "robot")
+AUDIO_AMOUNT_DEFAULT = 0.5
+
+
+def audio_options(c):
+    """Validated per-clip audio options (c["audio"]).
+
+    Project data comes from the client, so wrong types, unknown effects and out-of-range numbers are ignored or
+    clamped instead of raising. Returns None when the clip has no usable option, so the filter graph stays untouched."""
+    raw = c.get("audio")
+    if not isinstance(raw, dict):
+        return None
+    opts = {key: raw.get(key) is True for key in ("pitchWithSpeed", "normalize", "denoise", "voice")}
+    effect = raw.get("effect")
+    opts["effect"] = effect if isinstance(effect, str) and effect in AUDIO_EFFECTS else "none"
+    amount = raw.get("amount")
+    ok = isinstance(amount, (int, float)) and not isinstance(amount, bool) and math.isfinite(amount)
+    opts["amount"] = min(1.0, max(0.0, float(amount))) if ok else AUDIO_AMOUNT_DEFAULT
+    if not (opts["pitchWithSpeed"] or opts["normalize"] or opts["denoise"] or opts["voice"] or opts["effect"] != "none"):
+        return None
+    return opts
+
+
+def _pitch_shift(ratio):
+    """Change the pitch by `ratio` and keep the duration (resample, then undo the speed change with atempo)."""
+    return ["aresample=48000", f"asetrate={48000 * ratio:.1f}", "aresample=48000", _atempo(1 / ratio)]
+
+
+def _effect_chain(effect, amount):
+    a = amount
+    if effect == "echo":
+        return [f"aecho=0.8:0.88:{int(180 + 320 * a)}:{0.2 + 0.5 * a:.3f}"]
+    if effect == "reverb":
+        decays = "|".join(f"{d * (0.4 + 1.2 * a):.3f}" for d in (0.4, 0.35, 0.28, 0.2, 0.14))
+        return [f"aecho=0.8:0.85:23|41|67|103|151:{decays}"]
+    if effect == "phone":
+        return ["highpass=f=300", "lowpass=f=3400"]
+    if effect == "radio":
+        return ["highpass=f=450", "lowpass=f=4200", "acompressor=threshold=0.1:ratio=6:attack=5:release=60:makeup=2",
+                f"volume={2 + 6 * a:.1f}dB", "asoftclip=type=tanh", f"volume={-(2 + 6 * a):.1f}dB"]
+    if effect == "deep":
+        return _pitch_shift(1 - 0.3 * a)
+    if effect == "high":
+        return _pitch_shift(1 + 0.5 * a)
+    if effect == "robot":
+        return ["afftfilt=real='hypot(re,im)*cos(0)':imag='hypot(re,im)*sin(0)':win_size=512:overlap=0.75"]
+    return []
+
+
+def _treatment_chain(opts):
+    """Treatments first (cleanup), then the creative effect, loudness last."""
+    chain = []
+    if opts["denoise"]:
+        chain.append("afftdn=nf=-25")
+    if opts["voice"]:
+        chain += ["highpass=f=80", "equalizer=f=3000:t=q:w=1:g=3", "acompressor=threshold=0.125:ratio=3:attack=20:release=250:makeup=1.5"]
+    chain += _effect_chain(opts["effect"], opts["amount"])
+    if opts["normalize"]:
+        chain.append("loudnorm=I=-14:TP=-1.5:LRA=11")
+    return chain
+
+
 TRANSITION_TYPES = ("fade", "black", "slide", "wipe", "zoom")
 TRANSITION_DEFAULT, TRANSITION_MIN, TRANSITION_MAX = 0.5, 0.2, 2.0
 
@@ -269,9 +331,16 @@ def build_command(proj, assets, W, H, fps):
             if has_a and not tr.get("muted") and not c.get("mute"):
                 vol = float(c.get("vol", 1))
                 ac = [f"asetpts=PTS-STARTPTS"]
+                aopts = audio_options(c)
                 if abs(speed - 1) > 0.001:
-                    ac.append(_atempo(speed))
+                    if aopts and aopts["pitchWithSpeed"]:
+                        ac += ["aresample=48000", f"asetrate={48000 * speed:.1f}"]   # tape style: pitch follows speed
+                    else:
+                        ac.append(_atempo(speed))
                 ac += ["aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"atrim=duration={dur:.3f}"]
+                fx_chain = _treatment_chain(aopts) if aopts else []
+                if fx_chain:
+                    ac += fx_chain + ["aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"atrim=duration={dur:.3f}"]
                 vol_expr = _volume_expr(c.get("volKeys"), dur)
                 if vol_expr:
                     ac.append(f"volume='{vol:.3f}*({vol_expr})':eval=frame")

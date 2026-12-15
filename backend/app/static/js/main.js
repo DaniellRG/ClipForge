@@ -4,6 +4,7 @@ import { $, h, hydrate, toast, icon } from './util.js';
 import { fit, seek, toggle, play, pause } from './preview.js';
 import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZoom } from './timeline.js';
 import { renderInspector } from './inspector.js';
+import './meter.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openStyles, openSettings, openHelp, openPalette } from './dialogs.js';
 import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand, CLIP_SHORTCUTS } from './actions.js';

@@ -45,7 +45,13 @@
   <div id="tl-resizer"></div>
   <section id="timeline">
     <div id="tl-toolbar"></div>
-    <div id="tl-scroll"><div id="tl-inner"></div></div>
+    <div id="tl-area">
+      <div id="tl-scroll"><div id="tl-inner"></div></div>
+      <aside id="meter" data-state="idle" aria-label="Medidor de nivel">
+        <button class="mt-toggle" type="button" title="Ocultar medidor de nivel" aria-pressed="true">dB</button>
+        <canvas></canvas>
+      </aside>
+    </div>
   </section>
 </div>
 <div id="modal-root"></div>

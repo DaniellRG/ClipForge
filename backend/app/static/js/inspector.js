@@ -5,6 +5,8 @@ import { cropDialog, openHooks } from './dialogs.js';
 import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace } from './actions.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
+import { seek } from './preview.js';
+import { MARKS, TREATMENTS, EFFECTS, formatDb, parseDb, dbToSlider, volToSlider, sliderToVol, linearToDb, fadeCurve, cleanAudio, effectUsesAmount } from './audiofx.js';
 
 const root = $('#inspector');
 export const FONTS = ['Arial', 'Arial Black', 'Impact', 'Segoe UI', 'Segoe UI Black', 'Bahnschrift', 'Comic Sans MS', 'Georgia', 'Times New Roman', 'Verdana', 'Trebuchet MS', 'Tahoma', 'Courier New', 'Segoe Print'];
@@ -165,30 +167,96 @@ function tabLook(c) {
     slider('Desenfoque', 0, 4, .05, () => f.blur || 0, v => set('blur', v)), toggle('Blanco y negro', () => !!f.gray, v => set('gray', v ? 1 : 0)),
     toggle('Viñeta (solo al exportar)', () => !!f.vignette, v => set('vignette', v ? 1 : 0)));
 }
-function tabAudio(c) {
-  return h('div', {}, slider('Volumen', 0, 2, .01, () => c.vol ?? 1, v => apply(k => { k.vol = v; }), pct),
-    h('button', { class: 'btn sm mt', onClick: () => change(() => {
-      const t = Math.max(0, Math.min(c.dur, S.t - c.start));
-      const keys = (c.volKeys || []).map(k => [...k]);
-      const valueAt = time => {
-        if (!keys.length) return c.vol ?? 1;
-        const sorted = [...keys].sort((a, b) => a[0] - b[0]);
-        const right = sorted.findIndex(k => k[0] >= time);
-        if (right < 0) return sorted.at(-1)[1];
-        if (right === 0) return sorted[0][1];
-        const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
-        return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
-      };
-      if (!keys.length) keys.push([0, c.vol ?? 1], [c.dur, c.vol ?? 1]);
-      const existing = keys.findIndex(k => Math.abs(k[0] - t) < .03);
-      if (existing >= 0) keys[existing] = [t, valueAt(t)]; else keys.push([t, valueAt(t)]);
-      c.volKeys = keys.sort((a, b) => a[0] - b[0]);
-    }) }, 'Agregar punto en el cursor'),
+// ---------- audio ----------
+let audioSub = 'basic';
+const AUDIO_NOTE = 'Los tratamientos y efectos se escuchan en la vista previa de 15 s y en la exportación.';
+const setAudio = (k, patch) => { k.audio = { ...(k.audio || {}), ...patch }; };
+function addVolumeKey(c) {
+  change(() => {
+    const t = Math.max(0, Math.min(c.dur, S.t - c.start));
+    const keys = (c.volKeys || []).map(k => [...k]);
+    const valueAt = time => {
+      if (!keys.length) return c.vol ?? 1;
+      const sorted = [...keys].sort((a, b) => a[0] - b[0]);
+      const right = sorted.findIndex(k => k[0] >= time);
+      if (right < 0) return sorted.at(-1)[1];
+      if (right === 0) return sorted[0][1];
+      const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
+      return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
+    };
+    if (!keys.length) keys.push([0, c.vol ?? 1], [c.dur, c.vol ?? 1]);
+    const existing = keys.findIndex(k => Math.abs(k[0] - t) < .03);
+    if (existing >= 0) keys[existing] = [t, valueAt(t)]; else keys.push([t, valueAt(t)]);
+    c.volKeys = keys.sort((a, b) => a[0] - b[0]);
+  });
+}
+function jumpToVolumeKey(c, dir) {
+  const times = (c.volKeys || []).map(k => c.start + k[0]).sort((a, b) => a - b), eps = .02;
+  const target = dir < 0 ? [...times].reverse().find(t => t < S.t - eps) : times.find(t => t > S.t + eps);
+  if (target != null) seek(target);
+}
+function volumeSection(c) {
+  const db = h('input', { type: 'text', class: 'db-field', inputmode: 'decimal', value: formatDb(c.vol ?? 1), 'aria-label': 'Nivel de volumen en dB', onChange: e => {
+    const v = parseDb(e.target.value);
+    if (v == null) { e.target.value = formatDb(c.vol ?? 1); return; }
+    change(() => { c.vol = v; });
+  } });
+  const range = h('input', { type: 'range', class: 'db-range', min: 0, max: 1, step: .001, value: volToSlider(c.vol ?? 1), 'aria-label': 'Nivel de volumen', onInput: e => {
+    let v = sliderToVol(+e.target.value);
+    if (Math.abs(linearToDb(v)) < .4) v = 1;                    // magnet at 0 dB
+    apply(k => { k.vol = v; }); db.value = formatDb(v);
+  } });
+  const marks = h('div', { class: 'db-marks', 'aria-hidden': 'true' }, h('span', { style: { left: '0%' } }, '−∞'),
+    MARKS.map(m => h('span', { style: { left: (dbToSlider(m) * 100) + '%' } }, (m > 0 ? '+' : m < 0 ? '−' : '') + Math.abs(m))));
+  const hasKeys = !!(c.volKeys && c.volKeys.length);
+  return h('div', {}, h('div', { class: 'sec' }, h('h4', {}, 'Nivel de volumen')),
+    h('div', { class: 'db-row' }, range, db, h('span', { class: 'unit' }, 'dB')), marks,
+    h('div', { class: 'kf-row' },
+      h('button', { class: 'btn sm', title: 'Punto anterior', 'aria-label': 'Punto anterior', disabled: hasKeys ? null : true, onClick: () => jumpToVolumeKey(c, -1) }, '‹'),
+      h('button', { class: 'btn sm', onClick: () => addVolumeKey(c) }, '◆ Agregar punto en el cursor'),
+      h('button', { class: 'btn sm', title: 'Punto siguiente', 'aria-label': 'Punto siguiente', disabled: hasKeys ? null : true, onClick: () => jumpToVolumeKey(c, 1) }, '›')));
+}
+function fadeSection(c) {
+  const cell = (label, key) => {
+    const input = h('input', { type: 'number', min: 0, max: +c.dur.toFixed(2), step: .1, value: (c[key] || 0).toFixed(1), onChange: e => {
+      let v = parseFloat(String(e.target.value).replace(',', '.'));
+      if (!Number.isFinite(v)) v = 0;
+      change(() => { c[key] = +Math.min(Math.max(0, v), c.dur).toFixed(2); });
+    } });
+    return h('div', { class: 'fade-cell' }, labelFor(label, input), h('div', { class: 'with-unit' }, input, h('span', {}, 's')));
+  };
+  const pts = fadeCurve(c.dur, c.fadeIn, c.fadeOut).map(([t, g]) => `${(t / Math.max(.001, c.dur) * 100).toFixed(2)},${(28 - g * 26).toFixed(2)}`);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'fade-curve'); svg.setAttribute('viewBox', '0 0 100 30'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-label', 'Curva de los fundidos');
+  svg.innerHTML = `<polygon points="0,30 ${pts.join(' ')} 100,30" class="fill"/><polyline points="${pts.join(' ')}" class="line"/>`;
+  return h('div', {}, h('div', { class: 'sec' }, h('h4', {}, 'Fundidos')), svg,
+    h('div', { class: 'fade-grid' }, cell('Fundido de entrada', 'fadeIn'), cell('Fundido de salida', 'fadeOut')));
+}
+function audioBasic(c) {
+  const a = cleanAudio(c.audio);
+  return h('div', {}, volumeSection(c), fadeSection(c),
+    h('div', { class: 'sec' }, h('h4', {}, 'Velocidad y silencio')),
+    toggle('Cambiar el tono con la velocidad', () => a.pitchWithSpeed, v => apply(k => setAudio(k, { pitchWithSpeed: v }))),
     toggle('Silenciar este clip', () => !!c.mute, v => apply(k => { k.mute = v; })),
-    ...(c.type === 'audio' ? [...fadeRows(c), toggle('Bajar durante la voz', () => !!c.duck, v => apply(k => { k.duck = v; }))] : []),
-    h('p', { class: 'hint' }, 'Arrastrá los puntos de la línea de volumen para automatizarlo. En la exportación, “Bajar durante la voz” usa el audio de los otros clips como referencia. Máximo en vista previa: 100%.'),
+    ...(c.type === 'audio' ? [toggle('Bajar durante la voz', () => !!c.duck, v => apply(k => { k.duck = v; }))] : []),
+    h('p', { class: 'hint' }, 'Arrastra los puntos de la línea de volumen para automatizarlo. Rango de −∞ a +6 dB. En la exportación, “Bajar durante la voz” usa el audio de los otros clips como referencia. “Cambiar el tono con la velocidad” suena como una cinta: más rápido es más agudo.'),
     c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeSilences(c) }, icon('sparkle'), 'Quitar silencios') : null,
     c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => removeRetakes(c) }, icon('scissors'), 'Quitar tomas repetidas') : null);
+}
+function audioEffects(c) {
+  const a = cleanAudio(c.audio);
+  return h('div', {}, h('div', { class: 'sec' }, h('h4', {}, 'Tratamientos')),
+    ...TREATMENTS.map(([key, label]) => toggle(label, () => a[key], v => apply(k => setAudio(k, { [key]: v })))),
+    h('div', { class: 'sec' }, h('h4', {}, 'Efecto')),
+    select('Efecto', EFFECTS.map(([id, label]) => [id, label]), () => a.effect, v => change(() => setAudio(c, { effect: v }))),
+    effectUsesAmount(a.effect) ? slider('Intensidad', 0, 1, .01, () => a.amount, v => apply(k => setAudio(k, { amount: v })), pct) : null,
+    h('p', { class: 'hint' }, AUDIO_NOTE));
+}
+function tabAudio(c) {
+  const subs = [['basic', 'Básico'], ['fx', 'Efectos de audio']];
+  return h('div', {}, h('div', { class: 'seg subtabs', role: 'tablist' }, subs.map(([k, l]) =>
+    h('button', { class: 'chip' + (audioSub === k ? ' on' : ''), role: 'tab', 'aria-selected': String(audioSub === k), onClick: () => { audioSub = k; renderInspector(); } }, l))),
+    audioSub === 'fx' ? audioEffects(c) : audioBasic(c));
 }
 function tabText(c) {
   const t = c.text, set = (k, v) => apply(x => { x.text[k] = v; });
