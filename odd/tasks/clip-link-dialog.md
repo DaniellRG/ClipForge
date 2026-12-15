@@ -1,0 +1,19 @@
+# Clip-from-link dialog polish
+Objective: make "Crear clips desde un enlace" tidy and readable: short button labels, clip times shown and typed as h:mm:ss like the player, no "null" in the title, labels not cut.
+Branch: `fix/clip-link-dialog` (from `feat/media-panel`). Local only, no push. Runners: pytest, `node --test backend/tests/js`, E2E `backend/tests/e2e/browser_flow.py`.
+
+## Specs
+- S1 — Short labels. "Cargar vista previa" becomes "Vista previa" and "Buscar mejores clips con IA" becomes "Clips con IA". Buttons never wrap (`white-space:nowrap`). The labels "Cantidad" and "Duración" are shown whole, not cut to "Cantida"/"Duració". The dialog is laid out in tidy rows at the dialog's width: link row, preview, mark row, clip list, create row, AI row. A long title wraps or ellipsizes without breaking the layout. User: "no hay necesidad de colocar todo el nombre … tan solo colocar que diga vista previa" and "tann solo podria decir clips con IA".
+- S2 — Readable clip times. Each marked clip's Inicio/Final fields show time in the player's format: "m:ss" under an hour, "h:mm:ss" from one hour up. The seconds are truncated exactly like the player's clock, so marking at 26:52 shows "26:52" and marking at 2:25:45 shows "2:25:45". Labels: "Inicio" and "Final" (no "(s)").
+  - Internally the exact marked time is kept, to the millisecond. Typing in a field accepts "27:22", "1:38:29", "1:38:29.5" or plain seconds "95". Invalid input shows the field in an error state and is not applied. Values are clamped to the video length and keep start < end, with the existing validation messages.
+  - The created clips use the precise internal times.
+  - User: "si marque el incio que es un 26:52 … deveria salir 26:52 … y lo mismo cuando marco el final 27:22 apabajo me aparece un 27:22 … quiero que sea preciso".
+- S3 — Title. The preview title never shows "null"/"undefined" (it showed "null12 DAYS OF COBMAS DAY 5"). Missing parts are omitted.
+- S4 — Non-regression. Marking, removing, creating clips and AI suggestions behave as before. Existing E2E steps for this dialog stay green; update the ones that read the old labels or second values.
+
+## Tasks
+- T1 — S1–S4 — delegated writer (trigger: long-session context backstop) — pending. Risk: none expected (UI + time parsing covered by tests).
+
+## Log
+L1 (2026-12-15) — user request, verbatim (dialog part): "otra cosa mjorar este apartado [Image #1] que se vea mas organizado bien implementado mas profecional si ves los botonos osea no hay necesidad de colocar todo el nombre de por jemplo el boton que dice cargar vista previa como son muschas parabras el boton se engrannda y las letras no caben y se ve feo tan solo colocar que diga vista previa y ya eso seria todo el boton que dice buscar mejores clips con IA , tann solo podria decir clips con IA si me entiendes lo que te trato de dicir como hay muchas parablas en el boton se ancha y se desacomodan las letras y eso se ve feo buno eso hay que arreglar otra cosa hay que arreglar es esto [Image #2] no me gusta como se mide eso osea por ejemplo mira marque unn inicio y un final para sacar un clip [Image #3] pero sale una cantidad de numero que no entiendo podrias mejorarlo en un modo mas censillo por ejemplo [Image #4] si marque el incio que es un 26:52 en la parte de abajo [Image #5] que sale esa carrandanga de numero que no se entiede deveria salir 26:52 no tiene que sale 162381831 una cantidad de numero que no entiendo y lo mismo cuando marco el final 27:22 apabajo me aparece un 27:22 nno una carrandanga de números 123123124 no quiero eso quiero que sea preciso si me entienndes loq ue te quiero decir"
+L2 — Parent found in the screenshots: the title "null12 DAYS OF COBMAS DAY 5" (S3) and the cut labels "Cantida"/"Duració" (S1). The fields showed "5909,07"/"8745,43", which is seconds with a comma decimal (1:38:29 and 2:25:45).
