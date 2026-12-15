@@ -721,10 +721,93 @@ def main():
             page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % au_before)
             step("the audio steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == au_before)
 
+            # --- professional subtitles panel: sub-tabs, style picker, one-click position/size, script and .srt import ---
+            sb_undo = page.evaluate(STORE + "m.S.undo.length)")
+            sb_tab = page.evaluate(STORE + "m.S.tab)")
+            sb_state = lambda: page.evaluate("""import('/js/store.js').then(m => { const caps = m.S.p.clips.filter(c => c.type === 'caption').sort((a, b) => a.start - b.start);
+                return { undo: m.S.undo.length, n: caps.length, ys: caps.map(c => c.y), starts: caps.map(c => c.start), words: caps.map(c => c.caption.words.map(w => w[0]).join(' ')),
+                  preset: m.S.p.captionStyle.preset, size: m.S.p.captionStyle.size, pos: m.S.p.captionStyle.pos, vertical: m.isVertical(m.S.p.aspect), t: m.S.t, tracks: m.S.p.tracks.filter(t => t.name.startsWith('Subtítulos')).length }; })""")
+            page.evaluate(STORE + "m.select(null))")
+            page.locator('#rail button[data-tab="subs"]').click()
+            page.locator("#library .subtabs").wait_for()
+            subs_tabs = page.locator("#library .subtabs button").all_inner_texts()
+            sel_off = page.locator("#library .subs-only .tog.disabled").count() == 1 and bool(page.locator("#library .subs-only .tog").get_attribute("title"))
+            step("Subtítulos panel shows the Automáticos, Guion and Estilo sub-tabs; Solo el clip seleccionado is disabled without a selected video",
+                 subs_tabs == ["Automáticos", "Guion", "Estilo"] and sel_off, f"{subs_tabs}, toggle disabled={sel_off}")
+            shot(page, "subs-auto")
+            # Guion: two phrases become two captions from the playhead in one undo step
+            sb0 = sb_state()
+            page.locator("#library .subtabs button", has_text="Guion").click()
+            page.locator("#library textarea.subs-script").fill("Hola a todos. Esto es una prueba!")
+            shot(page, "subs-script")
+            page.locator("#library button", has_text="Agregar subtítulos").click()
+            sb1 = wait_for(lambda: (lambda s: s if s["n"] == sb0["n"] + 2 else None)(sb_state()), 5) or sb_state()
+            new_words = sb1["words"][-2:] if sb1["n"] >= 2 else []
+            step("Guion with two sentences adds 2 captions from the playhead as one undo step",
+                 sb1["n"] == sb0["n"] + 2 and sb1["undo"] == sb0["undo"] + 1 and new_words == ["Hola a todos.", "Esto es una prueba!"] and any(abs(t - sb0["t"]) < .01 for t in sb1["starts"]),
+                 f"n {sb0['n']}→{sb1['n']}, words={new_words}, undo {sb0['undo']}→{sb1['undo']}, playhead={sb0['t']}")
+            # Estilo: picker lists presets with samples and applies one keeping the size
+            page.locator("#library .subtabs button", has_text="Estilo").click()
+            more_closed = page.evaluate("document.querySelector('#library .cs-more').open") is False
+            page.locator("#library .cs-pick").click()
+            opts = page.evaluate("""(() => { const l = document.querySelector('#library .cs-list'); return { open: !l.hidden, n: l.querySelectorAll('[role=option]').length, samples: l.querySelectorAll('.cs-sample').length,
+              expanded: document.querySelector('#library .cs-pick').getAttribute('aria-expanded'), popup: document.querySelector('#library .cs-pick').getAttribute('aria-haspopup') }; })()""")
+            want = page.evaluate(STORE + "Object.keys(m.S.presets.caption).length + (m.S.presets.saved_caption || []).length)")
+            shot(page, "subs-style-picker-open")
+            step("the style picker opens as a listbox with every preset rendered as a sample, and Más opciones starts closed",
+                 opts["open"] and opts["n"] == want and opts["samples"] == want and opts["expanded"] == "true" and opts["popup"] == "listbox" and more_closed, f"{opts}, presets={want}, more closed={more_closed}")
+            cur_idx = page.evaluate("[...document.querySelectorAll('#library .cs-list [role=option]')].findIndex(o => o.classList.contains('sel'))")
+            base_idx = max(0, cur_idx)
+            go_down = base_idx + 1 < opts["n"]
+            page.keyboard.press("ArrowDown" if go_down else "ArrowUp")
+            new_idx = base_idx + 1 if go_down else base_idx - 1
+            exp_key = page.evaluate(STORE + "Object.keys(m.S.presets.caption)[%d])" % new_idx)
+            before_pick = sb_state()
+            page.keyboard.press("Enter")
+            picked = wait_for(lambda: (lambda s: s if s["preset"] == exp_key else None)(sb_state()), 5) or sb_state()
+            step("choosing a style with the keyboard changes captionStyle.preset as one undo step and keeps the size and position",
+                 picked["preset"] == exp_key and picked["size"] == before_pick["size"] and picked["pos"] == before_pick["pos"] and picked["undo"] == before_pick["undo"] + 1,
+                 f"preset {before_pick['preset']}→{picked['preset']} (expected {exp_key}), size {before_pick['size']}→{picked['size']}, undo {before_pick['undo']}→{picked['undo']}")
+            page.locator("#library .cs-pick").click()
+            page.keyboard.press("Escape")
+            esc = page.evaluate("({ hidden: document.querySelector('#library .cs-list').hidden, expanded: document.querySelector('#library .cs-pick').getAttribute('aria-expanded') })")
+            step("Escape closes the style picker", esc["hidden"] and esc["expanded"] == "false", f"{esc}")
+            # Posición and Tamaño: one click, one undo step
+            page.locator("#library .cs-place button", has_text="Arriba").click()
+            top = wait_for(lambda: (lambda s: s if s["pos"] == "top" else None)(sb_state()), 5) or sb_state()
+            top_active = page.locator("#library .cs-place button.on").all_inner_texts()
+            step("Posición Arriba sets y=.18 on every caption as one undo step and highlights the segment",
+                 top["n"] > 0 and all(abs(y - .18) < 1e-6 for y in top["ys"]) and top["undo"] == picked["undo"] + 1 and "Arriba" in top_active, f"ys={top['ys']}, undo {picked['undo']}→{top['undo']}, active={top_active}")
+            page.locator("#library .cs-place button", has_text="Grande").click()
+            big = wait_for(lambda: (lambda s: s if s["size"] != top["size"] else None)(sb_state()), 5) or sb_state()
+            exp_size = .06 if big["vertical"] else .075
+            big_active = page.locator("#library .cs-place button.on").all_inner_texts()
+            step("Tamaño Grande sets the size preset as one undo step and highlights the segment",
+                 abs((big["size"] or 0) - exp_size) < 1e-6 and big["undo"] == top["undo"] + 1 and "Grande" in big_active, f"size={big['size']} (expected {exp_size}), undo {top['undo']}→{big['undo']}, active={big_active}")
+            page.locator("#library .cs-more summary").click()
+            shot(page, "subs-style-more")
+            # Importar .SRT: cues at their own times, one undo step
+            srt_file = scratch / "e2e-subs.srt"
+            srt_file.write_bytes("\ufeff1\r\n00:00:50,000 --> 00:00:52,000\r\nPrimera línea\r\ncon salto\r\n\r\n2\r\n00:00:52,500 --> 00:00:54,000\r\n<i>Segunda</i> línea\r\n".encode("utf-8"))
+            page.locator("#library .subtabs button", has_text="Automáticos").click()
+            shot(page, "subs-auto-with-captions")
+            before_srt = sb_state()
+            page.set_input_files("#library input[type=file][accept='.srt,.vtt']", str(srt_file))
+            imp = wait_for(lambda: (lambda s: s if s["n"] == before_srt["n"] + 2 else None)(sb_state()), 5) or sb_state()
+            step("Importar .SRT adds its cues at their own times with the tags and line breaks cleaned, as one undo step",
+                 imp["n"] == before_srt["n"] + 2 and imp["undo"] == before_srt["undo"] + 1 and 50 in imp["starts"] and 52.5 in imp["starts"] and "Primera línea con salto" in imp["words"] and "Segunda línea" in imp["words"],
+                 f"n {before_srt['n']}→{imp['n']}, starts={imp['starts']}, words={imp['words'][-2:]}, undo {before_srt['undo']}→{imp['undo']}")
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % sb_undo)
+            page.locator('#rail button[data-tab="%s"]' % sb_tab).click()
+            step("the subtitles steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == sb_undo)
+
             # --- player layout: centred play button; stage frame and texts stay under dialogs ---
             centre = page.evaluate("""(() => { const p = document.querySelector('#preview').getBoundingClientRect(), b = document.querySelector('#tp-play').getBoundingClientRect();
                 return (b.left + b.width / 2) - (p.left + p.width / 2); })()""")
-            step("the play button is centred in the player panel", abs(centre) <= 2, f"offset {centre:.1f}px")
+            overlap = page.evaluate("""(() => { const t = document.querySelector('#tc').getBoundingClientRect(), b = document.querySelector('#transport .tbtns').getBoundingClientRect();
+                return t.right - b.left; })()""")
+            step("the play button is centred in the player panel and the timecode never covers the buttons", abs(centre) <= 2 and overlap <= 0,
+                 f"offset {centre:.1f}px, timecode overlaps buttons by {overlap:.1f}px")
             page.evaluate(STORE + "m.select('%s'))" % au_id)
             page.wait_for_timeout(200)
             page.click("#btn-jobs")

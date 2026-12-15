@@ -20,8 +20,10 @@ UI strings in neutral Spanish (the existing UI uses voseo in some hints; keep co
 - S6 — Non-regression: existing caption rendering/export unchanged for projects without `captionStyle.pos` (snapshot tests stay green); Exportar .SRT keeps its output; the old chips behaviour (keep size) is preserved by the picker.
 
 ## Tasks
-- T1 — S1–S6 — delegated writer (trigger: long-session context backstop) — pending. Risk: none expected (UI + optional style field); confirm against the diff.
+- T1 — S1–S6 — delegated writer (trigger: long-session context backstop) — done. Node 23 new tests (RED: module missing → GREEN). E2E 9 new steps (no observed RED). Risk: none (UI + optional `captionStyle.pos`; snapshots green).
 
 ## Log
 L1 (2026-12-15) — user request, verbatim: "[Image #1] sera que mejoramos el apartado de los subtitulos que se vea mas profecional como aqui tu que [Image #2] dices" (image 1: current Subtítulos panel; image 2: another editor with sub-tabs Subtítulos / Subtítulos automáticos, "Transcribir la voz de este clip" toggle, Guion textarea, style dropdown "Comic" with sample, Posición Abajo/Centro/Arriba, Tamaño Pequeño/Mediano/Grande, "Añadir subtítulos", Importar SRT…/Exportar SRT…, hint "Un título por frase, manteniendo el tiempo que lleve leerlo, uno tras otro en el primer carril con hueco.").
 L2 — Proposal sent (5 points: sub-tabs, visual style picker, position/size one click, Guion, Importar .SRT; no new downloads). User: "ok dale". Decision: three sub-tabs (Automáticos, Guion, Estilo) so the script has its own place.
+L3 (2026-12-15) — Writer delivery. Deviations: saved styles are appended to the picker (`saved:<id>`); "Guardar estilo" strips `pos` (not in the server's allowed keys); choosing a style also keeps `pos`; active Posición is derived from the caption clips' y; "Solo el clip seleccionado" defaults on (old behaviour); the script textarea clears after adding.
+Parent review: screenshots OK. Found a regression from the previous feature: the timecode overlapped the skip-back button in a narrow player (an inline span ignores overflow). Fixed with `display:block`, and the E2E now asserts no overlap (-10 px gap). Totals: pytest 344, Node 142, E2E 68/68.

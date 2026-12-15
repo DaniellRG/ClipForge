@@ -4,9 +4,9 @@ import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
 import { clearBeats } from './beats.js';
-import { LOOKS, captionControls } from './inspector.js';
+import { LOOKS, captionPicker, captionPlacement, captionFineControls } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver } from './actions.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
 export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Efectos', 'fx'], ['tpl', 'Plantillas', 'layers']];
@@ -111,20 +111,30 @@ function toSrt() {
   const a = h('a', { href: url, download: (S.p.name || 'subtitulos') + '.srt' }); a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-async function pSubs() {
+// State of the Subtítulos panel that has to survive its re-renders (selection and asset changes redraw it).
+const subsState = { tab: 'auto', only: true, script: '', moreOpen: false };
+const SUBS_TABS = [['auto', 'Automáticos'], ['script', 'Guion'], ['style', 'Estilo']];
+function subsAuto() {
   const wrap = h('div', {});
   const subtitleLang = h('select', { onChange: e => { S.settings.captionLang = e.target.value; saveSettings(); } },
     [['same', 'Igual al audio'], ['es', 'Español'], ['en', 'Inglés']].map(([value, label]) =>
       h('option', { value, selected: (S.settings.captionLang || 'same') === value }, label)));
   wrap.append(sec('Idioma de los subtítulos', h('div', { class: 'f nov' }, h('label', {}, 'Traducir a'), subtitleLang),
     h('p', { class: 'hint' }, 'El idioma hablado se detecta automáticamente o se fija en Ajustes. La primera traducción descarga el modelo local.')));
-  const c = selClip(), target = c && c.type === 'video' ? c : S.p.clips.find(x => x.type === 'video');
+  const c = selClip(), hasSel = !!c && c.type === 'video', only = hasSel && subsState.only;
+  const target = hasSel ? c : S.p.clips.find(x => x.type === 'video');
   const a = target && assetById(target.asset);
-  wrap.append(h('button', { class: 'btn pri block', onClick: autoCaptions }, icon('sparkle'), 'Subtítulos automáticos'),
-    h('p', { class: 'hint' }, c && c.type === 'video' ? 'Se generan para el clip seleccionado.' : 'Se generan para todos los videos con voz de la línea de tiempo. La primera vez descarga el modelo de IA.'),
-    h('div', { class: 'seg mt' }, h('button', { class: 'btn sm', onClick: toSrt }, 'Exportar .SRT'),
-      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { p.clips = p.clips.filter(x => x.type !== 'caption'); }); } }, 'Borrar todos')),
-    sec('Estilo (todos los subtítulos)', captionControls(() => renderLibrary())));
+  const flip = () => { if (!hasSel) return; subsState.only = !subsState.only; renderLibrary(); };
+  const tog = h('div', { class: 'tog' + (only ? ' on' : '') + (hasSel ? '' : ' disabled'), role: 'switch', tabindex: hasSel ? '0' : '-1', 'aria-checked': String(only), 'aria-disabled': String(!hasSel),
+    title: hasSel ? 'Activado: solo el video seleccionado. Desactivado: todos los videos con voz.' : 'Seleccioná un clip de video en la línea de tiempo para usar esta opción.',
+    onClick: flip, onKeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } } });
+  const file = h('input', { type: 'file', accept: '.srt,.vtt', style: { display: 'none' }, 'aria-label': 'Archivo de subtítulos .srt o .vtt',
+    onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSubtitleFile(f); } });
+  wrap.append(h('div', { class: 'f nov subs-only' }, labelFor('Solo el clip seleccionado', tog), h('div', { class: 'sw' }, tog)),
+    h('button', { class: 'btn pri block', onClick: () => autoCaptions({ only }) }, icon('sparkle'), 'Subtítulos automáticos'),
+    h('p', { class: 'hint' }, only ? 'Se generan para el clip seleccionado.' : 'Se generan para todos los videos con voz de la línea de tiempo. La primera vez descarga el modelo de IA.'),
+    h('div', { class: 'seg mt' }, h('button', { class: 'btn sm', onClick: toSrt }, 'Exportar .SRT'), h('button', { class: 'btn sm', title: 'Importar subtítulos de un archivo .srt o .vtt', onClick: () => file.click() }, 'Importar .SRT'), file,
+      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { p.clips = p.clips.filter(x => x.type !== 'caption'); }); } }, 'Borrar todos')));
   if (a && a.transcribed) {
     const list = h('div', {}, h('p', { class: 'hint' }, 'Cargando…'));
     wrap.append(sec('Transcripción · tocá para ir · 🗑 corta ese tramo del video', list));
@@ -136,7 +146,25 @@ async function pSubs() {
       hydrate(list);
     }).catch(() => list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar.')));
   }
-  return [head('Subtítulos'), body(wrap)];
+  return wrap;
+}
+function subsScript() {
+  const ta = h('textarea', { class: 'subs-script', rows: 8, placeholder: 'Escribí o pegá el texto que querés mostrar en pantalla…', 'aria-label': 'Guion de los subtítulos', onInput: e => { subsState.script = e.target.value; } }, subsState.script);
+  return h('div', {}, ta,
+    h('button', { class: 'btn pri block mt', onClick: () => { if (addScriptCaptions(ta.value)) { subsState.script = ''; renderLibrary(); } } }, icon('plus'), 'Agregar subtítulos'),
+    h('p', { class: 'hint' }, 'Un subtítulo por frase, con el tiempo que lleva leerlo, uno detrás de otro desde el cabezal.'));
+}
+function subsStyle() {
+  const redraw = () => renderLibrary();
+  const more = h('details', { class: 'cs-more', open: subsState.moreOpen, onToggle: e => { subsState.moreOpen = e.target.open; } },
+    h('summary', {}, 'Más opciones'), captionFineControls(redraw));
+  return h('div', {}, sec('Estilo (todos los subtítulos)', captionPicker(redraw)), sec('Posición y tamaño', captionPlacement(redraw)), h('div', { class: 'sec' }, more));
+}
+async function pSubs() {
+  const tabs = h('div', { class: 'seg subtabs', role: 'tablist' }, SUBS_TABS.map(([k, l]) =>
+    h('button', { class: 'chip' + (subsState.tab === k ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(subsState.tab === k), onClick: () => { subsState.tab = k; renderLibrary(); } }, l)));
+  const content = subsState.tab === 'script' ? subsScript() : subsState.tab === 'style' ? subsStyle() : subsAuto();
+  return [head('Subtítulos'), body(tabs, content)];
 }
 
 // ---------- IA ----------

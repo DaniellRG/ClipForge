@@ -8,6 +8,7 @@ import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js
 import { SFX_LABELS } from './sfx.js';
 import { pacingPlan, PACING_DEFAULTS } from './pacing.js';
 import { cropDialog } from './dialogs.js';
+import { splitPhrases, maxChars, layoutPhrases, overlapsAny, evenWords, parseCues, posY } from './subtitles.js';
 
 // ---------- importar ----------
 // (versión real: sube el archivo y espera el trabajo)
@@ -44,13 +45,14 @@ export async function ensureTranscribed(asset) {
     return true;
   } catch (e) { return false; }
 }
-export function captionTargets() {
+// only === false: every video with voice even when one is selected; otherwise the selected video, else every video.
+export function captionTargets(only) {
   const c = selClip();
-  if (c && c.type === 'video') return [c];
+  if (only !== false && c && c.type === 'video') return [c];
   return S.p.clips.filter(x => x.type === 'video' && (assetById(x.asset) || {}).has_audio);
 }
-export async function autoCaptions() {
-  const targets = captionTargets();
+export async function autoCaptions(opts) {
+  const targets = captionTargets(opts && opts.only);
   if (!targets.length) return toast('Primero poné un video en la línea de tiempo.');
   const targetLang = S.settings.captionLang || 'same';
   const made = [];
@@ -96,7 +98,7 @@ export async function autoCaptions() {
         let d = (ln.src_end - ln.src_start) / sp;
         if (s < a0 - .01 || s >= b0) continue;
         d = Math.min(d, b0 - s); if (d < .06) continue;
-        p.clips.push(newClip('caption', { track: tr.id, start: +s.toFixed(3), dur: +d.toFixed(3), y: isVertical(p.aspect) ? .74 : .85,
+        p.clips.push(newClip('caption', { track: tr.id, start: +s.toFixed(3), dur: +d.toFixed(3), y: posY(p.captionStyle && p.captionStyle.pos, isVertical(p.aspect)),
           caption: { words: ln.words.map(w => [w[0], +(w[1] / sp).toFixed(3), +(w[2] / sp).toFixed(3)]) },
           ...(ln.translated ? { style: { word: false, keywords: false } } : {}) }));
         n++;
@@ -104,6 +106,40 @@ export async function autoCaptions() {
     }
   });
   toast(n ? `${n} subtítulos creados. Tocá uno para corregir el texto.` : 'No encontré voz para subtitular.', n ? 'ok' : '');
+}
+
+// ---------- Guion e importación de subtítulos ----------
+// The script becomes one caption per phrase, one after another from the playhead; a new text track is used when
+// the phrases would overlap clips already on the "Subtítulos" track. One undo step. Returns the number of captions.
+export function addScriptCaptions(text) {
+  const phrases = splitPhrases(text, maxChars(isVertical(S.p.aspect)));
+  if (!phrases.length) { toast('Escribí o pegá el texto que querés mostrar.'); return 0; }
+  const items = layoutPhrases(phrases, S.t);
+  change(p => {
+    let tr = ensureTrack('text', 'Subtítulos');
+    if (overlapsAny(items, p.clips.filter(c => c.track === tr.id))) tr = addTrack('text', `Subtítulos ${p.tracks.filter(t => t.kind === 'text' && t.name.startsWith('Subtítulos')).length + 1}`);
+    const y = posY(p.captionStyle && p.captionStyle.pos, isVertical(p.aspect));
+    for (const it of items) p.clips.push(newClip('caption', { track: tr.id, start: it.start, dur: it.dur, y, caption: { words: evenWords(it.text, it.dur) } }));
+  });
+  toast(`${items.length} ${items.length === 1 ? 'subtítulo agregado' : 'subtítulos agregados'}.`, 'ok');
+  return items.length;
+}
+// Imports an .srt/.vtt file: every cue at its own time on the "Subtítulos" track; captions overlapping the imported range are replaced.
+export async function importSubtitleFile(file) {
+  let cues;
+  try { cues = parseCues(await file.text()); } catch (e) { return toast('No pude leer ese archivo.', 'err'); }
+  if (!cues.length) return toast('No encontré subtítulos válidos en ese archivo.', 'err');
+  const a0 = cues[0].start, b0 = Math.max(...cues.map(c => c.end));
+  change(p => {
+    const tr = ensureTrack('text', 'Subtítulos');
+    const y = posY(p.captionStyle && p.captionStyle.pos, isVertical(p.aspect));
+    p.clips = p.clips.filter(x => !(x.type === 'caption' && x.start < b0 && endOf(x) > a0));
+    for (const c of cues) {
+      const dur = +(c.end - c.start).toFixed(3);
+      p.clips.push(newClip('caption', { track: tr.id, start: c.start, dur, y, caption: { words: evenWords(c.text, dur) } }));
+    }
+  });
+  toast(`${cues.length} ${cues.length === 1 ? 'subtítulo importado' : 'subtítulos importados'}.`, 'ok');
 }
 
 // ---------- IA: quitar silencios ----------

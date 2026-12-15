@@ -7,6 +7,7 @@ import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 import { seek } from './preview.js';
 import { beatsFor, beatsPending } from './beats.js';
+import { POSITIONS, SIZE_NAMES, posY, sizeValue, activeSize, activePos, sampleStyle } from './subtitles.js';
 import { MARKS, TREATMENTS, EFFECTS, formatDb, parseDb, dbToSlider, volToSlider, sliderToVol, linearToDb, fadeCurve, cleanAudio, effectUsesAmount } from './audiofx.js';
 
 const root = $('#inspector');
@@ -44,13 +45,69 @@ const pct = v => Math.round(v * 100) + '%';
 const chips = (items, active, fn) => h('div', { class: 'seg', style: { marginBottom: '10px' } }, items.map(([v, l]) => h('button', { class: 'chip' + (String(active) === String(v) ? ' on' : ''), onClick: () => fn(v) }, l)));
 
 // ---------- estilo global de subtítulos (se reutiliza en la biblioteca) ----------
-export function captionControls(rerender) {
+const captionStyleOptions = () => {
+  const presets = (S.presets && S.presets.caption) || {};
+  return [...Object.entries(presets).map(([key, st]) => ({ key, label: st.label || key, style: st })),
+    ...((S.presets && S.presets.saved_caption) || []).map(sv => ({ key: `saved:${sv.id}`, label: sv.name, style: sv.style }))];
+};
+// Choosing a style keeps the current size and position, like the old chips did; one undo step.
+function applyCaptionStyle(opt) {
+  change(pp => {
+    const { size, pos } = pp.captionStyle;
+    const st = { ...opt.style, preset: opt.key, word: true, keywords: true, size };
+    delete st.label;
+    if (pos) st.pos = pos;
+    pp.captionStyle = st;
+  });
+}
+// Dropdown-like picker: the closed control and every option show a live "Aa" sample of the style.
+export function captionPicker(rerender) {
+  const opts = captionStyleOptions(), curKey = S.p.captionStyle.preset, cur = opts.find(o => o.key === curKey);
+  const sample = st => h('span', { class: 'cs-sample', style: sampleStyle(st) }, 'Aa');
+  const listId = 'cs-list-' + Math.random().toString(36).slice(2, 7);
+  let active = Math.max(0, opts.findIndex(o => o.key === curKey));
+  const list = h('div', { class: 'cs-list', id: listId, role: 'listbox', tabindex: '-1', 'aria-label': 'Estilos de subtítulos', hidden: true },
+    opts.map((o, i) => h('div', { class: 'cs-opt' + (o.key === curKey ? ' sel' : ''), id: `${listId}-${i}`, role: 'option', 'aria-selected': String(o.key === curKey), onClick: () => choose(i) },
+      sample(o.style), h('span', { class: 'cs-name' }, o.label))));
+  const btn = h('button', { class: 'cs-pick', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': listId,
+    title: 'Elegir el estilo de los subtítulos' }, sample(cur ? cur.style : S.p.captionStyle), h('span', { class: 'cs-name' }, cur ? cur.label : 'Personalizado'), icon('chev'));
+  const wrap = h('div', { class: 'cs-picker' }, btn, list);
+  const mark = () => {
+    [...list.children].forEach((el, i) => el.classList.toggle('act', i === active));
+    list.setAttribute('aria-activedescendant', `${listId}-${active}`);
+    if (list.children[active]) list.children[active].scrollIntoView({ block: 'nearest' });
+  };
+  const openList = () => { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); mark(); list.focus(); document.addEventListener('pointerdown', outside, true); };
+  const closeList = (focusBtn = true) => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', outside, true); if (focusBtn) btn.focus(); };
+  const outside = e => { if (!wrap.contains(e.target)) closeList(false); };
+  const choose = i => { closeList(false); if (opts[i]) { applyCaptionStyle(opts[i]); rerender && rerender(); } };
+  btn.addEventListener('click', () => (list.hidden ? openList() : closeList()));
+  btn.addEventListener('keydown', e => { if (list.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); } });
+  list.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(opts.length - 1, active + 1); mark(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
+    else if (e.key === 'Home') { e.preventDefault(); active = 0; mark(); }
+    else if (e.key === 'End') { e.preventDefault(); active = opts.length - 1; mark(); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); choose(active); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeList(); }
+    else if (e.key === 'Tab') closeList(false);
+  });
+  return wrap;
+}
+// One-click "Posición" and "Tamaño" segments; each applies in one undo step and the active one follows the data.
+export function captionPlacement(rerender) {
+  const vertical = isVertical(S.p.aspect), caps = S.p.clips.filter(c => c.type === 'caption');
+  const pos = activePos(caps.map(c => c.y), vertical, S.p.captionStyle.pos), size = activeSize(S.p.captionStyle.size, vertical);
+  const seg = (label, items, active, fn) => h('div', { class: 'f nov' }, h('label', {}, label),
+    h('div', { class: 'seg3', role: 'group', 'aria-label': label }, items.map(([k, l]) => h('button', { class: 'chip' + (active === k ? ' on' : ''), type: 'button', 'aria-pressed': String(active === k), onClick: () => { fn(k); rerender && rerender(); } }, l))));
+  return h('div', { class: 'cs-place' },
+    seg('Posición', POSITIONS, pos, k => change(p => { const y = posY(k, isVertical(p.aspect)); p.captionStyle.pos = k; for (const c of p.clips) if (c.type === 'caption') c.y = y; })),
+    seg('Tamaño', SIZE_NAMES, size, k => change(p => { p.captionStyle.size = sizeValue(k, isVertical(p.aspect)); })));
+}
+export function captionFineControls(rerender) {
   const cs = () => S.p.captionStyle;
   const set = (k, v) => { change(p => { p.captionStyle[k] = v; p.captionStyle.preset = 'custom'; }, { snap: !snapped, src: 'inspector' }); snapped = true; };
   const box = h('div', {});
-  const presets = (S.presets && S.presets.caption) || {};
-  box.append(h('div', { class: 'seg', style: { marginBottom: '12px' } }, Object.entries(presets).map(([k, p]) =>
-    h('button', { class: 'chip' + (cs().preset === k ? ' on' : ''), onClick: () => { change(pp => { const size = pp.captionStyle.size; pp.captionStyle = { ...p, preset: k, word: true, keywords: true, size }; delete pp.captionStyle.label; }); rerender && rerender(); } }, p.label))));
   box.append(
     select('Fuente', FONTS, () => cs().font, v => set('font', v)),
     slider('Tamaño', .02, .1, .001, () => cs().size ?? .045, v => set('size', v), v => (v * 100).toFixed(1)),
@@ -64,7 +121,8 @@ export function captionControls(rerender) {
     if (!name || !name.trim()) return;
     const brandName = prompt('Marca de texto opcional para tus clips (dejalo vacío si no querés agregar una)', '');
     try {
-      const style = { ...cs(), ...(brandName && brandName.trim() ? { brand: { text: brandName.trim(), color: '#FFFFFF' } } : {}) };
+      const { pos, ...rest } = cs();   // the position is a per-project choice, not part of a reusable style
+      const style = { ...rest, ...(brandName && brandName.trim() ? { brand: { text: brandName.trim(), color: '#FFFFFF' } } : {}) };
       await api('/api/caption-styles', { method: 'POST', body: { name: name.trim(), style } });
       S.presets = await api('/api/presets');
       toast('Estilo guardado y disponible para tus tandas.', 'ok');
@@ -72,6 +130,9 @@ export function captionControls(rerender) {
     } catch (e) { toast(e.message, 'err'); }
   } }, 'Guardar estilo reutilizable'));
   return box;
+}
+export function captionControls(rerender) {
+  return h('div', {}, captionPicker(rerender), captionPlacement(rerender), captionFineControls(rerender));
 }
 
 // ---------- secciones ----------
