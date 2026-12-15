@@ -3,6 +3,7 @@ import { api, pollJob, runJob, cancelJob } from './api.js';
 import { exportCutList } from './actions.js';
 import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.js';
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
+import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -294,19 +295,23 @@ function youtubePlayerApi() {
   return youtubePlayerApiPromise;
 }
 
-function youtubeVideoId(raw) {
-  try {
-    const u = new URL(raw.trim());
-    if (u.protocol !== 'https:') return null;
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
-    let id = null;
-    if (host === 'youtu.be') id = u.pathname.split('/').filter(Boolean)[0];
-    else if (['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com'].includes(host)) {
-      id = u.searchParams.get('v') || u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/)?.[1];
-    }
-    return id && /^[\w-]{11}$/.test(id) ? id : null;
-  } catch { return null; }
+let hlsLibraryPromise;
+function hlsLibrary() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsLibraryPromise) return hlsLibraryPromise;
+  hlsLibraryPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = HLS_LIBRARY_URL;
+    script.onload = () => window.Hls ? resolve(window.Hls) : reject(new Error('No pude iniciar el reproductor de la vista previa.'));
+    script.onerror = () => reject(new Error('No pude cargar el reproductor de la vista previa.'));
+    document.head.append(script);
+  }).catch(e => { hlsLibraryPromise = null; throw e; });
+  return hlsLibraryPromise;
 }
+
+const CLIP_LINK_HINT = 'Pegá un enlace de un video de YouTube, de un VOD de Twitch (twitch.tv/videos/…) o de Kick (kick.com/canal/videos/…).';
+const FALLBACK_TITLES = { youtube: 'Video de YouTube', twitch: 'Video de Twitch', kick: 'VOD de Kick' };
+const STREAM_AI_NOTE = 'Para sugerir momentos se descarga primero el audio de toda la transmisión (en Kick, el video en la calidad más baja). En transmisiones largas puede tardar.';
 
 function youtubePlayerError(code) {
   if (code === 2) return 'El enlace contiene un identificador de video no válido.';
@@ -318,8 +323,8 @@ function youtubePlayerError(code) {
 }
 
 export function openYoutubeClips() {
-  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'https://www.youtube.com/watch?v=…', 'aria-label': 'Enlace del video de YouTube', style: { width: '100%', background: '#080808', color: '#f2f2f2', borderColor: 'var(--line2)' } });
-  const status = h('p', { class: 'hint mt' }, 'Pegá un enlace de YouTube. Podés marcar varios tramos antes de procesar el video.');
+  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'https://www.youtube.com/watch?v=…  ·  twitch.tv/videos/…  ·  kick.com/canal/videos/…', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick', style: { width: '100%', background: '#080808', color: '#f2f2f2', borderColor: 'var(--line2)' } });
+  const status = h('p', { class: 'hint mt' }, CLIP_LINK_HINT + ' Podés marcar varios tramos antes de procesar el video.');
   const metaBox = h('div', { class: 'it mt', style: { display: 'none' } });
   const playerBox = h('div', { style: { aspectRatio: '16 / 9', width: '100%', background: '#000', borderRadius: '8px', overflow: 'hidden' } });
   const timeLabel = h('span', { class: 'small muted' }, '00:00');
@@ -336,8 +341,11 @@ export function openYoutubeClips() {
     h('option', { value: 'opera' }, 'Opera'), h('option', { value: 'vivaldi' }, 'Vivaldi'),
     h('option', { value: 'chromium' }, 'Chromium'), h('option', { value: 'whale' }, 'Whale'));
   const previewButton = h('button', { class: 'btn pri', onClick: loadPreview }, icon('yt'), 'Cargar vista previa');
+  const aiNote = h('p', { class: 'hint', style: { display: 'none', margin: 0 } }, STREAM_AI_NOTE);
+  const sessionRow = h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Sesión para descargas'), browser,
+    h('span', { class: 'small muted' }, 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.'));
   const markStart = h('button', { class: 'btn sm', disabled: true, onClick: () => {
-    pendingStart = player && player.getCurrentTime();
+    pendingStart = timeNow();
     pendingLabel.textContent = pendingStart == null ? 'No pude leer el tiempo actual.' : `Inicio: ${fmtDur(pendingStart)} · ahora marcá el final.`;
   } }, 'Marcar inicio');
   const markEnd = h('button', { class: 'btn sm', disabled: true, onClick: addManualRange }, 'Marcar final y agregar');
@@ -345,32 +353,39 @@ export function openYoutubeClips() {
   const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Buscar mejores clips con IA');
   const body = h('div', { class: 'col', style: { gap: '10px', minWidth: 0 } },
     h('div', { class: 'row' }, url, previewButton), status, metaBox, playerBox,
-    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Sesión para descargas'), browser,
-      h('span', { class: 'small muted' }, 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.')),
+    sessionRow,
     h('div', { class: 'row', style: { justifyContent: 'space-between' } }, timeLabel, h('span', { class: 'row' }, markStart, markEnd)),
     pendingLabel, rangeList,
     h('div', { class: 'row' }, createManual, h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
     h('div', { class: 'row mt' }, h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.'),
-      h('span', { class: 'small muted' }, 'Cantidad'), count, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit, analyze), outputList,
+      h('span', { class: 'small muted' }, 'Cantidad'), count, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit, analyze), aiNote, outputList,
     h('p', { class: 'hint mt' }, 'Los clips no llevan subtítulos automáticos. Podés agregarlos después al editarlos.'),
     h('p', { class: 'hint mt' }, 'Usá solo videos tuyos o con permiso. El video completo no se descarga en este flujo.'));
-  let player = null, meta = null, videoId = null, pendingStart = null, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
-  const m = modal({ title: 'Crear clips desde un enlace de YouTube', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
+  let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, pendingStart = null, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
+  const m = modal({ title: 'Crear clips desde un enlace (YouTube, Twitch o Kick)', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
 
   function cleanup() {
     closed = true;
     clearInterval(clock);
     clearTimeout(playerReadyTimer);
+    destroyPlayers();
+  }
+  function destroyPlayers() {
     if (player && player.destroy) player.destroy();
     player = null;
+    if (hls) { try { hls.destroy(); } catch { /* ya liberado */ } hls = null; }
+    if (video) { video.pause(); video.removeAttribute('src'); video.load(); video = null; }
   }
   function timeNow() {
-    try { return player && player.getCurrentTime ? player.getCurrentTime() : null; } catch { return null; }
+    try {
+      if (video) return Number.isFinite(video.currentTime) ? video.currentTime : null;
+      return player && player.getCurrentTime ? player.getCurrentTime() : null;
+    } catch { return null; }
   }
   function setBusy(value) {
     busy = value;
     url.disabled = value; previewButton.disabled = value; browser.disabled = value;
-    markStart.disabled = value || !player; markEnd.disabled = value || !player;
+    markStart.disabled = value || !(player || video); markEnd.disabled = value || !(player || video);
     createManual.disabled = value || !ranges.length; analyze.disabled = value; count.disabled = value; duration.disabled = value; durationUnit.disabled = value;
   }
   durationUnit.addEventListener('change', () => {
@@ -402,10 +417,57 @@ export function openYoutubeClips() {
     pendingStart = null; pendingLabel.textContent = 'Tramo agregado. Marcá el inicio del siguiente clip cuando quieras.';
     drawRanges();
   }
+  function showPlatform(kind) {
+    platform = kind;
+    const stream = kind === 'twitch' || kind === 'kick';
+    sessionRow.style.display = stream ? 'none' : '';
+    aiNote.style.display = stream ? '' : 'none';
+  }
+  async function mountStreamPreview(src, link, requestedId) {
+    const Hls = await hlsLibrary().catch(e => { if (!document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) throw e; return null; });
+    if (closed || url.value.trim() !== link || videoId !== requestedId) return;
+    destroyPlayers();
+    video = h('video', { controls: true, playsinline: true, preload: 'metadata', 'aria-label': 'Vista previa del video',
+      style: { width: '100%', height: '100%', background: '#000', display: 'block' } });
+    playerBox.replaceChildren(video);
+    const ready = () => {
+      if (closed || !video || !(video.duration > 0)) return;
+      markStart.disabled = false; markEnd.disabled = false;
+      status.textContent = 'Vista previa lista (calidad baja, solo para marcar tiempos). Marcá inicio y final para crear varios clips manuales.';
+    };
+    const fail = text => {
+      if (closed) return;
+      markStart.disabled = true; markEnd.disabled = true;
+      status.textContent = text;
+    };
+    video.addEventListener('loadedmetadata', ready);
+    video.addEventListener('error', () => fail('El navegador no pudo reproducir la vista previa de ' + PLATFORM_NAMES[platform] + '.'));
+    status.textContent = 'Cargando la vista previa de ' + PLATFORM_NAMES[platform] + '…';
+    if (Hls && Hls.isSupported()) {
+      let recovered = false;
+      hls = new Hls({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 20, backBufferLength: 30 });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data || !data.fatal || closed) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
+        fail(data.type === Hls.ErrorTypes.NETWORK_ERROR
+          ? 'No pude descargar la vista previa. Si pasó mucho tiempo, cargá el enlace otra vez.'
+          : 'No pude reproducir la vista previa de ' + PLATFORM_NAMES[platform] + '.');
+        try { hls.destroy(); } catch { /* ya liberado */ } hls = null;
+      });
+      hls.loadSource(src);
+      hls.attachMedia(video);
+    } else {
+      video.src = src;
+    }
+    clearInterval(clock);
+    clock = setInterval(() => { const t = timeNow(); if (t != null) timeLabel.textContent = fmtDur(t); }, 300);
+  }
   async function loadPreview() {
-    const link = url.value.trim(), requestedId = youtubeVideoId(link);
-    if (!requestedId) return toast('Pegá un enlace válido de un video de YouTube.', 'err');
+    const link = url.value.trim(), detected = detectClipLink(link);
+    if (!detected) return toast(CLIP_LINK_HINT, 'err');
+    const requestedId = detected.id;
     videoId = requestedId;
+    showPlatform(detected.platform);
     previewButton.disabled = true;
     status.textContent = 'Cargando información del video…';
     let iframeInserted = false;
@@ -417,8 +479,17 @@ export function openYoutubeClips() {
       meta.duration = Number(meta.duration);
       metaBox.style.display = 'flex';
       metaBox.replaceChildren(meta.thumbnail ? h('img', { src: meta.thumbnail, style: { width: '110px', borderRadius: '6px' } }) : null,
-        h('div', { class: 't' }, h('b', {}, meta.title || 'Video de YouTube'), h('span', { class: 'small muted' }, `${meta.uploader || ''} · ${fmtDur(meta.duration)}`)));
-      if (player && player.destroy) player.destroy();
+        h('div', { class: 't' }, h('b', {}, meta.title || FALLBACK_TITLES[detected.platform]), h('span', { class: 'small muted' }, `${PLATFORM_NAMES[detected.platform]} · ${meta.uploader || ''} · ${fmtDur(meta.duration)}`)));
+      if (detected.platform !== 'youtube') {
+        if (!meta.preview) {
+          destroyPlayers(); playerBox.replaceChildren();
+          status.textContent = 'No pude preparar la vista previa de ' + PLATFORM_NAMES[detected.platform] + '. Igual podés pedir sugerencias con IA.';
+          return;
+        }
+        await mountStreamPreview(meta.preview, link, requestedId);
+        return;
+      }
+      destroyPlayers();
       const embed = new URL(`https://www.youtube.com/embed/${requestedId}`);
       embed.searchParams.set('enablejsapi', '1');
       embed.searchParams.set('controls', '1');
@@ -469,9 +540,10 @@ export function openYoutubeClips() {
       clock = setInterval(() => { const t = timeNow(); if (t != null) timeLabel.textContent = fmtDur(t); }, 300);
     } catch (e) {
       if (!closed && url.value.trim() === link) {
+        const name = PLATFORM_NAMES[detected.platform];
         status.textContent = iframeInserted
           ? `El video quedó en vista previa, pero no pude activar el control de tiempos: ${e.message || 'falló el reproductor de YouTube.'}`
-          : `No pude cargar la vista previa: ${e.message || 'falló el reproductor de YouTube.'}`;
+          : `No pude cargar la vista previa: ${e.message || 'falló el reproductor de ' + name + '.'}`;
         toast(e.message || 'No pude cargar el video.', 'err');
       }
     }
@@ -532,11 +604,10 @@ export function openYoutubeClips() {
     } catch { /* runJob ya muestra el error */ } finally { setBusy(false); }
   }
   url.addEventListener('input', () => {
-    meta = null; videoId = null; pendingStart = null; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
+    meta = null; videoId = null; platform = null; showPlatform(null); pendingStart = null; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
     clearInterval(clock);
     clearTimeout(playerReadyTimer);
-    if (player && player.destroy) player.destroy();
-    player = null; playerBox.replaceChildren(); metaBox.replaceChildren(); metaBox.style.display = 'none';
+    destroyPlayers(); playerBox.replaceChildren(); metaBox.replaceChildren(); metaBox.style.display = 'none';
     timeLabel.textContent = '00:00'; pendingLabel.textContent = 'Marcá el inicio y el final del tramo.';
     markStart.disabled = true; markEnd.disabled = true; createManual.disabled = true;
     outputList.replaceChildren(); drawRanges();

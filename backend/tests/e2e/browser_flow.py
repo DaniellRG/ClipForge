@@ -517,6 +517,49 @@ def main():
             page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
                 m.S.redo = []; m.select(null); })""" % tr_undo_before)
 
+            # --- "Clips desde enlace" recognises a Kick VOD and previews it through the HLS proxy path (no network) ---
+            hls_dir = scratch / "hls"
+            hls_dir.mkdir()
+            subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=3", "-c:v", "libx264",
+                            "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-g", "15", "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod",
+                            "-hls_segment_filename", str(hls_dir / "seg%d.ts"), str(hls_dir / "index.m3u8")], check=True)
+            kick_url = "https://kick.com/elwaton3d/videos/01a27180-f718-7fd0-af55-388b2084cb6d"
+            page.route("**/api/youtube/clips/info*", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"title": "Directo de prueba", "duration": 3, "platform": "kick", "uploader": "canal", "heights": [160],
+                                 "preview": "/api/stream-preview/x/index.m3u8"})))
+
+            def serve_hls(route):
+                name = route.request.url.rsplit("/", 1)[-1].split("?")[0]
+                file = hls_dir / name
+                if not file.is_file() or "/" in name:
+                    return route.fulfill(status=404, body="")
+                kind = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/mp2t"
+                route.fulfill(status=200, content_type=kind, body=file.read_bytes())
+            page.route("**/api/stream-preview/x/*", serve_hls)
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
+            page.get_by_role("button", name="Clips desde enlace").click()
+            clip_modal = page.locator(".modal").last
+            clip_modal.locator(".youtube-clip-url").fill(kick_url)
+            clip_modal.get_by_role("button", name="Cargar vista previa").click()
+            video_ready = wait_for(lambda: page.evaluate("(() => { const v = document.querySelector('.modal video'); return !!v && v.duration > 0; })()"), 20)
+            clip_text = clip_modal.inner_text()
+            clip_duration = page.evaluate("document.querySelector('.modal video')?.duration")
+            page.evaluate("""new Promise(resolve => { const v = document.querySelector('.modal video'); v.addEventListener('seeked', resolve, { once: true }); v.currentTime = 1.5; })""")
+            clip_modal.get_by_role("button", name="Marcar inicio").click()
+            mark_text = clip_modal.get_by_text("Inicio: ").first.inner_text() if clip_modal.get_by_text("Inicio: ").count() else ""
+            mark_seconds = None
+            if "Inicio: " in mark_text:
+                minutes, seconds = mark_text.split("Inicio: ")[1].split(" ")[0].split(":")[:2]
+                mark_seconds = int(minutes) * 60 + int(seconds)
+            step("clips from link: a Kick VOD link is recognised, its preview plays and Marcar inicio reads the time after seeking",
+                 video_ready and "Kick" in clip_text and "Twitch o Kick" in clip_text and mark_seconds is not None and 1 <= mark_seconds <= 2,
+                 f"duration={clip_duration}, mark={mark_text!r}")
+            page.unroute("**/api/youtube/clips/info*")
+            page.unroute("**/api/stream-preview/x/*")
+            clip_modal.get_by_role("button", name="Cerrar", exact=True).first.click()
+            step("clips from link: the dialog closes", wait_for(lambda: page.locator(".modal").count() == 0, 5))
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

@@ -450,9 +450,17 @@ def yt_info():
 
 @app.get("/api/youtube/clips/info")
 def youtube_clips_info():
+    """Clips-from-link info for YouTube, Twitch and Kick (the path is kept for compatibility)."""
     try:
-        url = ingest.normalize_youtube_url(request.args.get("url", ""))
-        return jsonify(ingest.yt_info(url))
+        platform, url = ingest.normalize_clip_url(request.args.get("url", ""))
+    except ValueError as e:
+        return err(str(e))
+    try:
+        info, preview_source = ingest.yt_clip_info(url, platform)
+        token = ingest.register_preview(preview_source) if preview_source else None
+        if token:
+            info["preview"] = ingest.preview_path(token)
+        return jsonify(info)
     except ImportError:
         return err("Falta yt-dlp. Ejecutá install.bat otra vez.")
     except Exception as e:
@@ -467,6 +475,18 @@ def import_youtube():
         raise InvalidRequest("Pegá un enlace de YouTube válido.")
     jid = start_job("youtube", lambda upd: ingest.yt_download(url.strip(), body.get("height"), upd))
     return jsonify({"job_id": jid})
+
+
+@app.get("/api/stream-preview/<token>/<path:name>")
+def stream_preview(token, name):
+    """Same-origin proxy for the Twitch/Kick preview player (see ingest.register_preview)."""
+    try:
+        body, content_type = ingest.preview_content(token, name)
+    except ingest.PreviewError as e:
+        return err(str(e), e.status)
+    headers = {"X-Content-Type-Options": "nosniff",
+               "Cache-Control": "no-store" if content_type == "application/vnd.apple.mpegurl" else "private, max-age=600"}
+    return Response(body, mimetype=content_type, headers=headers)
 
 
 def _youtube_clip_ranges(value):
@@ -495,12 +515,12 @@ def youtube_clips_manual():
     if not isinstance(body, dict):
         return err("Los datos del video no son válidos.")
     try:
-        url = ingest.normalize_youtube_url(body.get("url"))
-        browser = ingest.normalize_youtube_browser(body.get("browser"))
+        platform, url = ingest.normalize_clip_url(body.get("url"))
+        browser = ingest.normalize_youtube_browser(body.get("browser")) if platform == "youtube" else None
         ranges = _youtube_clip_ranges(body.get("ranges"))
     except ValueError as e:
         return err(str(e))
-    return jsonify({"job_id": start_job("youtube-clips", lambda upd: _youtube_manual_job(url, ranges, upd, browser))})
+    return jsonify({"job_id": start_job("youtube-clips", lambda upd: _youtube_manual_job(url, ranges, upd, browser, platform))})
 
 
 @app.post("/api/youtube/clips/ai")
@@ -509,8 +529,8 @@ def youtube_clips_ai():
     if not isinstance(body, dict):
         return err("Los datos del video no son válidos.")
     try:
-        url = ingest.normalize_youtube_url(body.get("url"))
-        browser = ingest.normalize_youtube_browser(body.get("browser"))
+        platform, url = ingest.normalize_clip_url(body.get("url"))
+        browser = ingest.normalize_youtube_browser(body.get("browser")) if platform == "youtube" else None
         if isinstance(body.get("count", 5), bool):
             raise ValueError("Elegí entre 1 y 20 sugerencias.")
         count = int(body.get("count", 5))
@@ -529,7 +549,7 @@ def youtube_clips_ai():
     model = body.get("model") or WHISPER_MODEL
     if not isinstance(model, str) or model not in {"tiny", "base", "small", "medium"}:
         return err("El modelo de transcripción no es compatible.")
-    return jsonify({"job_id": start_job("youtube-clips-ai", lambda upd: _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser))})
+    return jsonify({"job_id": start_job("youtube-clips-ai", lambda upd: _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser, platform))})
 
 
 @app.patch("/api/assets/<int:aid>")
@@ -793,20 +813,20 @@ def _discard_youtube_clip_asset(aid):
 
 
 def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progress_start=0, progress_span=95, browser=None,
-                               batch_extract=False):
+                               batch_extract=False, platform="youtube"):
     duration_ms = int(float(source_info.get("duration") or 0) * 1000)
     if not duration_ms:
-        raise RuntimeError("No pude leer la duración del video de YouTube.")
+        raise RuntimeError("No pude leer la duración del video de " + ingest.PLATFORM_LABELS[platform] + ".")
     for item in ranges:
         if item["end_ms"] > duration_ms:
             raise ValueError("Uno de los tramos termina después del final del video.")
 
     created_ids, created_paths, results = [], [], []
-    title = str(source_info.get("title") or "Video de YouTube").strip()[:180]
+    title = str(source_info.get("title") or ingest.PLATFORM_FALLBACK_TITLES[platform]).strip()[:180]
     try:
         download_warning = None
         download_result = ingest.yt_download_ranges(url, ranges, work_dir, upd, progress_start, progress_span * .8,
-                                                    browser=browser, batch_extract=batch_extract)
+                                                    browser=browser, batch_extract=batch_extract, platform=platform)
         if batch_extract:
             downloaded, download_warning = download_result
         else:
@@ -844,17 +864,17 @@ def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progres
         raise
 
 
-def _youtube_manual_job(url, ranges, upd, browser=None):
+def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
-        source_info = ingest.yt_info(url)
-        return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser)
+        source_info = ingest.yt_info(url, platform)
+        return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
 
 
-def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None):
+def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None, platform="youtube"):
     temp_asset_id = None
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
         try:
-            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser)
+            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform)
             temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
             ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
                           language=language, model=model)
@@ -870,7 +890,7 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
                        "total": c["total"], "text": c["text"]} for c in suggestions]
             upd(81, "Descargando solo los mejores tramos de video…")
             return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 81, 17,
-                                               browser=browser, batch_extract=True)
+                                               browser=browser, batch_extract=True, platform=platform)
         finally:
             if temp_asset_id:
                 ingest.delete_temporary_asset(temp_asset_id)

@@ -1,6 +1,6 @@
-import json, re, shutil, time, uuid
+import json, re, secrets, shutil, threading, time, uuid
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urljoin
 from .config import CACHE, IMPORTS, PROXIES, THUMBS, TEMP, AUDIO_EXT, IMAGE_EXT
 from .db import ex, one, q
 from .ffmpeg_utils import probe, run_ffmpeg, ffbin, ensure_path
@@ -23,17 +23,21 @@ def _youtube_cookie_opts(browser):
     return {"cookiesfrombrowser": (browser,)} if browser else {}
 
 
-def _youtube_clip_error(error):
+PLATFORM_LABELS = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick"}
+PLATFORM_FALLBACK_TITLES = {"youtube": "Video de YouTube", "twitch": "Video de Twitch", "kick": "VOD de Kick"}
+
+
+def _youtube_clip_error(error, platform="youtube"):
     message = clean_err(error)
-    if "sign in to confirm you're not a bot" in message.lower():
+    if platform == "youtube" and "sign in to confirm you're not a bot" in message.lower():
         return "YouTube pidió verificar la sesión. Elegí el navegador donde tenés iniciada la sesión e intentá de nuevo."
     return message
 
 
-def _yt_opts(**extra):
+def _yt_opts(youtube=True, **extra):
     """YouTube hoy suele exigir un runtime de JavaScript (deno o node)."""
     o = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 30, "retries": 5}
-    runtimes = {n: {} for n in ("deno", "node", "bun") if shutil.which(n)}
+    runtimes = {n: {} for n in ("deno", "node", "bun") if shutil.which(n)} if youtube else {}
     if runtimes:
         o["js_runtimes"] = runtimes
         o["remote_components"] = ["ejs:github"]
@@ -161,13 +165,70 @@ def relink_asset(aid, src, upd):
     return {"asset_id": aid}
 
 
-def yt_info(url):
-    import yt_dlp
-    with yt_dlp.YoutubeDL(_yt_opts(skip_download=True)) as y:
-        i = y.extract_info(url, download=False)
+def _info_summary(i):
     heights = sorted({f["height"] for f in i.get("formats", []) if f.get("height") and f.get("vcodec") != "none"}, reverse=True)
     return {"title": i.get("title"), "duration": i.get("duration"), "thumbnail": i.get("thumbnail"),
             "uploader": i.get("uploader"), "heights": heights}
+
+
+def yt_info(url, platform="youtube"):
+    import yt_dlp
+    with yt_dlp.YoutubeDL(_yt_opts(youtube=platform == "youtube", skip_download=True)) as y:
+        i = y.extract_info(url, download=False)
+    return _info_summary(i)
+
+
+def yt_clip_info(url, platform):
+    """Info for a clip source plus, for Twitch/Kick, the lowest-quality HLS playlist URL used for the preview."""
+    import yt_dlp
+    with yt_dlp.YoutubeDL(_yt_opts(youtube=platform == "youtube", skip_download=True)) as y:
+        i = y.extract_info(url, download=False)
+    info = _info_summary(i)
+    info["platform"] = platform
+    source = None
+    if platform != "youtube":
+        hls = [f for f in i.get("formats", []) if f.get("protocol") in ("m3u8_native", "m3u8") and f.get("height")
+               and f.get("vcodec") != "none" and isinstance(f.get("url"), str)]
+        if hls:
+            source = min(hls, key=lambda f: f["height"])["url"]
+    return info, source
+
+
+CLIP_LINK_MESSAGE = ("Pegá un enlace de un video de YouTube, de un VOD de Twitch (twitch.tv/videos/…) "
+                     "o de Kick (kick.com/canal/videos/…).")
+_TWITCH_HOSTS = {"twitch.tv", "www.twitch.tv", "m.twitch.tv"}
+_KICK_HOSTS = {"kick.com", "www.kick.com"}
+_YOUTUBE_HOSTS = {"youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com"}
+_TWITCH_PATH = re.compile(r"/videos/([0-9]{1,20})/?")
+_KICK_PATH = re.compile(r"/([A-Za-z0-9_-]{1,40})/videos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?")
+
+
+def normalize_clip_url(raw):
+    """Strict allow-list for the clips-from-link dialog. Returns (platform, canonical_url);
+    the raw string is never handed to yt-dlp."""
+    if not isinstance(raw, str) or len(raw) > 2048:
+        raise ValueError(CLIP_LINK_MESSAGE)
+    try:
+        parsed = urlparse(raw.strip())
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        raise ValueError(CLIP_LINK_MESSAGE)
+    if parsed.scheme != "https" or port is not None or parsed.username is not None or parsed.password is not None:
+        raise ValueError(CLIP_LINK_MESSAGE)
+    if host in _TWITCH_HOSTS:
+        m = _TWITCH_PATH.fullmatch(parsed.path)
+        if not m:
+            raise ValueError(CLIP_LINK_MESSAGE)
+        return "twitch", f"https://www.twitch.tv/videos/{m.group(1)}"
+    if host in _KICK_HOSTS:
+        m = _KICK_PATH.fullmatch(parsed.path)
+        if not m:
+            raise ValueError(CLIP_LINK_MESSAGE)
+        return "kick", f"https://kick.com/{m.group(1)}/videos/{m.group(2).lower()}"
+    if host.removeprefix("www.") in _YOUTUBE_HOSTS:
+        return "youtube", normalize_youtube_url(raw)
+    raise ValueError(CLIP_LINK_MESSAGE)
 
 
 def normalize_youtube_url(raw):
@@ -202,7 +263,7 @@ def _downloaded_file(info, ydl, work_dir, stem):
     return max(files, key=lambda p: p.stat().st_size) if files else None
 
 
-def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None):
+def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None, platform="youtube"):
     """Download only the audio stream into a caller-owned temporary workspace."""
     import yt_dlp
     work_dir = Path(work_dir)
@@ -217,8 +278,10 @@ def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=5
         elif d.get("status") == "finished":
             upd(progress_start + progress_span, "Preparando el audio para analizar…")
 
-    opts = _yt_opts(format="ba", outtmpl=str(work_dir / "audio.%(ext)s"), progress_hooks=[hook],
-                    **_youtube_cookie_opts(browser))
+    # Kick has no audio-only rendition: fall back to the lowest-quality stream.
+    opts = _yt_opts(youtube=platform == "youtube", format="ba" if platform == "youtube" else "ba/worst",
+                    outtmpl=str(work_dir / "audio.%(ext)s"), progress_hooks=[hook],
+                    **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
     try:
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)
@@ -227,10 +290,11 @@ def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=5
             raise RuntimeError("yt-dlp no dejó un archivo de audio utilizable.")
         return info, source
     except Exception as e:
-        raise RuntimeError(_youtube_clip_error(e)) from e
+        raise RuntimeError(_youtube_clip_error(e, platform)) from e
 
 
-def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_span=100, browser=None, batch_extract=False):
+def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_span=100, browser=None, batch_extract=False,
+                       platform="youtube"):
     """Download only requested YouTube video sections into a caller-owned workspace."""
     import yt_dlp
     from yt_dlp.utils import download_range_func
@@ -239,7 +303,7 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     if batch_extract:
-        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser)
+        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform)
     outputs, total = [], len(ranges)
     for index, item in enumerate(ranges):
         start, end = item["start_ms"] / 1000, item["end_ms"] / 1000
@@ -257,9 +321,10 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
             elif d.get("status") == "finished":
                 upd(b + width * .9, f"Finalizando clip {number} de {total}…")
 
-        opts = _yt_opts(format="bv*+ba/b", outtmpl=str(section_dir / "clip.%(ext)s"),
+        opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b", outtmpl=str(section_dir / "clip.%(ext)s"),
                         merge_output_format="mp4", download_ranges=download_range_func(None, [(start, end)]),
-                        force_keyframes_at_cuts=True, progress_hooks=[hook], **_youtube_cookie_opts(browser))
+                        force_keyframes_at_cuts=True, progress_hooks=[hook],
+                        **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
         try:
             with yt_dlp.YoutubeDL(opts) as y:
                 info = y.extract_info(url, download=True)
@@ -271,17 +336,17 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
             if clip_info["kind"] != "video" or not clip_info["duration_ms"]:
                 raise RuntimeError("No pude leer el clip descargado.")
             if clip_info["duration_ms"] > expected_ms + 3000:
-                raise RuntimeError("YouTube devolvió más video del tramo solicitado; no se guardó el archivo.")
+                raise RuntimeError(f"{PLATFORM_LABELS[platform]} devolvió más video del tramo solicitado; no se guardó el archivo.")
             item_result = dict(item)
             item_result["path"] = clip_path
             item_result["info"] = info
             outputs.append(item_result)
         except Exception as e:
-            raise RuntimeError(_youtube_clip_error(e)) from e
+            raise RuntimeError(_youtube_clip_error(e, platform)) from e
     return outputs
 
 
-def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser):
+def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
     """Extract video metadata once for the whole AI batch and keep completed ranges on later failure."""
     import yt_dlp
     work_dir = Path(work_dir) / "ranges"
@@ -302,17 +367,18 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
         progress = progress_start + width * (number - 1 + fraction)
         upd(progress, f"Descargando clip {number} de {total}…")
 
-    opts = _yt_opts(format="bv*+ba/b", outtmpl=str(work_dir / "clip_%(section_number)03d.%(ext)s"),
+    opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b",
+                    outtmpl=str(work_dir / "clip_%(section_number)03d.%(ext)s"),
                     merge_output_format="mp4", download_ranges=lambda _info, _ydl: sections,
                     force_keyframes_at_cuts=True, progress_hooks=[report_progress],
-                    **_youtube_cookie_opts(browser))
+                    **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
     download_error = None
     try:
         with yt_dlp.YoutubeDL(opts) as y:
             y.extract_info(url, download=True)
     except Exception as error:
         check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
-        download_error = _youtube_clip_error(error)
+        download_error = _youtube_clip_error(error, platform)
 
     outputs = []
     for index, item in enumerate(ranges, 1):
@@ -331,17 +397,17 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
             if clip_info["kind"] != "video" or not clip_info["duration_ms"]:
                 raise RuntimeError("No pude leer el clip descargado.")
             if clip_info["duration_ms"] > expected_ms + 3000:
-                raise RuntimeError("YouTube devolvió más video del tramo solicitado; no se guardó el archivo.")
+                raise RuntimeError(f"{PLATFORM_LABELS[platform]} devolvió más video del tramo solicitado; no se guardó el archivo.")
         except Exception as error:
             if download_error is None:
-                download_error = _youtube_clip_error(error)
+                download_error = _youtube_clip_error(error, platform)
             continue
         result = dict(item)
         result["path"] = clip_path
         outputs.append(result)
 
     if not outputs:
-        raise RuntimeError(download_error or "No se pudo descargar ningún clip de YouTube.")
+        raise RuntimeError(download_error or f"No se pudo descargar ningún clip de {PLATFORM_LABELS[platform]}.")
     return outputs, download_error
 
 
@@ -431,3 +497,202 @@ def yt_download(url, height, upd):
         check_cancelled()
         raise RuntimeError(clean_err(e))
     return register_asset(i.get("title") or "YouTube", path, "youtube", url, upd)
+
+
+# ---------------- Twitch / Kick preview proxy ----------------
+# The browser cannot read Twitch's CDN (no CORS) and Kick's HLS needs a player: the local server fetches the lowest
+# quality playlist and its segments on behalf of the page. Clients only ever send an opaque token and a file name;
+# every URL that is fetched was either resolved by yt-dlp for that VOD or listed inside the playlist it returned.
+PREVIEW_TTL_SECONDS = 6 * 3600
+PREVIEW_MAX_TOKENS = 50
+PREVIEW_MAX_REFS = 100_000
+PREVIEW_PLAYLIST_LIMIT = 2 * 1024 * 1024
+PREVIEW_SEGMENT_LIMIT = 20 * 1024 * 1024
+PREVIEW_FETCH_TIMEOUT = 20
+PREVIEW_FETCH_DEADLINE = 60
+PREVIEW_PLAYLIST_NAME = "index.m3u8"
+# CDN domains used by Twitch (cloudfront.net, ttvnw.net) and Kick (kick.com, cloudfront.net, live-video.net).
+PREVIEW_HOST_SUFFIXES = (".cloudfront.net", ".ttvnw.net", ".twitch.tv", ".kick.com", ".live-video.net")
+PREVIEW_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,200}")
+PREVIEW_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+PREVIEW_CONTENT_TYPES = {
+    "m3u8": "application/vnd.apple.mpegurl", "ts": "video/mp2t", "m4s": "video/mp4", "mp4": "video/mp4",
+    "m4v": "video/mp4", "m4a": "audio/mp4", "aac": "audio/aac", "mp3": "audio/mpeg", "vtt": "text/vtt",
+}
+_URI_ATTR = re.compile(r'URI="([^"]*)"')
+_previews = {}
+_previews_lock = threading.Lock()
+
+
+class PreviewError(Exception):
+    def __init__(self, message, status=502):
+        super().__init__(message)
+        self.status = status
+
+
+def _preview_host_ok(host):
+    host = (host or "").lower()
+    return bool(host) and any(host.endswith(suffix) for suffix in PREVIEW_HOST_SUFFIXES)
+
+
+def _preview_url_ok(url):
+    try:
+        parsed = urlparse(url)
+        return (parsed.scheme == "https" and parsed.username is None and parsed.password is None
+                and parsed.port in (None, 443) and _preview_host_ok(parsed.hostname))
+    except ValueError:
+        return False
+
+
+def register_preview(source_url):
+    """Remember a yt-dlp-resolved HLS playlist URL behind a fresh opaque token. Returns the token, or None."""
+    if not isinstance(source_url, str) or not _preview_url_ok(source_url):
+        return None
+    now = time.time()
+    token = secrets.token_hex(16)
+    with _previews_lock:
+        for key in [k for k, v in _previews.items() if now - v["created"] > PREVIEW_TTL_SECONDS]:
+            del _previews[key]
+        while len(_previews) >= PREVIEW_MAX_TOKENS:
+            del _previews[min(_previews, key=lambda k: _previews[k]["created"])]
+        _previews[token] = {"source": source_url, "created": now, "refs": {PREVIEW_PLAYLIST_NAME: source_url}, "mapped": {}}
+    return token
+
+
+def preview_path(token):
+    return f"/api/stream-preview/{token}/{PREVIEW_PLAYLIST_NAME}"
+
+
+def preview_url_for(token, name):
+    """Server-side URL for a file name previously handed to the player, or None when unknown/expired."""
+    if not PREVIEW_TOKEN_RE.fullmatch(token or "") or not PREVIEW_NAME_RE.fullmatch(name or "") or name.startswith("."):
+        return None
+    with _previews_lock:
+        entry = _previews.get(token)
+        if not entry or time.time() - entry["created"] > PREVIEW_TTL_SECONDS:
+            _previews.pop(token, None)
+            return None
+        return entry["refs"].get(name)
+
+
+def _preview_ref(entry, base_url, ref):
+    """Map a playlist reference to a client-safe name, or None when it must be dropped."""
+    ref = ref.strip()
+    if not ref or len(ref) > 2048:
+        return None
+    try:
+        absolute = urljoin(base_url, ref)
+        parsed = urlparse(absolute)
+    except ValueError:
+        return None
+    if not _preview_url_ok(absolute):
+        return None
+    source = urlparse(entry["source"])
+    directory, _, leaf = parsed.path.rpartition("/")
+    ext = leaf.rpartition(".")[2].lower() if "." in leaf else ""
+    ext = ext if re.fullmatch(r"[a-z0-9]{1,5}", ext) else "bin"
+    plain = (parsed.hostname == source.hostname and directory == source.path.rpartition("/")[0]
+             and not parsed.query and not parsed.params and PREVIEW_NAME_RE.fullmatch(leaf) and not leaf.startswith("."))
+    with _previews_lock:
+        refs, mapped = entry["refs"], entry["mapped"]
+        if plain and refs.get(leaf, absolute) == absolute:
+            name = leaf
+        elif absolute in mapped:
+            return mapped[absolute]
+        else:
+            counter = len(refs)
+            name = f"x{counter}.{ext}"
+            while name in refs:
+                counter += 1
+                name = f"x{counter}.{ext}"
+        if name not in refs and len(refs) >= PREVIEW_MAX_REFS:
+            return None
+        refs[name] = absolute
+        if not (plain and name == leaf):
+            mapped[absolute] = name
+    return name
+
+
+def rewrite_preview_playlist(entry, base_url, text):
+    """Rewrite an HLS playlist so every reference points back at this proxy by name; drop everything unsafe."""
+    out, pending = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            match = _URI_ATTR.search(line)
+            if match:
+                name = _preview_ref(entry, base_url, match.group(1))
+                if name is None:
+                    continue
+                line = line[:match.start()] + f'URI="{name}"' + line[match.end():]
+            if line.startswith("#EXTINF") or line.startswith("#EXT-X-BYTERANGE") or line.startswith("#EXT-X-STREAM-INF"):
+                pending.append(line)
+            else:
+                out.append(line)
+            continue
+        name = _preview_ref(entry, base_url, line)
+        if name is not None:
+            out.extend(pending)
+            out.append(name)
+        pending = []
+    if out:
+        out.append("")
+    return "\n".join(out)
+
+
+
+
+def fetch_preview_bytes(url, limit):
+    """GET `url` (already validated) without following redirects; returns bytes, never more than `limit`."""
+    import urllib.error, urllib.request
+
+    class Handler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = urllib.request.build_opener(Handler)
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ClipForge preview)", "Accept": "*/*"})
+    deadline = time.time() + PREVIEW_FETCH_DEADLINE
+    try:
+        with opener.open(request, timeout=PREVIEW_FETCH_TIMEOUT) as response:
+            declared = response.headers.get("Content-Length")
+            if declared and declared.isdigit() and int(declared) > limit:
+                raise PreviewError("El archivo de la vista previa es demasiado grande.", 502)
+            chunks, size = [], 0
+            while True:
+                chunk = response.read(64 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > limit:
+                    raise PreviewError("El archivo de la vista previa es demasiado grande.", 502)
+                if time.time() > deadline:
+                    raise PreviewError("La vista previa tardó demasiado en responder.", 504)
+                chunks.append(chunk)
+    except PreviewError:
+        raise
+    except (urllib.error.URLError, OSError, ValueError):
+        raise PreviewError("No pude cargar la vista previa desde la plataforma.", 502)
+    return b"".join(chunks)
+
+
+def preview_content(token, name):
+    """Return (bytes, content_type) for a proxied preview file. Raises PreviewError."""
+    url = preview_url_for(token, name)
+    if url is None:
+        raise PreviewError("La vista previa expiró. Cargá el enlace otra vez.", 404)
+    ext = name.rpartition(".")[2].lower() if "." in name else ""
+    if ext == "m3u8":
+        raw = fetch_preview_bytes(url, PREVIEW_PLAYLIST_LIMIT)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PreviewError("La lista de reproducción no es válida.", 502)
+        with _previews_lock:
+            entry = _previews.get(token)
+        if entry is None:
+            raise PreviewError("La vista previa expiró. Cargá el enlace otra vez.", 404)
+        return rewrite_preview_playlist(entry, url, text).encode("utf-8"), PREVIEW_CONTENT_TYPES["m3u8"]
+    return fetch_preview_bytes(url, PREVIEW_SEGMENT_LIMIT), PREVIEW_CONTENT_TYPES.get(ext, "application/octet-stream")

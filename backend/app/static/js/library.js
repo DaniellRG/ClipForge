@@ -58,7 +58,7 @@ function pMedia() {
   }
   const drop = h('div', { class: 'drop', onClick: () => emit('import-files') }, 'Soltá archivos acá o tocá para importar', h('br'), h('span', { class: 'small' }, 'Video · audio · imágenes'));
   return [head('Medios'), body(h('div', { class: 'seg mb' }, h('button', { class: 'btn pri', onClick: () => emit('import-files') }, icon('plus'), 'Importar'),
-    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar'),
+    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', title: 'Crear clips desde un enlace de YouTube, Twitch o Kick', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar'),
     h('button', { class: 'btn', title: 'Agrega los cortes de un CSV o una EDL usando los medios de la biblioteca', onClick: pickCutList }, icon('layers'), 'Lista de cortes')),
     S.assets.length ? grid : drop)];
 }

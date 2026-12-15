@@ -21,7 +21,7 @@ Tus datos (medios, proyectos, exportados) quedan en `C:\Users\TU_USUARIO\ClipFor
 ## Flujos
 **Sacar clips de un video largo:** importá (archivo, YouTube o grabación de pantalla) → pestaña **IA** → *Buscar mejores clips* → elegí formato/estilo → **Editar** (abre un proyecto listo con subtítulos) o tildá varios y **Exportar seleccionados**.
 
-**Sacar tramos desde un enlace de YouTube:** en **Medios → YouTube**, pegá el enlace y cargá la vista previa. Marcá manualmente los tramos o pedile a la IA que sugiera clips por cantidad y duración; después creá los tramos elegidos y agregalos a la línea de tiempo para editarlos. La importación normal de YouTube sigue disponible para descargar el video completo.
+**Sacar clips desde un enlace (YouTube, Twitch o Kick):** en **Medios → Clips desde enlace**, pegá el enlace de un video de YouTube, de un VOD de Twitch (`twitch.tv/videos/…`) o de una transmisión grabada de Kick (`kick.com/canal/videos/…`) y cargá la vista previa. Marcá manualmente los tramos o pedile a la IA que sugiera clips por cantidad y duración; después creá los tramos elegidos y agregalos a la línea de tiempo para editarlos. En Twitch y Kick la vista previa se reproduce dentro de la aplicación en la calidad más baja, solo para marcar los tiempos; los clips se descargan en la mejor calidad disponible y únicamente los tramos elegidos. Las sugerencias con IA descargan primero el audio de toda la transmisión (en Kick, el video en la calidad más baja, porque no ofrece audio por separado), así que en transmisiones largas pueden tardar. La importación normal de YouTube sigue disponible para descargar el video completo.
 
 **Editar a mano:** arrastrá medios a la línea de tiempo, `S` divide, `Supr` borra, imán para pegar bordes. *Subtítulos automáticos* crea una línea por frase con palabra resaltada.
 
@@ -61,6 +61,7 @@ Espacio reproducir · S dividir · Supr eliminar (Shift cierra hueco) · Ctrl+Z/
 - Backend Flask + FFmpeg; el editor es HTML/JS sin dependencias. El proyecto es un JSON (pistas + clips) que se convierte a un único comando FFmpeg al exportar.
 - Transcripción: faster-whisper local (modelo en Ajustes; la primera vez descarga el modelo).
 - Traducción local de subtítulos: Argos Translate puede descargar modelos de idioma cuando se necesitan.
+- Clips desde Twitch y Kick: la aplicación local reenvía la lista de reproducción y los segmentos de la vista previa desde los servidores de la plataforma (solo los de ese video, con límites de tamaño y de tiempo, y un identificador temporal que vence a las 6 horas); el navegador nunca recibe ni envía direcciones externas. El reproductor `hls.js` 1.7.5 (Apache-2.0) se incluye en `backend/app/static/vendor/`.
 - Descargas de YouTube: la vista previa usa el reproductor de YouTube; yt-dlp se conecta a YouTube para obtener la fuente. Si elegís una sesión de navegador, yt-dlp lee sus cookies para autenticar la descarga; la aplicación no las guarda. Cuando hay un runtime JavaScript compatible, yt-dlp puede descargar desde GitHub el componente EJS que necesita.
 - La vista previa de recorte usa transformaciones CSS y ya no depende de `object-view-box`; la compatibilidad visual entre navegadores debe confirmarse en cada combinación.
 - Si movés un medio importado, usá **Relocalizar medio** para vincularlo de nuevo sin reimportarlo.
