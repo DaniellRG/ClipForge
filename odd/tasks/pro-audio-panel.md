@@ -16,9 +16,13 @@ Reference image 3: a vertical stereo meter (L/R, dB scale 0 … −60, green/yel
 “Aislar la voz” needs a large AI model (user deferred ~2 GB downloads, see timeline-context-menu L2): not shown.
 
 ## Tasks
-- T1 — S1–S3, S5 — delegated writer (trigger: long-session context backstop) — pending.
-- T2 — S4 — after T1 (same writer continuation or inline).
+- T1 — S1–S3, S5 — delegated writer (trigger: long-session context backstop) — implemented (`47caa8c`). RED: 13 graph tests fail on the old renderer → GREEN (snapshot of the no-audio-fields graph taken first, unchanged). Risk: item 3 (editor playback routed through a GainNode) → independent verifier running.
+- T2 — S4 — implemented (`8373c01`): click tracks 90/120/150 BPM detected; tone/noise rejected (confidence 0.12). Totals: pytest 337, Node 114, E2E 55/55 (4 runs, no flake).
 
 ## Log
 ### L1 — 2026-12-14 user request (verbatim)
 “vamos a mejorar este apartado de audio [Image #1] por algo asi que se vea profesional [Image #2] como la imagen 2 me gustara mejorar hay en la linea de tiempo colocar esa barra de sonido [Image #3] como lo ves hay en la imagen 3”. Image 1: current Audio tab (Volumen %, Agregar punto en el cursor, Silenciar este clip, hint, Quitar silencios, Quitar tomas repetidas). Image 2: reference panel with tabs Video/Audio, sub-tabs Básico / Efectos de audio, “Nivel de volumen” 0 dB slider −∞…+20 with keyframe arrows, fade-in/out curves with seconds fields, “Aislar la voz”, “Cambiar el tono con la velocidad”, “Tratamientos”: Normalizar sonoridad, Reducir ruido, Mejorar voz, “Ritmo”. Image 3: timeline with a stereo L/R level meter on the right (0 to −60).
+
+### L2 — writer delivery
+Deviations: volume capped at +6 dB (export clamps keyframes at 2.0 and the timeline volume line stops at 2.0), marks −24/−12/−6/0/+6; editor playback now goes above 0 dB through a GainNode and `preservesPitch` follows the pitch toggle; fade curve is a plain curve (not over the waveform); “Ritmo” sits under “Efectos de audio”; beat analysis reads the first 30 min. No observed RED for the pure Node modules (written before their tests). Pre-existing inconsistency found: the renderer multiplies `vol` by volume keyframes while the editor treats keyframes as absolute levels (preview ≠ export when both are used) — not changed. Screenshot reviewed by the parent (Audio tab Básico + meter moving).
+
