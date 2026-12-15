@@ -1,4 +1,5 @@
-import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip } from './store.js';
+import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip, select, freeStart, kindOf, fps, removeClip, duplicateClip } from './store.js';
+import { insideClip, sourceTimeAt, trimLeft, trimRight, joinBlocker, join, pasteClip, freezePlan, detachAudioClip } from './clipops.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
 import { findRetakes, takeCuts } from './retakes.js';
@@ -452,4 +453,133 @@ export async function openVoiceOver() {
       note, h('p', { class: 'hint' }, 'La voz se genera en tu PC con Piper y se agrega en la pista “Voz en off”, en la posición del cursor.')),
     actions: [{ label: 'Cancelar' }, { label: 'Generar e insertar', primary: true, onClick: generate }] });
   fill();
+}
+
+// ---------- timeline context menu ----------
+// Every command is { label, key (shortcut hint), why(clip) -> reason it is unavailable or null, run(clip) }.
+// The menu, the keyboard shortcuts and the tests all go through the same table, and each run() is ONE undo step.
+let clipboard = null;                    // in-app clipboard: a deep copy of one clip
+export const clipboardKind = () => clipboard ? kindOf(clipboard) : null;
+const FREEZE_SECONDS = 2;
+const TEXT_DEFAULT = { content: 'Tu texto', font: 'Arial', size: .05, color: '#ffffff', stroke: '#000000', strokeW: .06, bg: '#000000', bgOpacity: 0, bold: true, italic: false, upper: false, anim: 'none', shadow: 0 };
+const trackLockedWhy = trackId => { const tr = trackById(trackId); return tr && tr.locked ? 'La pista está bloqueada.' : null; };
+const insideWhy = c => insideClip(c, S.t) ? null : 'Poné el cabezal dentro del clip.';
+const hasAudio = c => c.type === 'audio' || (c.type === 'video' && !!(assetById(c.asset) || {}).has_audio);
+const nextOnTrack = c => S.p.clips.filter(x => x.track === c.track && x.id !== c.id && x.start > c.start).sort((a, b) => a.start - b.start)[0] || null;
+const patchClip = (id, patch) => change(p => { const k = p.clips.find(x => x.id === id); if (k) Object.assign(k, patch); });
+
+// Existing track a paste lands on: the requested one, else the copied clip's own, else any free track of its kind (null = create one).
+function pasteTrack(trackId) {
+  const kind = kindOf(clipboard), ok = id => { const t = id && trackById(id); return t && t.kind === kind ? t : null; };
+  return ok(trackId) || ok(clipboard.track) || S.p.tracks.find(x => x.kind === kind && !x.locked) || null;
+}
+export function pasteClipboard({ t = S.t, trackId } = {}) {
+  if (!clipboard) return toast('No hay nada copiado.');
+  const kind = kindOf(clipboard), tr = pasteTrack(trackId);
+  if (tr && tr.locked) return toast('La pista está bloqueada.');
+  let id;
+  change(p => {
+    const target = tr || ensureTrack(kind), copy = pasteClip(clipboard, { t, trackId: target.id, id: uid() });
+    copy.start = freeStart(target.id, t, copy.dur);
+    p.clips.push(copy); id = copy.id;
+  });
+  select(id);
+  return id;
+}
+
+export function addTextAt(trackId, t) {
+  const tr = trackById(trackId);
+  if (!tr || tr.kind !== 'text') return null;
+  let id;
+  change(p => {
+    const c = newClip('text', { start: 0, dur: 3, y: .5, text: clone(TEXT_DEFAULT), track: tr.id });
+    c.start = freeStart(tr.id, t, c.dur);
+    p.clips.push(c); id = c.id;
+  });
+  select(id);
+  return id;
+}
+
+export async function freezeFrame(clip) {
+  const t = S.t, srcT = sourceTimeAt(clip, t), assetId = clip.asset, id = clip.id;
+  let r;
+  try { r = await api(`/api/assets/${assetId}/frame`, { body: { t: srcT } }); } catch (e) { return toast(e.message, 'err'); }
+  if (!assetById(r.asset_id)) await loadAssets();
+  const asset = assetById(r.asset_id), c = clipById(id);
+  if (!asset) return toast('No encontré el fotograma en la biblioteca.', 'err');
+  if (!c || c.asset !== assetId || !insideClip(c, t) || Math.abs(sourceTimeAt(c, t) - srcT) > .01) return toast('El clip cambió mientras se extraía el fotograma.', 'err');
+  let still;
+  change(p => {
+    const k = p.clips.find(x => x.id === id), plan = freezePlan(k, p.clips.filter(x => x.track === k.track), t, FREEZE_SECONDS);
+    const rightId = splitClip(id, t, true), shift = new Set([rightId, ...plan.shiftIds]);
+    for (const o of p.clips) if (shift.has(o.id)) o.start += plan.hold;
+    const s = placeAssetClip(p, asset, { t, trackId: k.track, dur: plan.hold });
+    Object.assign(s, { fit: k.fit, x: k.x, y: k.y, scale: k.scale, rot: k.rot, opacity: k.opacity, crop: clone(k.crop), frame: clone(k.frame) });
+    still = s.id;
+  });
+  select(still);
+  toast('Fotograma congelado (2 s).');
+}
+
+export async function saveAudioAs(clip) {
+  const a = assetById(clip.asset);
+  if (!a) return toast('No encuentro el medio de este clip.', 'err');
+  const start = clip.in || 0, dur = Math.min(srcSpan(clip), a.duration_ms / 1000 - start);
+  try {
+    const res = await runJob('Exportando audio', `/api/assets/${a.id}/audio-range`, { in: start, dur, speed: clip.speed || 1 });
+    const link = h('a', { href: `/api/audio-ranges/${res.token}/download`, download: res.name });
+    document.body.append(link); link.click(); link.remove();
+    toast('Descargando el audio…');
+  } catch (e) { /* runJob already told the user */ }
+}
+
+export function detachAudio(clip) {
+  let id;
+  change(p => {
+    const v = p.clips.find(x => x.id === clip.id);
+    let tr = p.tracks.filter(x => x.kind === 'audio' && !x.locked).find(x => freeStart(x.id, v.start, v.dur) === v.start);
+    if (!tr) tr = addTrack('audio');
+    const { audio, videoPatch } = detachAudioClip(v, { trackId: tr.id, id: uid() });
+    Object.assign(v, videoPatch); p.clips.push(audio); id = audio.id;
+  });
+  toast('Audio separado en una pista de audio.');
+  return id;
+}
+
+export const CLIP_COMMANDS = {
+  copy: { label: 'Copiar', key: 'Ctrl+C', why: () => null, run: c => { clipboard = clone(c); toast('Clip copiado'); } },
+  duplicate: { label: 'Duplicar', key: 'Ctrl+D', why: c => trackLockedWhy(c.track), run: c => duplicateClip(c.id) },
+  paste: { label: 'Pegar', key: 'Ctrl+V', why: c => { if (!clipboard) return 'No hay nada copiado.'; const tr = pasteTrack(c && c.track); return tr && tr.locked ? 'La pista está bloqueada.' : null; },
+    run: c => pasteClipboard({ trackId: c ? c.track : undefined }) },
+  split: { label: 'Dividir en el cabezal', key: 'Ctrl+B', why: c => trackLockedWhy(c.track) || (c.type === 'caption' ? 'Los subtítulos no se dividen.' : insideWhy(c)), run: c => splitClip(c.id, S.t) },
+  trimLeft: { label: 'Cortar a la izquierda del cabezal', key: 'Q', why: c => trackLockedWhy(c.track) || (c.type === 'caption' ? 'No disponible para subtítulos.' : insideWhy(c)),
+    run: c => { const p = trimLeft(c, S.t); if (p) patchClip(c.id, p); } },
+  trimRight: { label: 'Cortar a la derecha del cabezal', key: 'W', why: c => trackLockedWhy(c.track) || (c.type === 'caption' ? 'No disponible para subtítulos.' : insideWhy(c)),
+    run: c => { const p = trimRight(c, S.t); if (p) patchClip(c.id, p); } },
+  join: { label: 'Unir con el siguiente', key: '', why: c => trackLockedWhy(c.track) || joinBlocker(c, nextOnTrack(c), fps()),
+    run: c => { const n = nextOnTrack(c), p = join(c, n, fps()); if (!p) return;
+      change(proj => { Object.assign(proj.clips.find(x => x.id === c.id), p); proj.clips = proj.clips.filter(x => x.id !== n.id); }); } },
+  freeze: { label: 'Congelar fotograma', key: 'F', why: c => c.type !== 'video' ? 'Solo para clips de video.' : trackLockedWhy(c.track) || insideWhy(c) || ((assetById(c.asset) || {}).missing ? 'El archivo del video ya no existe.' : null), run: c => freezeFrame(c) },
+  fit: { label: 'Ajustar al cuadro', key: '', why: c => !['video', 'image'].includes(c.type) ? 'Solo para video e imágenes.' : trackLockedWhy(c.track) || (c.fit === 'fit' ? 'Ya está ajustado al cuadro.' : null), run: c => patchClip(c.id, { fit: 'fit' }) },
+  fill: { label: 'Rellenar cuadro', key: '', why: c => !['video', 'image'].includes(c.type) ? 'Solo para video e imágenes.' : trackLockedWhy(c.track) || (c.fit !== 'fit' ? 'Ya rellena el cuadro.' : null), run: c => patchClip(c.id, { fit: 'fill' }) },
+  detach: { label: 'Separar audio', key: '', why: c => c.type !== 'video' ? 'Solo para clips de video.' : !hasAudio(c) ? 'Este video no tiene audio.' : c.mute ? 'Este clip ya está sin audio.' : trackLockedWhy(c.track), run: c => detachAudio(c) },
+  saveAudio: { label: 'Guardar audio como…', key: '', why: c => hasAudio(c) ? null : 'Este clip no tiene audio.', run: c => saveAudioAs(c) },
+  captions: { label: 'Generar subtítulos', key: '', why: c => c.type === 'video' && hasAudio(c) ? null : 'Solo para videos con audio.', run: () => autoCaptions() },
+  mute: { label: c => c && c.mute ? 'Activar sonido' : 'Silenciar', key: 'M', why: c => !hasAudio(c) ? 'Este clip no tiene audio.' : trackLockedWhy(c.track), run: c => patchClip(c.id, { mute: !c.mute }) },
+  lock: { label: c => (trackById(c.track) || {}).locked ? 'Desbloquear pista' : 'Bloquear pista', key: '', why: () => null, run: c => toggleTrackFlag(c.track, 'locked') },
+  remove: { label: 'Eliminar', key: 'Supr', why: c => trackLockedWhy(c.track), run: c => removeClip(c.id, S.ripple) },
+  silences: { label: 'Quitar silencios', key: '', why: c => c.type === 'video' && hasAudio(c) ? trackLockedWhy(c.track) : 'Solo para videos con audio.', run: c => removeSilences(c) },
+  retakes: { label: 'Quitar tomas repetidas', key: '', why: c => c.type === 'video' && hasAudio(c) ? trackLockedWhy(c.track) : 'Solo para videos con audio.', run: c => removeRetakes(c) },
+  pace: { label: 'Auto-ritmo', key: '', why: c => c.type === 'video' ? trackLockedWhy(c.track) : 'Solo para clips de video.', run: c => autoPace(c) },
+};
+export function toggleTrackFlag(trackId, flag) { change(p => { const t = p.tracks.find(x => x.id === trackId); if (t) t[flag] = !t[flag]; }); }
+
+// Keyboard shortcuts of the menu items; each acts on the selected clip and says why when it cannot.
+export const CLIP_SHORTCUTS = { c: 'copy', v: 'paste', b: 'split', q: 'trimLeft', w: 'trimRight', f: 'freeze', m: 'mute' };
+export function runClipCommand(name, clip) {
+  const cmd = CLIP_COMMANDS[name];
+  if (!clip && name !== 'paste') return toast('Seleccioná un clip primero.');
+  const why = cmd.why(clip);
+  if (why) return toast(why);
+  return cmd.run(clip);
 }

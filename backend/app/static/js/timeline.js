@@ -2,6 +2,7 @@ import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, track
   freeStart, splitClip, removeClip, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings } from './store.js';
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
+import { openClipMenu, openLaneMenu } from './ctxmenu.js';
 
 const HEAD = 176;
 const LANE_H = { video: 106, audio: 46, text: 38 };
@@ -166,6 +167,11 @@ function lane(tr, bodyW) {
     body);
   for (const c of S.p.clips.filter(x => x.track === tr.id)) body.append(clipEl(c, tr));
   body.addEventListener('pointerdown', e => { if (e.target === body) select(null); });
+  body.addEventListener('contextmenu', e => {
+    if (e.target !== body) return;
+    e.preventDefault();
+    openLaneMenu(tr.id, Math.max(0, (e.clientX - body.getBoundingClientRect().left) / S.pps), { x: e.clientX, y: e.clientY, focusBack: () => $('#tl-scroll') });
+  });
   body.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('application/x-cf-asset') && !tr.locked) { e.preventDefault(); el.classList.add('drop-ok'); } });
   body.addEventListener('dragleave', () => el.classList.remove('drop-ok'));
   body.addEventListener('drop', e => {
@@ -269,6 +275,13 @@ function clipEl(c, tr) {
     startDrag(e, c.id, mode);
   });
   el.addEventListener('dblclick', () => emit('clip-dblclick', { id: c.id }));
+  el.addEventListener('contextmenu', e => {
+    e.preventDefault(); e.stopPropagation();
+    select(c.id);
+    // From the keyboard (ContextMenu key / Shift+F10) the pointer position is meaningless: anchor on the clip.
+    const r = el.getBoundingClientRect(), kbd = e.clientX === 0 && e.clientY === 0;
+    openClipMenu(c.id, { x: kbd ? r.left + 8 : e.clientX, y: kbd ? r.bottom : e.clientY, focusBack: () => inner.querySelector(`.clip[data-id="${c.id}"]`) });
+  });
   return el;
 }
 

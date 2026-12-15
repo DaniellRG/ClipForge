@@ -1,7 +1,9 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
+import { volumeAt } from './clipops.js';
 import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameProjectData } from './drafts.js';
 
+export { volumeAt };
 export const bus = new EventTarget();
 export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d || {} }));
 export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
@@ -244,14 +246,6 @@ export function duplicateClip(id) {
 }
 function trimCaption(c, cut) { // recorta el inicio de un subtítulo `cut` segundos
   c.caption.words = c.caption.words.map(w => [w[0], Math.max(0, w[1] - cut), w[2] - cut]).filter(w => w[2] > .02);
-}
-export function volumeAt(keys, time, fallback = 1) {
-  if (!keys || !keys.length) return fallback;
-  const sorted = [...keys].sort((a, b) => a[0] - b[0]), right = sorted.findIndex(k => k[0] >= time);
-  if (right < 0) return sorted[sorted.length - 1][1];
-  if (right === 0) return sorted[0][1];
-  const [ta, va] = sorted[right - 1], [tb, vb] = sorted[right];
-  return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
 }
 function sliceVolumeKeys(c, from, to) {
   if (!c.volKeys || !c.volKeys.length) return;

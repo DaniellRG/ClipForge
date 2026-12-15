@@ -560,6 +560,109 @@ def main():
             clip_modal.get_by_role("button", name="Cerrar", exact=True).first.click()
             step("clips from link: the dialog closes", wait_for(lambda: page.locator(".modal").count() == 0, 5))
 
+            # --- timeline context menu: right-click a clip, keyboard shortcuts, freeze frame and detach audio ---
+            STORE = "import('/js/store.js').then(m => "
+            cm_undo_before = page.evaluate(STORE + "m.S.undo.length)")
+            cm = page.evaluate("""import('/js/store.js').then(async m => {
+                const t0 = Math.ceil(m.duration()) + 1, asset = m.S.assets.find(a => a.kind === 'video');
+                m.change(p => { const tr = m.addTrack('video', 'E2E menu');
+                    p.clips.push(m.newClip('video', { asset: asset.id, track: tr.id, start: t0, dur: 8, in: 4 }));
+                    p.clips.push(m.newClip('video', { asset: asset.id, track: tr.id, start: t0 + 10, dur: 3, in: 20 })); });
+                const c = m.S.p.clips.at(-2), later = m.S.p.clips.at(-1);
+                (await import('/js/preview.js')).seek(t0 + 3);
+                m.select(null);
+                return { id: c.id, later: later.id, track: c.track, t0, asset: asset.id }; })""")
+            cm_clip = page.locator(f".clip[data-id='{cm['id']}']")
+            cm_state = lambda: page.evaluate("""import('/js/store.js').then(m => { const on = m.S.p.clips.filter(c => c.track === '%s');
+                return { undo: m.S.undo.length, clips: on.map(c => ({ id: c.id, type: c.type, start: +c.start.toFixed(3), dur: +c.dur.toFixed(3), in: +(c.in || 0).toFixed(3), mute: !!c.mute, asset: c.asset })) }; })""" % cm["track"])
+            cm_clip.scroll_into_view_if_needed()
+            cm_clip.click(button="right")
+            menu = page.locator(".ctx-menu")
+            cm_open = wait_for(lambda: menu.count() == 1, 5)
+            cm_items = [t.strip().split("\n")[0] for t in menu.get_by_role("menuitem").all_inner_texts()] if cm_open else []
+            want = ["Copiar", "Duplicar", "Pegar", "Dividir en el cabezal", "Cortar a la izquierda del cabezal", "Cortar a la derecha del cabezal",
+                    "Unir con el siguiente", "Congelar fotograma", "Ajustar al cuadro", "Rellenar cuadro", "Separar audio", "Guardar audio como…",
+                    "Generar subtítulos", "Silenciar", "Bloquear pista", "Eliminar"]
+            cm_focus = page.evaluate("document.activeElement.getAttribute('role') + ':' + document.activeElement.textContent")
+            cm_sel = page.evaluate(STORE + "m.S.sel)")
+            step("right-clicking a clip selects it and opens the menu with the Spanish items, focus on the first enabled one",
+                 cm_open and all(w in cm_items for w in want) and not any(x in cm_items for x in ("Mejorar", "Conservar solo la voz", "Quitar la voz"))
+                 and cm_sel == cm["id"] and cm_focus.startswith("menuitem:Copiar"), f"items={cm_items}, focus={cm_focus!r}, sel={cm_sel}")
+            joined = menu.get_by_role("menuitem", name="Unir con el siguiente")
+            step("a disabled item explains why through its title", joined.get_attribute("aria-disabled") == "true" and bool(joined.get_attribute("title")),
+                 f"title={joined.get_attribute('title')!r}")
+            page.keyboard.press("ArrowDown")
+            cm_arrow = page.evaluate("document.activeElement.textContent")
+            page.keyboard.press("End")
+            cm_end = page.evaluate("document.activeElement.textContent")
+            page.keyboard.press("Escape")
+            cm_closed = wait_for(lambda: menu.count() == 0, 5)
+            cm_back = page.evaluate("document.activeElement.dataset.id") == cm["id"]
+            step("arrows and End move through the menu; Esc closes it and returns focus to the clip",
+                 cm_arrow.startswith("Duplicar") and cm_end.startswith("Auto-ritmo") and cm_closed and cm_back and page.evaluate(STORE + "m.S.sel)") == cm["id"],
+                 f"arrow={cm_arrow!r}, end={cm_end!r}, closed={cm_closed}, focusBack={cm_back}")
+            base = cm_state()
+            cm_clip.click(button="right")
+            menu.get_by_role("menuitem", name="Cortar a la derecha del cabezal").click()
+            after = cm_state()
+            right_ok = len(after["clips"]) == 2 and after["clips"][0]["dur"] == 3 and after["undo"] == base["undo"] + 1
+            page.evaluate(STORE + "m.undo())")
+            step("Cortar a la derecha del cabezal trims the clip as one undo step",
+                 right_ok and cm_state()["clips"][0]["dur"] == 8 and menu.count() == 0, f"after={after['clips'][0]}")
+            cm_clip.click(button="right")
+            menu.get_by_role("menuitem", name="Copiar").click()
+            copied = cm_state()["undo"] == base["undo"]
+            cm_clip.click(button="right")
+            menu.get_by_role("menuitem", name="Pegar").click()
+            pasted = cm_state()
+            ps = sorted(pasted["clips"], key=lambda c: c["start"])
+            no_overlap = all(a["start"] + a["dur"] <= b["start"] + 1e-3 for a, b in zip(ps, ps[1:]))
+            step("Copiar then Pegar adds a free-slot copy on the clip's track as one undo step",
+                 copied and len(pasted["clips"]) == 3 and pasted["undo"] == base["undo"] + 1 and no_overlap
+                 and sum(c["asset"] == cm["asset"] for c in pasted["clips"]) == 3, f"clips={len(pasted['clips'])}, undo+={pasted['undo'] - base['undo']}")
+            page.evaluate(STORE + "m.undo())")
+            page.evaluate(STORE + "m.select(null))")
+            cm_clip.focus()
+            page.keyboard.press("Shift+F10")
+            kbd_menu = wait_for(lambda: menu.count() == 1, 5)
+            page.keyboard.press("Escape")
+            step("Shift+F10 on a focused clip opens the same menu", kbd_menu)
+            page.evaluate(STORE + "m.select('%s'))" % cm["id"])
+            page.evaluate("document.activeElement.blur()")
+            page.keyboard.press("q")
+            q_state = cm_state()
+            step("shortcut Q cuts the part before the playhead (media in-point follows) as one undo step",
+                 q_state["undo"] == base["undo"] + 1 and abs(q_state["clips"][0]["start"] - (cm["t0"] + 3)) < .01
+                 and abs(q_state["clips"][0]["in"] - 7) < .01 and abs(q_state["clips"][0]["dur"] - 5) < .01, f"clip={q_state['clips'][0]}")
+            page.evaluate(STORE + "m.undo())")
+            # freeze frame: 2 s still at the playhead, the rest of the clip and later clips on the track move 2 s to the right
+            cm_clip.click(button="right")
+            menu.get_by_role("menuitem", name="Congelar fotograma").click()
+            fz = wait_for(lambda: (lambda s: s if len(s["clips"]) == 4 else None)(cm_state()), 20)
+            fz = fz or cm_state()
+            fzs = sorted(fz["clips"], key=lambda c: c["start"])
+            still = next((c for c in fzs if c["type"] == "image"), None)
+            frame_assets = [a for a in api("/api/assets")[1] if a["name"].startswith("Fotograma")]
+            fz_ok = bool(still) and abs(still["dur"] - 2) < .01 and abs(still["start"] - (cm["t0"] + 3)) < .01 and fz["undo"] == base["undo"] + 1 \
+                and [round(c["start"], 2) for c in fzs] == [cm["t0"], cm["t0"] + 3, cm["t0"] + 5, cm["t0"] + 12] and len(frame_assets) == 1
+            step("Congelar fotograma inserts a 2 s still at the playhead and shifts the rest of the track as one undo step",
+                 fz_ok, f"clips={[(c['type'], c['start'], c['dur']) for c in fzs]}, assets={len(frame_assets)}")
+            page.evaluate(STORE + "m.undo())")
+            # separate audio: an audio clip with the same range, and the video clip is muted
+            cm_clip.click(button="right")
+            menu.get_by_role("menuitem", name="Separar audio").click()
+            sep = page.evaluate("""import('/js/store.js').then(m => { const v = m.clipById('%s'), a = m.S.p.clips.find(c => c.type === 'audio' && c.asset === v.asset && c.start === v.start);
+                return { undo: m.S.undo.length, muted: !!v.mute, audio: a ? { dur: a.dur, in: a.in, track: m.trackById(a.track).kind } : null }; })""" % cm["id"])
+            step("Separar audio adds an audio clip with the same range and mutes the video clip as one undo step",
+                 sep["muted"] and sep["audio"] == {"dur": 8, "in": 4, "track": "audio"} and sep["undo"] == base["undo"] + 1, f"{sep}")
+            # leave the project exactly as it was (undo steps, assets, selection)
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % cm_undo_before)
+            for a in frame_assets:
+                api(f"/api/assets/{a['id']}", "DELETE")
+            page.evaluate(STORE + "m.loadAssets())")
+            cm_restored = page.evaluate(STORE + "m.S.undo.length)") == cm_undo_before and page.locator(".ctx-menu").count() == 0
+            step("the context-menu steps leave the project and library as they were", cm_restored)
+
             # --- AI tab does not refetch suggestions on every selection change ---
             ai_calls = []
             page.on("request", lambda r: "/ai-clips" in r.url and ai_calls.append(r.url))

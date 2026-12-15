@@ -6,7 +6,7 @@ import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZ
 import { renderInspector } from './inspector.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openStyles, openSettings, openHelp, openPalette } from './dialogs.js';
-import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver } from './actions.js';
+import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand, CLIP_SHORTCUTS } from './actions.js';
 
 async function init() {
   hydrate(document);
@@ -87,6 +87,12 @@ function bind() {
     if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
     else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); S.sel && duplicateClip(S.sel); }
+    else if (ctrl && !e.shiftKey && !e.altKey && CLIP_SHORTCUTS[e.key.toLowerCase()] && ['c', 'v', 'b'].includes(e.key.toLowerCase())) {
+      const name = CLIP_SHORTCUTS[e.key.toLowerCase()], c = selClip();
+      if (name === 'copy' && !c) return;             // nothing to copy: leave Ctrl+C to the browser
+      e.preventDefault(); runClipCommand(name, c);
+    }
+    else if (!ctrl && !e.altKey && ['q', 'w', 'f', 'm'].includes(e.key.toLowerCase())) { e.preventDefault(); runClipCommand(CLIP_SHORTCUTS[e.key.toLowerCase()], selClip()); }
     else if (e.key === ' ') { e.preventDefault(); toggle(); }
     else if (e.key.toLowerCase() === 's' && !ctrl) splitAtPlayhead();
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(e.shiftKey); }
