@@ -7,7 +7,7 @@ import { $ } from './util.js';
 import { peakDb, meterFraction, meterColor, newMeter, stepMeter, METER_MIN } from './audiofx.js';
 
 let ctx = null, master = null, analysers = null, failed = false;
-const taps = new WeakMap();
+const taps = new WeakMap(), live = new Set();
 
 function ensure() {
   if (ctx || failed) return ctx;
@@ -28,17 +28,28 @@ export function resumeAudio() {
   if (c && c.state === 'suspended') c.resume().catch(() => {});
 }
 // Route a media element through the graph; returns {gain} or null (not available yet / unsupported).
+// An element stays wrapped for its whole life (createMediaElementSource is single-use), so it is looked up first.
 export function tapMedia(el) {
-  if (!ctx || ctx.state !== 'running') return null;
   if (taps.has(el)) return taps.get(el);
+  if (!ctx || ctx.state !== 'running') return null;
   let tap = null;
   try {
     const src = ctx.createMediaElementSource(el), gain = ctx.createGain();
-    src.connect(gain); gain.connect(master); tap = { gain };
+    src.connect(gain); gain.connect(master); tap = { src, gain };
+    live.add(tap);
   } catch (e) { tap = null; }
   taps.set(el, tap);
   return tap;
 }
+// Gain above 0 dB for a wrapped element (the element's own volume covers 0 … 1).
+export function setTapGain(tap, value) { if (tap) tap.gain.gain.value = value; }
+// Disconnect an element's nodes when its clip leaves the stage, so long sessions do not pile up audio nodes.
+export function untapMedia(el) {
+  const tap = taps.get(el);
+  if (tap) { try { tap.src.disconnect(); tap.gain.disconnect(); } catch (e) { /* already disconnected */ } live.delete(tap); }
+  taps.delete(el);
+}
+export const liveTapGains = () => [...live].map(t => t.gain.gain.value);
 
 // ---------- drawing ----------
 const root = $('#meter'), canvas = root && root.querySelector('canvas'), toggleBtn = root && root.querySelector('.mt-toggle');
@@ -100,5 +111,7 @@ if (root && canvas) {
   toggleBtn.addEventListener('click', () => { S.settings.meter = S.settings.meter === false; saveSettings(); applyVisibility(); });
   if (window.ResizeObserver) new ResizeObserver(() => { resize(); draw(); }).observe(canvas);
   on('play', () => { if (S.playing) { resumeAudio(); } kick(); });
+  // a context the browser suspended (tab in background, device change) would leave wrapped elements silent until the next play
+  for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => { if (ctx && ctx.state === 'suspended') resumeAudio(); }, true);
   applyVisibility(); publish();
 }

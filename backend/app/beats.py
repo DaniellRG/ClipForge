@@ -13,6 +13,8 @@ HOP = 512               # ~23 ms per envelope frame
 FPS = SR / HOP
 MAX_SECONDS = 1800      # analyse at most the first 30 minutes
 BPM_MIN, BPM_MAX = 60.0, 200.0
+MAG_FLOOR = 0.02         # spectral magnitude treated as silence (~-80 dB of a full-scale bin): keeps 16-bit noise from looking like onsets
+MIN_ONSET = 5.0          # 99th-percentile raw flux below which nothing is struck (a held tone ~0.3, quiet clicks ~hundreds)
 MIN_CONFIDENCE = 0.12   # autocorrelation score below which there is no clear rhythm (clicks score ~0.6, a steady tone ~0.08)
 CACHE_VERSION = 1
 
@@ -38,7 +40,7 @@ def onset_envelope(y):
         b = min(n_frames, a + block)
         idx = (np.arange(a, b)[:, None] * HOP) + np.arange(N_FFT)[None, :]
         mag = np.abs(np.fft.rfft(y[idx] * window, axis=1)).astype(np.float32)[:, :256]   # up to ~5.5 kHz
-        logmag = np.log1p(100.0 * mag)
+        logmag = np.log1p(100.0 * np.maximum(0.0, mag - MAG_FLOOR))
         ref = logmag if prev is None else np.vstack([prev, logmag])
         diff = np.maximum(0.0, np.diff(ref, axis=0)).sum(axis=1)
         out.append(diff if prev is not None else np.concatenate([[0.0], diff]))
@@ -118,7 +120,11 @@ def track_beats(env, bpm, tightness=100.0):
 
 def detect(y):
     """{bpm, beats} for mono samples at SR; bpm is None and beats empty when there is no usable rhythm."""
-    env = _normalise(onset_envelope(y))
+    raw = onset_envelope(y)
+    # normalising would blow a held tone's faint ripple up to full-size "onsets"; require real attacks first
+    if len(raw) == 0 or np.percentile(raw, 99) < MIN_ONSET:
+        return {"bpm": None, "beats": []}
+    env = _normalise(raw)
     bpm = estimate_tempo(env)
     if not bpm:
         return {"bpm": None, "beats": []}

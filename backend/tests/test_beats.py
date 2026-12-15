@@ -88,3 +88,12 @@ def test_audio_without_rhythm_has_no_beats():
     tone = (0.1 * np.sin(2 * np.pi * 440 * t) * gated).astype(np.float32)
     noise = (0.1 * np.random.default_rng(0).standard_normal(len(t))).astype(np.float32)
     assert beats.detect(tone)["beats"] == [] and beats.detect(noise)["beats"] == []
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("freq,seconds", [(110, 15), (220, 60), (330, 15), (440, 60), (1000, 15), (3000, 60)])
+def test_steady_tone_has_no_beats(tmp_path, freq, seconds):
+    """A held tone has no onsets: it must not produce a tempo or snap marks (16-bit FFmpeg tone, decoded like any media)."""
+    wav = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=f={freq}:d={seconds}", str(wav)], check=True)
+    assert beats.detect_file(wav) == {"bpm": None, "beats": []}

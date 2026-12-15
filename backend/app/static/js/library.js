@@ -3,6 +3,7 @@ import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } 
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek } from './preview.js';
+import { clearBeats } from './beats.js';
 import { LOOKS, captionControls } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver } from './actions.js';
@@ -34,6 +35,7 @@ function pMedia() {
             const form = new FormData(); form.append('file', file, file.name);
             const { job_id } = await api(`/api/assets/${a.id}/relink`, { form });
             await pollJob(job_id);
+            clearBeats();   // the old file's beat marks no longer apply
             await loadAssets();
             toast('Medio relocalizado. Los proyectos se conservaron; la transcripción y las sugerencias se regeneran para el archivo nuevo.', 'ok', 5500);
           } catch (er) { toast(er.message, 'err'); }

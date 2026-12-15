@@ -1,4 +1,4 @@
-import { tapMedia } from './meter.js';
+import { tapMedia, setTapGain, untapMedia } from './meter.js';
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
@@ -79,7 +79,7 @@ function create(c) {
   return n;
 }
 function destroy(n) {
-  if (n.media) { n.media.pause(); n.media.removeAttribute('src'); n.media.load && n.media.load(); }
+  if (n.media) { n.media.pause(); untapMedia(n.media); n.media.removeAttribute('src'); n.media.load && n.media.load(); }
   if (n.keyer && !n.keyer.unavailable) {
     const k = n.keyer;
     k.gl.deleteTexture(k.texture); k.gl.deleteBuffer(k.positions); k.gl.deleteBuffer(k.uvs); k.gl.deleteProgram(k.program);
@@ -163,7 +163,7 @@ function syncMedia(n, c, tr, t, active, ext = 0) {
     const gain = volumeGain(c, t) * fadeGain(c, t);
     m.volume = clamp(gain, 0, 1);
     const tap = tapMedia(m);                                           // WebAudio route (also feeds the level meter) lifts the 100% cap
-    if (tap) tap.gain.value = gain > 1 ? gain : 1;
+    setTapGain(tap, gain > 1 ? gain : 1);
     if (active && S.playing) {
       if (m.paused) m.play().catch(() => {});
       if (Math.abs(m.currentTime - want) > .35) m.currentTime = want;

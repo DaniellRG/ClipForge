@@ -689,14 +689,18 @@ def main():
             page.locator("#inspector .subtabs button", has_text="Básico").click()
             meter_info = page.evaluate("(() => { const m = document.querySelector('#meter'); return m ? { state: m.dataset.state, l: m.dataset.l } : null; })()")
             page.evaluate("import('/js/preview.js').then(p => import('/js/store.js').then(m => { const c = m.clipById('%s'); p.seek(c.start + 0.2); }))" % au_id)
+            # +6 dB must really be applied by the editor playback graph (not only by the export)
+            page.evaluate("import('/js/store.js').then(m => m.change(() => { const c = m.clipById('%s'); c.vol = 2; c.volKeys = null; }))" % au_id)
             page.click("#tp-play")
             moved = wait_for(lambda: page.evaluate("(() => { const v = parseFloat(document.querySelector('#meter').dataset.l); return Number.isFinite(v) && v > -60; })()"), 6)
             page.wait_for_timeout(400)
+            boost = page.evaluate("import('/js/meter.js').then(mm => Math.max(0, ...mm.liveTapGains()))")
             shot(page, "audio-tab-meter")
             page.click("#tp-play")
             idle = wait_for(lambda: page.evaluate("document.querySelector('#meter').dataset.state === 'idle'"), 8)
-            step("level meter is idle, moves while a clip with audio plays, and returns to idle when paused",
-                 bool(meter_info) and meter_info["state"] == "idle" and bool(moved) and bool(idle), f"before={meter_info}, moved={bool(moved)}, idle after pause={bool(idle)}")
+            step("level meter is idle, moves while a clip with audio plays, and returns to idle when paused; +6 dB is applied live",
+                 bool(meter_info) and meter_info["state"] == "idle" and bool(moved) and bool(idle) and abs(boost - 2) < 0.05,
+                 f"before={meter_info}, moved={bool(moved)}, idle after pause={bool(idle)}, live gain at vol 2={boost}")
             # --- Ritmo: real beat job through the UI, then seeded beats drawn on the clip and offered as snap points ---
             page.locator("#inspector .subtabs button", has_text="Efectos de audio").click()
             rt_undo = page.evaluate(STORE + "m.S.undo.length)")

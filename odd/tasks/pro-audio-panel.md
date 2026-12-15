@@ -17,6 +17,7 @@ Reference image 3: a vertical stereo meter (L/R, dB scale 0 … −60, green/yel
 
 ## Tasks
 - T1 — S1–S3, S5 — delegated writer (trigger: long-session context backstop) — implemented (`47caa8c`). RED: 13 graph tests fail on the old renderer → GREEN (snapshot of the no-audio-fields graph taken first, unchanged). Risk: item 3 (editor playback routed through a GainNode) → independent verifier running.
+- T3 — S1, S4, S5 — verifier fixes — inline — implemented (see L3)
 - T2 — S4 — implemented (`8373c01`): click tracks 90/120/150 BPM detected; tone/noise rejected (confidence 0.12). Totals: pytest 337, Node 114, E2E 55/55 (4 runs, no flake).
 
 ## Log
@@ -26,3 +27,12 @@ Reference image 3: a vertical stereo meter (L/R, dB scale 0 … −60, green/yel
 ### L2 — writer delivery
 Deviations: volume capped at +6 dB (export clamps keyframes at 2.0 and the timeline volume line stops at 2.0), marks −24/−12/−6/0/+6; editor playback now goes above 0 dB through a GainNode and `preservesPitch` follows the pitch toggle; fade curve is a plain curve (not over the waveform); “Ritmo” sits under “Efectos de audio”; beat analysis reads the first 30 min. No observed RED for the pure Node modules (written before their tests). Pre-existing inconsistency found: the renderer multiplies `vol` by volume keyframes while the editor treats keyframes as absolute levels (preview ≠ export when both are used) — not changed. Screenshot reviewed by the parent (Audio tab Básico + meter moving).
 
+
+L3 (2026-12-15) — Independent verifier: S2, S3 PASS; S4, S5 PARTIAL; S1 FAIL. Fixes (T3):
+- B1 blocker: preview wrote `tap.gain.value` (a GainNode has no `.value`), so >0 dB was silent in the editor. Now `setTapGain` sets `gain.gain.value`. New E2E assertion "live gain at vol 2 = 2": RED with the old line (54/55, gain=1), GREEN with the fix.
+- Steady FFmpeg tones (110–3000 Hz, 15/60 s) gave false beats: normalisation inflated the 16-bit ripple. `detect` now requires a raw 99th-percentile onset flux ≥ 5 (tone ~0.3, clicks ~1000; clicks at -30 dB still 120 BPM). Test: 6 FFmpeg tones, RED 5 fail → GREEN.
+- Audio nodes are disconnected when a clip leaves the stage (`untapMedia`). Wrapped elements keep receiving gain even while the context is suspended. A suspended context resumes on pointer or key gestures.
+- Beat cache is cleared after relinking an asset.
+- The −14 LUFS promise: no UI text promises it (the note only says where it is heard). No change.
+- Not covered: the pre-gesture case (browser autoplay policy) has no automated check. The meter design falls back to the plain element volume until the first gesture.
+Totals: pytest 343, Node 114, E2E 55/55.
