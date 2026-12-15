@@ -147,3 +147,30 @@ test('detachAudioClip copies the range and speed to a new audio clip, muting the
 test('detachAudioClip only applies to video clips', () => {
   assert.equal(detachAudioClip({ type: 'audio' }, { trackId: 'a1', id: 'q' }), null);
 });
+
+import { motionWindow } from '../../app/static/js/clipops.js';
+import { valueAt as keyValueAt } from '../../app/static/js/keyframes.js';
+
+test('trimLeft and trimRight slice the motion keys and keep the value at the cut', () => {
+  const c = { type: 'video', start: 0, dur: 4, in: 0, speed: 1, kf: { x: [[0, .2, 'linear'], [4, .8, 'linear']] }, anim: { in: { type: 'fade', dur: 1 } } };
+  const left = trimLeft(c, 1), right = trimRight(c, 3);
+  assert.ok(Math.abs(keyValueAt(left.kf.x, 0) - .35) < 1e-9 && Math.abs(keyValueAt(left.kf.x, 3) - .8) < 1e-9);
+  assert.ok(Math.abs(keyValueAt(right.kf.x, 3) - .65) < 1e-9 && Math.abs(keyValueAt(right.kf.x, 0) - .2) < 1e-9);
+  assert.equal(left.anim, undefined);                                    // a trim leaves the animation alone
+});
+
+test('a hard cut keeps the motion in both halves and drops the entrance/exit that would restart mid-scene', () => {
+  const c = { dur: 4, kf: { x: [[0, 0, 'linear'], [4, 4, 'linear']] }, anim: { in: { type: 'fade', dur: 1 }, out: { type: 'pop', dur: 1 }, loop: { type: 'pulse', speed: 1 } } };
+  const a = motionWindow(c, 0, 1, { cutEnd: true }), b = motionWindow(c, 1, 4, { cutStart: true });
+  assert.deepEqual(Object.keys(a.anim).sort(), ['in', 'loop']);
+  assert.deepEqual(Object.keys(b.anim).sort(), ['loop', 'out']);
+  assert.ok(Math.abs(keyValueAt(b.kf.x, 0) - 1) < 1e-9 && Math.abs(keyValueAt(b.kf.x, 3) - 4) < 1e-9);
+  assert.equal(motionWindow({ dur: 2 }, 0, 1).kf, undefined);
+});
+
+test('clips with motion keys cannot be joined (the halves would lose their shared motion)', () => {
+  const a = { type: 'video', track: 't', asset: 1, start: 0, dur: 2, in: 0, speed: 1, kf: { x: [[0, .2, 'linear']] } };
+  const b = { type: 'video', track: 't', asset: 1, start: 2, dur: 2, in: 2, speed: 1 };
+  assert.match(joinBlocker(a, b), /puntos clave/);
+  assert.equal(joinBlocker({ ...a, kf: null }, b), null);
+});

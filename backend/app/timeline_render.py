@@ -78,6 +78,274 @@ def _volume_expr(keys, dur):
     return expression
 
 
+# ---- Motion: keyframes (c["kf"]) and clip animations (c["anim"]) ----
+# ease / value_at / anim_offsets / motion_at mirror static/js/keyframes.js and static/js/clipanim.js. Both sides are pinned by
+# tests/snapshots/keyframe_vectors.json. Project data comes from the client: anything invalid is ignored or clamped, never trusted.
+KEY_PROPS = ("x", "y", "scale", "rot", "opacity")
+KEY_EASES = ("linear", "smooth", "in", "out")
+KEY_RANGES = {"x": (-3.0, 4.0), "y": (-3.0, 4.0), "scale": (0.01, 10.0), "rot": (-3600.0, 3600.0), "opacity": (0.0, 1.0)}
+KEY_MAX = 500
+ANIM_IN_TYPES = ("fade", "zoomin", "zoomout", "left", "right", "up", "down", "pop")
+ANIM_LOOP_TYPES = ("pulse", "shake", "sway", "float")
+ANIM_DUR_DEFAULT, ANIM_DUR_MIN, ANIM_DUR_MAX = 0.5, 0.1, 3.0
+ANIM_SPEED_DEFAULT, ANIM_SPEED_MIN, ANIM_SPEED_MAX = 1.0, 0.25, 4.0
+_TOLERANCE = {"x": 2e-4, "y": 2e-4, "scale": 1e-3, "rot": 0.02}     # how far the pruned expression may drift from the per-frame value
+
+
+def _num(v, default=None):
+    """A finite float, or `default` (booleans and non-numbers are rejected)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return default
+    return float(v)
+
+
+def ease(kind, p):
+    p = min(1.0, max(0.0, p))
+    if kind == "smooth":
+        return p * p * (3 - 2 * p)
+    if kind == "in":
+        return p * p
+    if kind == "out":
+        return p * (2 - p)
+    return p
+
+
+def value_at(keys, t, fallback=0.0):
+    """Value of a sorted [[t, v, ease], ...] list at `t` (the ease of a key shapes the segment that starts at it)."""
+    if not keys:
+        return fallback
+    if t <= keys[0][0]:
+        return keys[0][1]
+    if t >= keys[-1][0]:
+        return keys[-1][1]
+    i = 1
+    while keys[i][0] < t:
+        i += 1
+    (ta, va), (tb, vb), kind = keys[i - 1][:2], keys[i][:2], (keys[i - 1][2] if len(keys[i - 1]) > 2 else "linear")
+    return va + (vb - va) * ease(kind, (t - ta) / (tb - ta))
+
+
+def _clean_keys(raw, prop, dur):
+    """Sorted, de-duplicated [[t, v, ease], ...] with finite numbers clamped to the property's range; invalid entries are dropped."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    lo, hi = KEY_RANGES[prop]
+    points = []
+    for key in raw[:KEY_MAX]:
+        if not isinstance(key, (list, tuple)) or len(key) < 2:
+            continue
+        t, v = _num(key[0]), _num(key[1])
+        if t is None or v is None:
+            continue
+        kind = key[2] if len(key) > 2 and isinstance(key[2], str) and key[2] in KEY_EASES else "linear"
+        points.append((max(0.0, min(float(dur), t)), min(hi, max(lo, v)), kind))
+    points.sort(key=lambda k: k[0])
+    out = []
+    for point in points:
+        if out and abs(point[0] - out[-1][0]) < 1e-3:
+            out[-1] = point
+        else:
+            out.append(point)
+    return [list(k) for k in out]
+
+
+def anim_dur(value, clip_dur):
+    """Entrance/exit length: within [0.1, 3] s and never more than half of the clip."""
+    return min(min(ANIM_DUR_MAX, max(ANIM_DUR_MIN, _num(value, ANIM_DUR_DEFAULT))), max(0.0, clip_dur) / 2)
+
+
+def loop_speed(value):
+    return min(ANIM_SPEED_MAX, max(ANIM_SPEED_MIN, _num(value, ANIM_SPEED_DEFAULT)))
+
+
+def _anim_spec(raw):
+    """Only the valid slots of c["anim"]: {"in": (type, dur), "out": (type, dur), "loop": (type, speed)}, or None."""
+    if not isinstance(raw, dict):
+        return None
+    spec = {}
+    for slot, types in (("in", ANIM_IN_TYPES), ("out", ANIM_IN_TYPES), ("loop", ANIM_LOOP_TYPES)):
+        item = raw.get(slot)
+        if isinstance(item, dict) and isinstance(item.get("type"), str) and item["type"] in types:
+            spec[slot] = (item["type"], item.get("speed") if slot == "loop" else item.get("dur"))
+    return spec or None
+
+
+def _entrance_state(kind, p):
+    p = min(1.0, max(0.0, p))
+    e = 1 - (1 - p) ** 3
+    s = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+    if kind == "fade":
+        s["opacity"] = e
+    elif kind == "zoomin":
+        s["scale"], s["opacity"] = .5 + .5 * e, e
+    elif kind == "zoomout":
+        s["scale"], s["opacity"] = 1.5 - .5 * e, e
+    elif kind == "left":
+        s["dx"] = e - 1
+    elif kind == "right":
+        s["dx"] = 1 - e
+    elif kind == "up":
+        s["dy"] = e - 1
+    elif kind == "down":
+        s["dy"] = 1 - e
+    elif kind == "pop":
+        q = (p - .6) / .4
+        s["scale"] = 1.15 * (1 - (1 - p / .6) ** 3) if p < .6 else 1 + .15 * (1 - q * q * (3 - 2 * q))
+        s["opacity"] = min(1.0, p / .2)
+    return s
+
+
+def _loop_state(kind, rel, speed):
+    s = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+    ph = 2 * math.pi * loop_speed(speed) * rel
+    if kind == "pulse":
+        s["scale"] = 1 + .06 * math.sin(ph)
+    elif kind == "shake":
+        s["dx"], s["dy"] = .012 * math.sin(ph * 7), .008 * math.sin(ph * 5 + 1.3)
+    elif kind == "sway":
+        s["rot"] = 5 * math.sin(ph)
+    elif kind == "float":
+        s["dy"] = .02 * math.sin(ph)
+    return s
+
+
+def anim_offsets(anim, rel, dur):
+    """Offsets of a clip animation at clip-local time `rel`: dx/dy in frame fractions, scale and opacity multipliers, rot in degrees."""
+    o = {"dx": 0.0, "dy": 0.0, "scale": 1.0, "rot": 0.0, "opacity": 1.0}
+    spec = anim if isinstance(anim, dict) and all(isinstance(v, tuple) for v in anim.values()) else _anim_spec(anim)
+    if not spec:
+        return o
+
+    def add(s):
+        o["dx"] += s["dx"]; o["dy"] += s["dy"]; o["scale"] *= s["scale"]; o["rot"] += s["rot"]; o["opacity"] *= s["opacity"]
+
+    if "in" in spec:
+        d = anim_dur(spec["in"][1], dur)
+        if d > 0 and rel < d:
+            add(_entrance_state(spec["in"][0], rel / d))
+    if "out" in spec:
+        d, left = anim_dur(spec["out"][1], dur), dur - rel
+        if d > 0 and left < d:
+            add(_entrance_state(spec["out"][0], max(0.0, left) / d))
+    if "loop" in spec:
+        add(_loop_state(spec["loop"][0], rel, spec["loop"][1]))
+    return o
+
+
+def motion_spec(c):
+    """Validated motion of a clip: {"kf": {prop: keys}, "anim": spec-or-None}, or None when it has neither keys nor animation."""
+    dur = _num(c.get("dur"), 0.0)
+    kf = c.get("kf")
+    keys = {}
+    if isinstance(kf, dict):
+        for prop in KEY_PROPS:
+            cleaned = _clean_keys(kf.get(prop), prop, dur)
+            if cleaned:
+                keys[prop] = cleaned
+    anim = _anim_spec(c.get("anim"))
+    return {"kf": keys, "anim": anim} if keys or anim else None
+
+
+def motion_at(c, rel, spec=None):
+    """x, y, scale, rot, opacity of clip `c` at clip-local time `rel`: keyed properties replace the static field, the animation adds on top."""
+    spec = spec or motion_spec(c) or {"kf": {}, "anim": None}
+    dur = _num(c.get("dur"), 0.0)
+    rel = min(max(rel, 0.0), dur)
+    kf = spec["kf"]
+    m = {"x": value_at(kf.get("x"), rel, _num(c.get("x"), .5)), "y": value_at(kf.get("y"), rel, _num(c.get("y"), .5)),
+         "scale": value_at(kf.get("scale"), rel, _num(c.get("scale"), 1.0)), "rot": value_at(kf.get("rot"), rel, _num(c.get("rot"), 0.0)),
+         "opacity": value_at(kf.get("opacity"), rel, _num(c.get("opacity"), 1.0))}
+    if spec["anim"]:
+        o = anim_offsets(spec["anim"], rel, dur)
+        m["x"] += o["dx"]; m["y"] += o["dy"]; m["scale"] *= o["scale"]; m["rot"] += o["rot"]; m["opacity"] *= o["opacity"]
+    m["opacity"] = min(1.0, max(0.0, m["opacity"]))
+    m["scale"] = max(.01, m["scale"])
+    return m
+
+
+def _simplify(points, tol):
+    """Fewest knots of a sampled curve that keep a piecewise-linear fit within `tol` (a swing filter: one pass, no recursion)."""
+    n = len(points)
+    if n <= 2:
+        return list(points)
+    keep, a = [points[0]], 0
+    while a < n - 1:
+        ta, va = points[a]
+        lo, hi, last_ok, j = -math.inf, math.inf, a + 1, a + 1
+        while j < n:
+            t, v = points[j]
+            dt = t - ta
+            if j == a + 1 or lo <= (v - va) / dt <= hi:
+                last_ok = j
+            lo, hi = max(lo, (v - tol - va) / dt), min(hi, (v + tol - va) / dt)
+            if lo > hi:
+                break
+            j += 1
+        keep.append(points[last_ok])
+        a = last_ok
+    return keep
+
+
+def _piecewise_expr(points, offset):
+    """FFmpeg expression of the piecewise-linear curve through (t, v) points (t increasing, clip-local), shifted by `offset` seconds.
+    The segments sit in a balanced if() tree, so a long curve stays shallow for the expression parser. The time variable is `t`."""
+    pts = [(t + offset, v) for t, v in points]
+    if len(pts) == 1:
+        return f"{pts[0][1]:.6f}"
+
+    def tree(lo, hi):
+        if hi - lo == 1:
+            (ta, va), (tb, vb) = pts[lo], pts[hi]
+            return f"{va:.6f}+({(vb - va) / (tb - ta):.7f})*(t-{ta:.4f})"
+        mid = (lo + hi) // 2
+        return f"if(lt(t,{pts[mid][0]:.4f}),{tree(lo, mid)},{tree(mid, hi)})"
+
+    return tree(0, len(pts) - 1)
+
+
+def _motion_plan(c, dur, extra, fps):
+    """Per-property motion of a video/image clip sampled at the output frame rate (so it matches the preview frame by frame).
+
+    Returns None without motion. Otherwise {"x"/"y"/"scale"/"rot": [(t, v), ...] pruned knots for the properties that move, and
+    "opacity": [(t, v), ...] per-frame steps when opacity moves}. Properties that never leave their static value are absent, so
+    the static path of the graph is untouched."""
+    spec = motion_spec(c)
+    if not spec:
+        return None
+    frames = int(math.ceil((dur + extra) * fps - 1e-9)) + 1
+    times = [k / fps for k in range(frames)]
+    samples = [motion_at(c, min(t, dur), spec) for t in times]
+    static = {"x": _num(c.get("x"), .5), "y": _num(c.get("y"), .5), "scale": _num(c.get("scale"), 1.0), "rot": _num(c.get("rot"), 0.0),
+              "opacity": _num(c.get("opacity"), 1.0)}
+    plan = {}
+    for prop in KEY_PROPS:
+        values = [s[prop] for s in samples]
+        keyed = prop in spec["kf"]
+        if not keyed and all(abs(v - static[prop]) < 1e-9 for v in values):
+            continue
+        if prop == "opacity":
+            plan[prop] = list(zip(times, values))
+        else:
+            plan[prop] = _simplify(list(zip(times, values)), _TOLERANCE[prop])
+    return plan or None
+
+
+def _opacity_commands(steps, fps):
+    """sendcmd script that sets colorchannelmixer@mo's alpha gain on the first frame at or after each step (only when the value changes)."""
+    out, last = [], None
+    for t, v in steps:
+        v = round(v, 3)
+        if v != last:
+            out.append(f"{max(0.0, t - 1e-4):.4f} colorchannelmixer@mo aa {v:.3f}")
+            last = v
+    return ";".join(out), (round(steps[0][1], 3) if steps else 1.0)
+
+
+def _q(expr):
+    """Quote an expression that contains commas (filter option separators)."""
+    return f"'{expr}'" if "," in expr else expr
+
+
 AUDIO_EFFECTS = ("none", "echo", "reverb", "phone", "radio", "deep", "high", "robot")
 AUDIO_AMOUNT_DEFAULT = 0.5
 
@@ -272,7 +540,11 @@ def build_command(proj, assets, W, H, fps):
                     big_upscale = True
                 ch.append("setsar=1")
                 s = float(c.get("scale", 1))
-                if abs(s - 1) > 0.001:
+                in_t = t_in.get(c.get("id")) if not tr.get("hidden") else None
+                plan = _motion_plan(c, dur, extra, fps)       # keyframes / clip animations, sampled at the output frame rate
+                if plan and in_t and in_t[0] in ("wipe", "zoom"):
+                    plan.pop("scale", None)                   # those two transitions run per-frame filters that cannot take frames whose size changes
+                if abs(s - 1) > 0.001 and not (plan and "scale" in plan):
                     ch.append(f"scale=trunc(iw*{s:.4f}/2)*2:trunc(ih*{s:.4f}/2)*2:flags=bilinear")
                 chroma = c.get("chroma") or {}
                 if typ == "video" and chroma.get("enabled"):
@@ -305,14 +577,17 @@ def build_command(proj, assets, W, H, fps):
                     ch.append("hflip")
                 if c.get("flipV") is True:
                     ch.append("vflip")
-                if c.get("rot"):
+                if plan and "rot" in plan:
+                    # a moving angle has no fixed bounding box: rotate inside the square that fits any angle (overlay re-centres it)
+                    side = "'ceil(hypot(iw,ih)/2)*2'"
+                    ch.append(f"rotate=a='({_piecewise_expr(plan['rot'], 0)})*PI/180':c=none:ow={side}:oh={side}")
+                elif c.get("rot"):
                     rad = float(c["rot"]) * math.pi / 180
                     ch.append(f"rotate={rad:.5f}:c=none:ow=rotw({rad:.5f}):oh=roth({rad:.5f})")
                 if extra:
                     ch.append(f"tpad=stop_mode=clone:stop_duration={extra:.3f}")   # no more source media: hold the last frame
                 ch.append(f"trim=duration={dur + extra:.3f}")
                 fi, fo = float(c.get("fadeIn", 0)), float(c.get("fadeOut", 0))
-                in_t = t_in.get(c.get("id")) if not tr.get("hidden") else None
                 if fi > 0:
                     ch.append(f"fade=t=in:st=0:d={fi:.2f}:alpha=1")
                 if out_t:
@@ -324,9 +599,21 @@ def build_command(proj, assets, W, H, fps):
                     ch.append(f"fade=t=in:st=0:d={in_t[1]:.3f}:alpha=1")
                 elif in_t and in_t[0] == "black":
                     ch.append(f"fade=t=in:st={in_t[1] / 2:.3f}:d={in_t[1] / 2:.3f}:alpha=1")
-                if float(c.get("opacity", 1)) < 0.995:
+                if plan and "opacity" in plan:
+                    # overlay and colorchannelmixer take no time expression: step the alpha gain once per output frame with sendcmd
+                    cmds, first = _opacity_commands(plan["opacity"], fps)
+                    ch += [f"sendcmd=c='{cmds}'", f"colorchannelmixer@mo=aa={first:.3f}"]
+                elif float(c.get("opacity", 1)) < 0.995:
                     ch.append(f"colorchannelmixer=aa={float(c['opacity']):.3f}")
+                if plan and "scale" in plan:
+                    # last in the chain: the frame size changes per frame, which only the overlay below accepts
+                    e = _piecewise_expr(plan["scale"], 0)
+                    ch.append(f"scale=w='max(2,trunc(iw*({e})/2)*2)':h='max(2,trunc(ih*({e})/2)*2)':eval=frame:flags=bilinear")
                 xe, ye = f"main_w*{float(c.get('x', .5)):.4f}-overlay_w/2", f"main_h*{float(c.get('y', .5)):.4f}-overlay_h/2"
+                if plan and "x" in plan:
+                    xe = f"main_w*({_piecewise_expr(plan['x'], s0)})-overlay_w/2"
+                if plan and "y" in plan:
+                    ye = f"main_h*({_piecewise_expr(plan['y'], s0)})-overlay_h/2"
                 seq += 1
                 blend = _blend_mode(c)
                 if in_t and in_t[0] in ("wipe", "zoom"):
@@ -342,23 +629,23 @@ def build_command(proj, assets, W, H, fps):
                     fc.append(f"[vh{seq}]trim=duration={T:.3f},setpts=PTS-STARTPTS,{fx_head},setpts=PTS-STARTPTS+{s0:.3f}/TB[vi{seq}]")
                     fc.append(f"[vr{seq}]trim=start={T:.3f},setpts=PTS-STARTPTS+{s0 + T:.3f}/TB[vt{seq}]")
                     if blend:
-                        _blend_layer(fc, cur, f"vi{seq}", f"bh{seq}", blend, xe, ye, W, H, fps, D, s0, s0 + T, f"oh{seq}")
-                        _blend_layer(fc, f"oh{seq}", f"vt{seq}", f"bt{seq}", blend, xe, ye, W, H, fps, D, s0 + T, e0 + extra, f"o{seq}")
+                        _blend_layer(fc, cur, f"vi{seq}", f"bh{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0, s0 + T, f"oh{seq}")
+                        _blend_layer(fc, f"oh{seq}", f"vt{seq}", f"bt{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0 + T, e0 + extra, f"o{seq}")
                     else:
-                        fc.append(f"[{cur}][vi{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                        fc.append(f"[{cur}][vi{seq}]overlay=x={_q(xe)}:y={_q(ye)}:eof_action=pass:format=auto:"
                                   f"enable='between(t,{s0:.3f},{s0 + T:.3f})'[oh{seq}]")
-                        fc.append(f"[oh{seq}][vt{seq}]overlay=x={xe}:y={ye}:eof_action=pass:format=auto:"
+                        fc.append(f"[oh{seq}][vt{seq}]overlay=x={_q(xe)}:y={_q(ye)}:eof_action=pass:format=auto:"
                                   f"enable='between(t,{s0 + T:.3f},{e0 + extra:.3f})'[o{seq}]")
                 else:
                     ch.append(f"setpts=PTS-STARTPTS+{s0:.3f}/TB")
                     fc.append(f"[{k}:v]{','.join(ch)}[v{seq}]")
                     if in_t and in_t[0] == "slide":
-                        xe = f"'{xe}+main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})'"
+                        xe = f"{xe}+main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})"
                     if blend:
-                        _blend_layer(fc, cur, f"v{seq}", f"bl{seq}", blend, xe, ye, W, H, fps, D, s0, e0 + extra, f"o{seq}")
+                        _blend_layer(fc, cur, f"v{seq}", f"bl{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0, e0 + extra, f"o{seq}")
                     else:
-                        fc.append(f"[{cur}][v{seq}]overlay=x={xe}:"
-                                  f"y={ye}:eof_action=pass:format=auto:"
+                        fc.append(f"[{cur}][v{seq}]overlay=x={_q(xe)}:"
+                                  f"y={_q(ye)}:eof_action=pass:format=auto:"
                                   f"enable='between(t,{s0:.3f},{e0 + extra:.3f})'[o{seq}]")
                 cur = f"o{seq}"
             # ---- audio ----

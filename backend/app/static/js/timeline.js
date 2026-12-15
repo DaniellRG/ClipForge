@@ -3,6 +3,7 @@ import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, track
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
 import { openClipMenu, openLaneMenu } from './ctxmenu.js';
+import { PROPS, sliceKf } from './keyframes.js';
 import { beatsFor, beatSnapTargets, clipBeatTimes, loadBeats, thinMarks } from './beats.js';
 
 const HEAD = 176;
@@ -237,6 +238,17 @@ function scheduleSpriteRefresh() {
   requestAnimationFrame(() => { spriteRefreshPending = false; refreshVisibleSprites(); });
 }
 
+const KEY_NAMES = { x: 'Posición X', y: 'Posición Y', scale: 'Escala', rot: 'Rotación', opacity: 'Opacidad' };
+// Times (clip-local) where any motion property has a key, with the names of the keyed properties: one mark per time.
+export function keyMarks(c) {
+  const marks = [];
+  for (const prop of PROPS) for (const k of (c.kf && c.kf[prop]) || []) {
+    const mark = marks.find(m => Math.abs(m.t - k[0]) < .02);
+    if (mark) mark.names.push(KEY_NAMES[prop]); else marks.push({ t: k[0], names: [KEY_NAMES[prop]] });
+  }
+  return marks.sort((a, b) => a.t - b.t);
+}
+
 function clipEl(c, tr) {
   const pps = S.pps, a = assetById(c.asset), w = Math.max(5, c.dur * pps);
   const hasAudio = c.type === 'audio' || (c.type === 'video' && a && a.has_audio);
@@ -276,10 +288,14 @@ function clipEl(c, tr) {
       if (marks.length) el.append(h('div', { class: 'beat-marks', 'aria-hidden': 'true' }, marks.map(t => h('i', { style: { left: ((t - c.start) * pps) + 'px' } }))));
     }
   }
+  const marks = keyMarks(c);
+  if (marks.length) el.append(h('div', { class: 'kf-marks', 'aria-hidden': 'true' }, marks.map(m => h('i', { class: 'kf-dia', 'data-t': m.t, title: `${m.t.toFixed(2)} s · ${m.names.join(', ')}`, style: { left: clamp(m.t / Math.max(.01, c.dur), 0, 1) * 100 + '%' } }))));
   el.append(h('div', { class: 'lbl' }, clipLabel(c)));
   if (c.type !== 'caption') el.append(h('div', { class: 'hd l' }));
   el.append(h('div', { class: 'hd r' }));
   el.addEventListener('pointerdown', e => {
+    const dia = e.target.closest('.kf-dia');
+    if (dia) { e.stopPropagation(); select(c.id); seek(c.start + Number(dia.dataset.t)); return; }   // a key mark seeks to its time
     const mode = e.target.closest('.vol-point') ? 'volume-point' : e.target.closest('.vol-line') ? 'volume' : e.target.classList.contains('hd') ? (e.target.classList.contains('l') ? 'trimL' : 'trimR') : 'move';
     startDrag(e, c.id, mode);
   });
@@ -310,7 +326,7 @@ function startDrag(e, id, mode) {
   const volumeArea = mode === 'volume' || mode === 'volume-point' ? e.target.closest('.wave-area') : null;
   const volumeRect = volumeArea && volumeArea.getBoundingClientRect();
   const volumeKeyIndex = mode === 'volume-point' ? Number(e.target.closest('.vol-point').dataset.keyIndex) : -1;
-  const o = { start: c0.start, dur: c0.dur, in: c0.in, track: c0.track, vol: c0.vol ?? 1, volKeys: c0.volKeys ? c0.volKeys.map(k => [...k]) : null };
+  const o = { start: c0.start, dur: c0.dur, in: c0.in, track: c0.track, vol: c0.vol ?? 1, volKeys: c0.volKeys ? c0.volKeys.map(k => [...k]) : null, kf: c0.kf ? JSON.parse(JSON.stringify(c0.kf)) : null };
   const x0 = e.clientX, y0 = e.clientY, thr = 8 / S.pps, tg = snapTargets(id), sp = c0.speed || 1;
   const a = assetById(c0.asset);
   const maxDur = (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
@@ -333,11 +349,13 @@ function startDrag(e, id, mode) {
       const [s1, h1] = snap(o.start + d); if (h1) { d = s1 - o.start; lineAt = s1; }
       c.start = o.start + d; c.dur = o.dur - d; if (isMedia(c) || c.type === 'image') c.in = o.in + d * sp;
       if (o.volKeys && o.volKeys.length) c.volKeys = [[0, volumeAt(o.volKeys, d, o.vol)], ...o.volKeys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
+      if (o.kf) c.kf = sliceKf(o.kf, d, o.dur);
     } else if (mode === 'trimR') {
       let nd = clamp(o.dur + dx, .1, maxDur);
       const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= maxDur) { nd = s1 - o.start; lineAt = s1; }
       c.dur = Math.max(.1, nd);
       if (o.volKeys && o.volKeys.length) c.volKeys = [...o.volKeys.filter(k => k[0] < c.dur), [c.dur, volumeAt(o.volKeys, c.dur, o.vol)]];
+      if (o.kf) c.kf = sliceKf(o.kf, 0, c.dur);
     } else if (mode === 'volume' || mode === 'volume-point') {
       if (!volumeRect || !volumeRect.height) return;
       const level = clamp((volumeRect.bottom - ev.clientY) / volumeRect.height, 0, 1);

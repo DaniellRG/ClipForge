@@ -2,6 +2,8 @@
 // No DOM and no store access: every function takes plain clips and returns patches or new objects,
 // so the menu applies them inside one change() and each action is a single undo step.
 
+import { sliceKf, hasKf } from './keyframes.js';
+
 const EDGE = .05;                                   // same margin splitClip uses
 const HAS_SOURCE = c => c.type === 'video' || c.type === 'audio' || c.type === 'image';
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -16,6 +18,21 @@ export function volumeAt(keys, time, fallback = 1) {
   return va + (vb - va) * ((time - ta) / Math.max(.001, tb - ta));
 }
 
+// Motion fields of the window [a, b] of clip `c` (clip-local seconds, re-based to 0): the keyframes are sliced and keep the motion.
+// A hard cut (split, cut range) also drops the entrance of the piece that starts at the cut and the exit of the one that ends there;
+// a trim leaves the animation alone.
+export function motionWindow(c, a, b, { cutStart = false, cutEnd = false } = {}) {
+  const patch = {};
+  if (c.kf) patch.kf = sliceKf(c.kf, a, b);
+  if (c.anim) {
+    const anim = { ...c.anim };
+    if (cutStart) delete anim.in;
+    if (cutEnd) delete anim.out;
+    patch.anim = Object.keys(anim).length ? anim : null;
+  }
+  return patch;
+}
+
 export const insideClip = (c, t) => t > c.start + EDGE && t < c.start + c.dur - EDGE;
 export const sourceTimeAt = (c, t) => c.in + (t - c.start) * (c.speed || 1);
 
@@ -28,6 +45,7 @@ export function trimLeft(c, t) {
     const keys = [...c.volKeys].sort((a, b) => a[0] - b[0]);
     patch.volKeys = [[0, volumeAt(keys, d, c.vol ?? 1)], ...keys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
   }
+  if (c.kf) patch.kf = sliceKf(c.kf, d, c.dur);
   return patch;
 }
 
@@ -39,10 +57,11 @@ export function trimRight(c, t) {
     const keys = [...c.volKeys].sort((a, b) => a[0] - b[0]);
     patch.volKeys = [...keys.filter(k => k[0] < d), [d, volumeAt(keys, d, c.vol ?? 1)]];
   }
+  if (c.kf) patch.kf = sliceKf(c.kf, 0, d);
   return patch;
 }
 
-const LOOK = ['x', 'y', 'scale', 'rot', 'opacity', 'fit', 'crop', 'frame', 'fx', 'mute'];
+const LOOK = ['x', 'y', 'scale', 'rot', 'opacity', 'fit', 'crop', 'frame', 'fx', 'mute', 'anim', 'flipH', 'flipV', 'blend'];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Why `b` cannot be merged into `a` (Spanish, shown as the disabled reason), or null when it can.
@@ -55,6 +74,7 @@ export function joinBlocker(a, b, fps = 30) {
   if (Math.abs(b.start - (a.start + a.dur)) > frame + 1e-6) return 'Los clips no son contiguos en la pista.';
   if (Math.abs(b.in - (a.in + a.dur * (a.speed || 1))) > frame * (a.speed || 1) + 1e-6) return 'El siguiente clip no continúa el mismo tramo del medio.';
   if (b.transIn) return 'El siguiente clip tiene una transición.';
+  if (hasKf(a) || hasKf(b)) return 'Los clips tienen puntos clave de movimiento.';
   if (LOOK.some(k => !same(a[k], b[k])) || !same(a.keys, b.keys)) return 'Los clips tienen ajustes distintos.';
   if (!(a.volKeys && a.volKeys.length) && !(b.volKeys && b.volKeys.length) && (a.vol ?? 1) !== (b.vol ?? 1)) return 'Los clips tienen volúmenes distintos.';
   return null;

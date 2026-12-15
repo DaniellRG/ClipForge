@@ -54,7 +54,7 @@ General rules for every S#:
 
 ## Tasks
 - T1 — S4, S6, S8 — delegated writer W1 (trigger: long-session context backstop; units run sequentially because they share timeline_render.py, preview.js and inspector.js) — done. RED 15 fail (flip/blend) and 10 fail (export wiring) → GREEN. Real FFmpeg check: flip mirrored, screen blend in gbrp. Risk: none (see L3).
-- T2 — S1, S2 — delegated writer W2 — pending (after T1)
+- T2 — S1, S2 — delegated writer W2 — done. Node RED (modules missing) → 20 pass; Python 13 fail → 37 pass; ASS text 6 fail → 16 pass; shared vectors checked in Node and Python. Real FFmpeg: centroid .2→.8, fade-in darker first frame. Risk: none (split/trim of clips without `kf` unchanged; snapshots byte-identical).
 - T3 — S3, S5, S7 — delegated writer W3 — pending (after T2)
 
 ## Log
@@ -69,3 +69,12 @@ L3 (2026-12-15) — W1 delivery. Deviations:
 - Export now rejects an unknown resolution, fps outside 1–60, or an invalid codec/hardware value with 400.
 Parent check on that stricter validation (named item 3): the old dialog only offered 480–2160 and 24/30/60, and a project's fps is limited to 24/30/60 (inspector select and default 30). No value the app sends is rejected, so it is not an unrequested break and no verifier is needed.
 On this PC, h264_nvenc passes the test encode. Totals: pytest 407, Node 161, E2E 89/89.
+L4 (2026-12-15) — W2 delivery. Opacity is exported by stepping `colorchannelmixer@mo` per output frame with `sendcmd`. x/y/scale/rotation use pruned `t` expressions. Deviations:
+- The motion keys live in `c.kf`, because `c.keys` is already used by the AI reframe crop keys.
+- A property without keys edits its static value.
+- Scale keys are ignored at export when the clip starts with a Barrido/Zoom transition (README says so).
+- Text with keys or an animation ignores its own entrance preset.
+- Split/cut rebuild an eased segment from 6 linear pieces and drop the entrance/exit at the cut.
+- Clips with keys can't be joined.
+- One "Suavizado" select sets every key under the playhead.
+Parent review: inspector screenshot OK (diamonds, prev/next, Suavizado, timeline diamonds). Totals: pytest 466, Node 186, E2E 98/98.

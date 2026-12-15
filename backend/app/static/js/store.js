@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
-import { volumeAt } from './clipops.js';
+import { volumeAt, motionWindow } from './clipops.js';
 import { projectAssetIds, addMedia, keepMedia, newAssetIds } from './projectmedia.js';
 import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameProjectData } from './drafts.js';
 
@@ -242,6 +242,7 @@ export function splitClip(id, t, quiet = false) {
       c.volKeys = [...keys.filter(k => k[0] < d), [d, value]];
       r.volKeys = [[0, value], ...keys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
     }
+    if (c.kf || c.anim) { Object.assign(r, motionWindow(c, d, c.dur, { cutStart: true })); Object.assign(c, motionWindow(c, 0, d, { cutEnd: true })); }
     c.dur = d; r.fadeIn = 0; c.fadeOut = 0; delete r.transIn;
     p.clips.push(r); rid = r.id;
   };
@@ -279,7 +280,7 @@ export function cutRange(a, b, opts = {}) {
       if (c.type === 'caption' && s >= a && e <= b) continue;
       const left = s < a - .03, right = e > b + .03;
       if (!left && !right) continue;
-      if (left) { const L = clone(c); L.dur = a - s; L.fadeOut = 0; sliceVolumeKeys(L, 0, L.dur); out.push(L); }
+      if (left) { const L = clone(c); L.dur = a - s; L.fadeOut = 0; sliceVolumeKeys(L, 0, L.dur); if (c.kf || c.anim) Object.assign(L, motionWindow(c, 0, a - s, { cutEnd: true })); out.push(L); }
       if (right) {
         const R = left ? clone(c) : c;
         if (left) R.id = uid();
@@ -287,6 +288,7 @@ export function cutRange(a, b, opts = {}) {
         if (isMedia(c) || c.type === 'image') R.in = c.in + (b - s) * (c.speed || 1);
         if (c.type === 'caption') trimCaption(R, b - s);
         sliceVolumeKeys(R, b - s, e - s);
+        if (c.kf || c.anim) Object.assign(R, motionWindow(c, b - s, e - s, { cutStart: left || b - s > .03, cutEnd: false }));
         out.push(R);
       }
     }

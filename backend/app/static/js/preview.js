@@ -4,6 +4,7 @@ import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
 import { transitionMap, transitionState } from './transitions.js';
 import { cssBlend } from './blendmodes.js';
+import { visualState, baseValue, setMotionProp, hasMotion } from './clipanim.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -192,13 +193,14 @@ function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
   el.style.display = active && !tr.hidden ? 'block' : 'none';
   el.style.zIndex = tin ? z + 1 : z;                    // the incoming clip is drawn over the held outgoing one
   el.style.width = bw + 'px'; el.style.height = bh + 'px';
-  el.style.left = (c.x * SW - bw / 2 + tv.dx * SW) + 'px'; el.style.top = (c.y * SH - bh / 2) + 'px';
-  const sc = (c.scale || 1) * tv.scale;
+  const mv = visualState(c, t - c.start);             // keyframes and clip animations; the static fields when the clip has none
+  el.style.left = (mv.x * SW - bw / 2 + tv.dx * SW) + 'px'; el.style.top = (mv.y * SH - bh / 2) + 'px';
+  const sc = mv.scale * tv.scale;
   // Flip is a negative scale applied before the rotation (right-most transform acts first), as the export does hflip/vflip before rotate.
-  el.style.transform = c.flipH === true || c.flipV === true ? `rotate(${c.rot || 0}deg) scale(${c.flipH === true ? -sc : sc}, ${c.flipV === true ? -sc : sc})` : `rotate(${c.rot || 0}deg) scale(${sc})`;
+  el.style.transform = c.flipH === true || c.flipV === true ? `rotate(${mv.rot}deg) scale(${c.flipH === true ? -sc : sc}, ${c.flipV === true ? -sc : sc})` : `rotate(${mv.rot}deg) scale(${sc})`;
   el.style.mixBlendMode = cssBlend(c.blend);
   el.style.clipPath = tv.reveal < 1 ? `inset(0 ${((1 - tv.reveal) * 100).toFixed(2)}% 0 0)` : 'none';
-  el.style.opacity = (c.opacity ?? 1) * fadeGain(c, t, !!tout) * tv.opacity;
+  el.style.opacity = mv.opacity * fadeGain(c, t, !!tout) * tv.opacity;
   el.style.filter = cssFilter(c.fx);
   const a = assetById(c.asset);
   const video = n.media && c.type === 'video' ? n.media : null;
@@ -244,8 +246,9 @@ function updateShape(n, c, tr, t, active, z) {
 
 function updateText(n, c, tr, t, active, z) {
   const el = n.el, tx = c.text || {};
-  const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (c.x * SW) + 'px', top: (c.y * SH) + 'px', maxWidth: (SW * .88) + 'px' };
-  let scale = 1, op = c.opacity ?? 1, dyPx = 0, blurPx = 0;
+  const mv = visualState(c, t - c.start), moving = hasMotion(c) && c.type === 'text';
+  const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (mv.x * SW) + 'px', top: (mv.y * SH) + 'px', maxWidth: (SW * .88) + 'px' };
+  let scale = 1, op = mv.opacity, dyPx = 0, blurPx = 0;
   if (c.type === 'text') {
     const fs = SH * (tx.size ?? .05) * (c.scale || 1);
     Object.assign(el.style, base, {
@@ -255,7 +258,8 @@ function updateText(n, c, tr, t, active, z) {
       background: tx.bgOpacity > .01 ? rgba(tx.bg, tx.bgOpacity) : 'transparent', padding: tx.bgOpacity > .01 ? '.1em .28em' : '0', borderRadius: tx.bgOpacity > .01 ? '.12em' : '0',
       textShadow: tx.shadow ? `0 ${(fs * tx.shadow).toFixed(1)}px ${(fs * tx.shadow * 1.6).toFixed(1)}px rgba(0,0,0,.7)` : 'none',
     });
-    const st = textAnimState(tx.anim, t - c.start, endOf(c) - t, tx.content);
+    // Keyframes / clip animations replace the text's own entrance preset, as the export does.
+    const st = moving ? textAnimState('none', t - c.start, endOf(c) - t, tx.content) : textAnimState(tx.anim, t - c.start, endOf(c) - t, tx.content);
     // Unrevealed characters stay in the layout (invisible) so centred text does not shift while typing, as in the export.
     const full = tx.content || '';
     const shown = st.visibleChars == null ? full : revealText(full, st.visibleChars);
@@ -263,7 +267,7 @@ function updateText(n, c, tr, t, active, z) {
       el.dataset.shown = shown; el.dataset.full = full; el.textContent = shown;
       if (shown.length < full.length) el.append(h('span', { class: 'txt-rest', 'aria-hidden': 'true', style: 'visibility:hidden' }, full.slice(shown.length)));
     }
-    scale = st.scale; op *= st.opacity; dyPx = st.dy * fs; blurPx = st.blur * fs;
+    scale = st.scale * (mv.scale / (c.scale || 1)); op *= st.opacity; dyPx = st.dy * fs; blurPx = st.blur * fs;   // the font size already holds the static scale
   } else {
     const cs = { ...(S.p.captionStyle || {}), ...(c.style || {}) };
     const fs = SH * (cs.size ?? .045) * (c.scale || 1);
@@ -291,7 +295,7 @@ function updateText(n, c, tr, t, active, z) {
   }
   el.style.opacity = op;
   el.style.filter = blurPx > .05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
-  el.style.transform = `translate(-50%,-50%) translateY(${dyPx.toFixed(1)}px) rotate(${c.rot || 0}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
+  el.style.transform = `translate(-50%,-50%) translateY(${dyPx.toFixed(1)}px) rotate(${mv.rot}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
 }
 
 // ---------- render ----------
@@ -367,7 +371,8 @@ stage.addEventListener('pointerdown', e => {
   if (!c) { select(null); updateSel(); return; }
   select(c.id); updateSel();
   if ((trackById(c.track) || {}).locked) return;
-  drag = { mode: 'move', id: c.id, x0: e.clientX, y0: e.clientY, cx: c.x, cy: c.y };
+  const rel = S.t - c.start;
+  drag = { mode: 'move', id: c.id, x0: e.clientX, y0: e.clientY, cx: baseValue(c, 'x', rel), cy: baseValue(c, 'y', rel) };
   window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
 });
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -378,7 +383,7 @@ selbox.addEventListener('pointerdown', e => {
   const c = clipById(S.sel); if (!c || (trackById(c.track) || {}).locked) return;
   const r = selbox.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   drag = { mode: 'resize', k, id: c.id, x0: e.clientX, y0: e.clientY, cx, cy, d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, rw: r.width, rh: r.height,
-    c0: { x: c.x, y: c.y, scale: c.scale || 1, sx: c.sx ?? 1, sy: c.sy ?? 1, frame: { w: (c.frame || {}).w ?? 1, h: (c.frame || {}).h ?? 1 }, shape: c.shape ? { ...c.shape } : null } };
+    c0: { x: baseValue(c, 'x', S.t - c.start), y: baseValue(c, 'y', S.t - c.start), scale: baseValue(c, 'scale', S.t - c.start) || 1, sx: c.sx ?? 1, sy: c.sy ?? 1, frame: { w: (c.frame || {}).w ?? 1, h: (c.frame || {}).h ?? 1 }, shape: c.shape ? { ...c.shape } : null } };
   window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
 });
 // Estira un solo eje anclando el borde opuesto. axis 'x' | 'y'; sign +1 (este/sur) o -1 (oeste/norte)
@@ -395,7 +400,7 @@ function stretch(c, d, axis, sign, delta) {
     c[horiz ? 'sx' : 'sy'] = +clamp((horiz ? c0.sx : c0.sy) * ratio, .2, 5).toFixed(3);
   }
   const shift = sign * (nw - cur) / 2 / S0;
-  c[horiz ? 'x' : 'y'] = +((horiz ? c0.x : c0.y) + shift).toFixed(4);
+  setMotionProp(c, horiz ? 'x' : 'y', +((horiz ? c0.x : c0.y) + shift).toFixed(4), S.t - c.start);
 }
 function onMove(e) {
   if (!drag) return;
@@ -405,14 +410,14 @@ function onMove(e) {
     let x = drag.cx + (e.clientX - drag.x0) / SW, y = drag.cy + (e.clientY - drag.y0) / SH;
     if (Math.abs(x - .5) < .012) x = .5;
     if (Math.abs(y - .5) < .012) y = .5;
-    c.x = +x.toFixed(4); c.y = +y.toFixed(4);
+    setMotionProp(c, 'x', +x.toFixed(4), S.t - c.start); setMotionProp(c, 'y', +y.toFixed(4), S.t - c.start);
   } else if (drag.mode === 'resize') {
     const k = drag.k, dx = e.clientX - drag.x0, dy = e.clientY - drag.y0, corner = k.length === 2;
     const c0 = drag.c0;
     if (corner && !e.shiftKey) {            // esquinas: agrandar/achicar manteniendo la forma
-      c.scale = +clamp(c0.scale * Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.d0, .05, 8).toFixed(3);
+      setMotionProp(c, 'scale', +clamp(c0.scale * Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.d0, .05, 8).toFixed(3), S.t - c.start);
     } else {                                 // bordes (o Shift + esquina): estirar libre
-      Object.assign(c, { x: c0.x, y: c0.y }); c.frame = c.frame ? { ...c.frame, ...c0.frame } : c.frame;
+      setMotionProp(c, 'x', c0.x, S.t - c.start); setMotionProp(c, 'y', c0.y, S.t - c.start); c.frame = c.frame ? { ...c.frame, ...c0.frame } : c.frame;
       if (k.includes('e') || k.includes('w')) stretch(c, drag, 'x', k.includes('e') ? 1 : -1, dx);
       if (k.includes('n') || k.includes('s')) stretch(c, drag, 'y', k.includes('s') ? 1 : -1, dy);
     }

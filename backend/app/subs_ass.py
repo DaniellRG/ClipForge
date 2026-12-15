@@ -88,6 +88,10 @@ def _text_event(c, W, H, px, py, s0, e0):
     anim = t.get("anim", "none")
     sx, sy = round(100 * float(c.get("sx", 1))), round(100 * float(c.get("sy", 1)))
     o.append(f"\\fscx{sx}\\fscy{sy}")
+    from . import timeline_render                 # imported here: timeline_render imports this module at load time
+    spec = timeline_render.motion_spec(c)
+    if spec:                                      # keyframes / clip animations replace the text's own entrance preset
+        return _motion_events(c, spec, o, content, sx, sy, W, H, s0, e0, style)
     if anim == "pop":
         o.append(f"\\fscx{round(sx * .7)}\\fscy{round(sy * .7)}\\t(0,160,\\fscx{sx}\\fscy{sy})")
     elif anim == "fade":
@@ -96,6 +100,40 @@ def _text_event(c, W, H, px, py, s0, e0):
         return _eased_events(anim, o, content, fs, sx, sy, px, py, s0, e0, c.get("opacity", 1), style, box, t)
     text = "\\N".join(_esc(line) for line in content.split("\n"))
     return _dialogue(style, s0, e0, o, text)
+
+
+_MOTION_STEP = 1 / 30          # seconds per linear segment (coarser for very long clips)
+_MOTION_MAX_EVENTS = 600
+
+
+def _motion_events(c, spec, o, content, sx, sy, W, H, s0, e0, style):
+    """Keyframes and clip animations of a text clip as a chain of short events. Each event moves (\\move), scales (\\fscx/\\fscy),
+    rotates (\\frz) and fades (\\alpha through \\t) linearly from the state at its start to the state at its end; the states come from
+    timeline_render.motion_at, the same function the video/image export samples, so both match the preview."""
+    from . import timeline_render
+    base = [tag for tag in o if not tag.startswith(("\\pos(", "\\frz", "\\alpha&", "\\fscx"))]
+    base_scale = max(.001, float(c.get("scale", 1) or 1))
+    text = "\\N".join(_esc(line) for line in content.split("\n"))
+    step = max(_MOTION_STEP, (e0 - s0) / _MOTION_MAX_EVENTS)
+    n = max(1, int(-(-(e0 - s0) // step)))
+
+    def pose(m):
+        return (f"\\fscx{round(sx * m['scale'] / base_scale)}\\fscy{round(sy * m['scale'] / base_scale)}"
+                f"\\frz{-m['rot']:.1f}{_alpha(m['opacity'], 1)}")
+
+    events = []
+    for k in range(n):
+        a, b = s0 + k * step, min(s0 + (k + 1) * step, e0)
+        if b <= a:
+            break
+        ma, mb = timeline_render.motion_at(c, a - s0, spec), timeline_render.motion_at(c, b - s0, spec)
+        ms = max(1, round((b - a) * 1000))
+        (x0, y0), (x1, y1) = (round(W * ma["x"]), round(H * ma["y"])), (round(W * mb["x"]), round(H * mb["y"]))
+        tags = base + [f"\\move({x0},{y0},{x1},{y1},0,{ms})" if (x0, y0) != (x1, y1) else f"\\pos({x0},{y0})", pose(ma)]
+        if pose(mb) != pose(ma):
+            tags.append(f"\\t(0,{ms},{pose(mb)})")
+        events.append(_dialogue(style, a, b, tags, text))
+    return "\n".join(events)
 
 
 def _dialogue(style, s0, e0, o, text):
