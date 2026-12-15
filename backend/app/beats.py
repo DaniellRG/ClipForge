@@ -16,7 +16,7 @@ BPM_MIN, BPM_MAX = 60.0, 200.0
 MAG_FLOOR = 0.02         # spectral magnitude treated as silence (~-80 dB of a full-scale bin): keeps 16-bit noise from looking like onsets
 MIN_ONSET = 5.0          # 99th-percentile raw flux below which nothing is struck (a held tone ~0.3, quiet clicks ~hundreds)
 MIN_CONFIDENCE = 0.12   # autocorrelation score below which there is no clear rhythm (clicks score ~0.6, a steady tone ~0.08)
-CACHE_VERSION = 1
+CACHE_VERSION = 2       # 2: steady tones no longer give beats
 
 
 def decode_mono(path, seconds=MAX_SECONDS):
