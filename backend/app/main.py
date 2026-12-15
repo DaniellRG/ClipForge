@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, faces, ingest, media, projects, sfx, tts
+from . import ai, beats, faces, ingest, media, projects, sfx, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -855,6 +855,17 @@ def api_silences(aid):
         upd(0.1, "Buscando silencios…")
         return {"silences": [[round(x, 3), round(y, 3)] for x, y in silences(path, noise_db, min_dur)]}
     return jsonify({"job_id": start_job("silences", run)})
+
+
+@app.post("/api/assets/<int:aid>/beats")
+def api_beats(aid):
+    a = need_asset(aid)
+    if not a["has_audio"]:
+        raise InvalidRequest("Ese medio no tiene audio.")
+    path = a["path"]
+    if not Path(path or "").is_file():
+        raise InvalidRequest("El archivo de ese medio no está disponible.")
+    return jsonify({"job_id": start_job("beats", lambda upd: beats.beats_cached(CACHE, aid, path, upd))})
 
 
 @app.post("/api/assets/<int:aid>/scenes")

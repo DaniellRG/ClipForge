@@ -3,6 +3,7 @@ import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, track
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
 import { openClipMenu, openLaneMenu } from './ctxmenu.js';
+import { beatsFor, beatSnapTargets, clipBeatTimes, loadBeats, thinMarks } from './beats.js';
 
 const HEAD = 176;
 const LANE_H = { video: 106, audio: 46, text: 38 };
@@ -267,6 +268,14 @@ function clipEl(c, tr) {
     el.append(waveArea);
     requestAnimationFrame(() => drawWave(cv, c, w));
   }
+  if (hasAudio && c.beats === true && a) {
+    const data = beatsFor(a.id);
+    if (!data) loadBeats(a.id, () => { renderTimeline(); emit('inspect-refresh'); });
+    else {
+      const marks = thinMarks(clipBeatTimes(data.beats, c), 3 / pps);
+      if (marks.length) el.append(h('div', { class: 'beat-marks', 'aria-hidden': 'true' }, marks.map(t => h('i', { style: { left: ((t - c.start) * pps) + 'px' } }))));
+    }
+  }
   el.append(h('div', { class: 'lbl' }, clipLabel(c)));
   if (c.type !== 'caption') el.append(h('div', { class: 'hd l' }));
   el.append(h('div', { class: 'hd r' }));
@@ -290,6 +299,7 @@ function clipEl(c, tr) {
 function snapTargets(excludeId) {
   const out = [0, S.t];
   for (const o of S.p.clips) if (o.id !== excludeId) out.push(o.start, endOf(o));
+  out.push(...beatSnapTargets(S.p.clips, excludeId));      // beats of clips with "Ritmo" on
   return out;
 }
 function startDrag(e, id, mode) {

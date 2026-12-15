@@ -697,6 +697,23 @@ def main():
             idle = wait_for(lambda: page.evaluate("document.querySelector('#meter').dataset.state === 'idle'"), 8)
             step("level meter is idle, moves while a clip with audio plays, and returns to idle when paused",
                  bool(meter_info) and meter_info["state"] == "idle" and bool(moved) and bool(idle), f"before={meter_info}, moved={bool(moved)}, idle after pause={bool(idle)}")
+            # --- Ritmo: real beat job through the UI, then seeded beats drawn on the clip and offered as snap points ---
+            page.locator("#inspector .subtabs button", has_text="Efectos de audio").click()
+            rt_undo = page.evaluate(STORE + "m.S.undo.length)")
+            page.locator("#inspector .f", has_text="Ritmo").locator(".tog").click()
+            rt_info = wait_for(lambda: (lambda t: t if t and "Buscando" not in t else None)(page.evaluate("(document.querySelector('#inspector .beat-info') || {}).textContent || ''")), 60)
+            rt_on = au_state()
+            step("Ritmo runs the beat job from the Audio tab and reports the result as one undo step",
+                 rt_on["audio"].get("denoise") is True and page.evaluate(STORE + "m.clipById('%s').beats === true)" % au_id) and bool(rt_info) and rt_on["undo"] == rt_undo + 1, f"info={rt_info!r}, undo {rt_undo}→{rt_on['undo']}")
+            seeded = page.evaluate("""import('/js/beats.js').then(b => import('/js/store.js').then(async m => { const c = m.clipById('%s');
+                b.setBeats(c.asset, { bpm: 120, beats: Array.from({ length: 40 }, (_, i) => c.in + 0.5 + i * 0.5) });
+                m.touch(); await new Promise(r => setTimeout(r, 300));
+                const marks = [...document.querySelectorAll('.clip[data-id="' + c.id + '"] .beat-marks i')];
+                return { marks: marks.length, targets: b.beatSnapTargets([{ ...c, beats: true }], 'other').length }; }))""" % au_id)
+            step("beat marks are drawn on the clip and the snapping gets the beats of a clip with Ritmo on", seeded["marks"] >= 5 and seeded["targets"] >= 5, f"{seeded}")
+            page.locator("#inspector .f", has_text="Ritmo").locator(".tog").click()
+            rt_off = page.evaluate("(() => document.querySelectorAll('.beat-marks').length)()")
+            step("turning Ritmo off removes the marks", rt_off == 0, f"marks elements={rt_off}")
             page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); })""" % au_before)
             step("the audio steps leave the project as it was", page.evaluate(STORE + "m.S.undo.length)") == au_before)
 

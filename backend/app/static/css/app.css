@@ -250,3 +250,6 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .fade-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .fade-cell label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
 .with-unit{display:flex;align-items:center;gap:4px}.with-unit input{width:100%}.with-unit span{color:var(--muted);font-size:12px}
+.clip .beat-marks{position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;z-index:3;overflow:hidden}
+.clip .beat-marks i{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,226,102,.75);box-shadow:0 0 2px rgba(0,0,0,.6)}
+.beat-info{font-size:12px;color:var(--muted);margin:2px 0 8px}

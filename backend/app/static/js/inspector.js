@@ -6,6 +6,7 @@ import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, add
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 import { seek } from './preview.js';
+import { beatsFor, beatsPending } from './beats.js';
 import { MARKS, TREATMENTS, EFFECTS, formatDb, parseDb, dbToSlider, volToSlider, sliderToVol, linearToDb, fadeCurve, cleanAudio, effectUsesAmount } from './audiofx.js';
 
 const root = $('#inspector');
@@ -250,7 +251,24 @@ function audioEffects(c) {
     h('div', { class: 'sec' }, h('h4', {}, 'Efecto')),
     select('Efecto', EFFECTS.map(([id, label]) => [id, label]), () => a.effect, v => change(() => setAudio(c, { effect: v }))),
     effectUsesAmount(a.effect) ? slider('Intensidad', 0, 1, .01, () => a.amount, v => apply(k => setAudio(k, { amount: v })), pct) : null,
-    h('p', { class: 'hint' }, AUDIO_NOTE));
+    h('p', { class: 'hint' }, AUDIO_NOTE),
+    beatRows(c));
+}
+// "Ritmo": detects the beats of the clip's media, marks them on the clip and adds them to the timeline snapping.
+function beatRows(c) {
+  const asset = assetById(c.asset), usable = asset && asset.has_audio;
+  const data = usable ? beatsFor(c.asset) : null;
+  let info = null;
+  if (c.beats === true && usable) {
+    if (beatsPending(c.asset) || !data) info = 'Buscando los pulsos…';
+    else if (data.error) info = data.error;
+    else if (!data.bpm) info = 'No se encontró un ritmo claro en este audio.';
+    else info = `${Math.round(data.bpm)} BPM · ${data.beats.length} pulsos`;
+  }
+  return h('div', {}, h('div', { class: 'sec' }, h('h4', {}, 'Ritmo')),
+    usable ? toggle('Ritmo', () => c.beats === true, v => change(() => { c.beats = v; })) : h('p', { class: 'hint' }, 'Este medio no tiene audio.'),
+    info ? h('p', { class: 'beat-info', 'aria-live': 'polite' }, info) : null,
+    h('p', { class: 'hint' }, 'Encuentra los pulsos de la canción, los marca en su clip y hace que los cortes se ajusten a ellos.'));
 }
 function tabAudio(c) {
   const subs = [['basic', 'Básico'], ['fx', 'Efectos de audio']];
