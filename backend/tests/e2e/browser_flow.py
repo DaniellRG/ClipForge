@@ -547,7 +547,7 @@ def main():
             import_menu_item(page, "Clips desde enlace")
             clip_modal = page.locator(".modal").last
             clip_modal.locator(".youtube-clip-url").fill(kick_url)
-            clip_modal.get_by_role("button", name="Cargar vista previa").click()
+            clip_modal.get_by_role("button", name="Vista previa").click()
             video_ready = wait_for(lambda: page.evaluate("(() => { const v = document.querySelector('.modal video'); return !!v && v.duration > 0; })()"), 20)
             clip_text = clip_modal.inner_text()
             clip_duration = page.evaluate("document.querySelector('.modal video')?.duration")
@@ -561,6 +561,34 @@ def main():
             step("clips from link: a Kick VOD link is recognised, its preview plays and Marcar inicio reads the time after seeking",
                  video_ready and "Kick" in clip_text and "Twitch o Kick" in clip_text and mark_seconds is not None and 1 <= mark_seconds <= 2,
                  f"duration={clip_duration}, mark={mark_text!r}")
+            # mark an end, then check the readable fields, typed times, the title and the button layout
+            page.evaluate("""new Promise(resolve => { const v = document.querySelector('.modal video'); v.addEventListener('seeked', resolve, { once: true }); v.currentTime = 2.5; })""")
+            clip_modal.get_by_role("button", name="Marcar final y agregar").click()
+            start_field = clip_modal.get_by_label("Inicio", exact=True)
+            end_field = clip_modal.get_by_label("Final", exact=True)
+            step("clips from link: the marked Inicio shows the player-format time, not raw seconds",
+                 start_field.count() == 1 and start_field.input_value() == "0:01" and end_field.input_value() == "0:02",
+                 f"inicio={start_field.input_value()!r} final={end_field.input_value()!r}")
+            end_field.fill("0:03")
+            end_field.press("Tab")
+            step("clips from link: typing 0:03 into Final applies 3 seconds",
+                 end_field.input_value() == "0:03" and float(end_field.get_attribute("data-seconds")) == 3.0,
+                 f"final={end_field.input_value()!r} seconds={end_field.get_attribute('data-seconds')!r}")
+            end_field.fill("abc")
+            end_field.press("Tab")
+            step("clips from link: an invalid time shows the error state and is not applied",
+                 "bad" in (end_field.get_attribute("class") or "") and float(end_field.get_attribute("data-seconds")) == 3.0)
+            end_field.fill("0:03")
+            end_field.press("Tab")
+            title_text = clip_modal.locator(".it.mt").first.inner_text()
+            step("clips from link: the preview title has no null or undefined",
+                 "Directo de prueba" in title_text and "null" not in title_text and "undefined" not in title_text, repr(title_text))
+            heights = [clip_modal.get_by_role("button", name=n, exact=True).bounding_box()["height"] for n in ("Vista previa", "Clips con IA")]
+            labels_ok = all(clip_modal.get_by_text(t, exact=True).count() >= 1 for t in ("Cantidad", "Duración", "Inicio", "Final"))
+            step("clips from link: Vista previa and Clips con IA stay on one line and the labels are whole",
+                 all(x <= 40 for x in heights) and labels_ok, f"heights={heights}")
+            page.evaluate("document.querySelectorAll('#toast-root .toast').forEach(t => t.remove()); const mb = document.querySelector('.modal .mb'); mb.scrollTop = mb.scrollHeight;")
+            shot(page, "link-dialog")
             page.unroute("**/api/youtube/clips/info*")
             page.unroute("**/api/stream-preview/x/*")
             clip_modal.get_by_role("button", name="Cerrar", exact=True).first.click()

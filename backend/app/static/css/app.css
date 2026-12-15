@@ -309,3 +309,19 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .card .im canvas.wave{opacity:0;position:absolute;inset:0;width:100%;height:100%}   /* kept laid out so it can be observed; shown once drawn */
 .card .im.has-wave canvas.wave{opacity:1}
 .card .im.has-wave i[data-i]{display:none}
+
+/* Clip-from-link dialog: tidy rows, buttons never wrap, labels shown whole */
+.clip-link .btn{white-space:nowrap;flex:none}
+.clip-link .row{flex-wrap:wrap}
+.clip-link-url{flex-wrap:nowrap}.clip-link-url .youtube-clip-url{flex:1;min-width:0}
+.clip-link-mark{justify-content:space-between}
+.clip-link .it{min-width:0}.clip-link .it .t b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clip-link .it .t .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clip-link-field{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.clip-link-field .small{white-space:nowrap;flex:none}
+.clip-link-range{gap:14px}.clip-link-range>b{min-width:52px}.clip-link-range .btn{margin-left:auto}
+.clip-link .clip-time{width:84px;text-align:center;font-family:ui-monospace,Consolas,"SFMono-Regular",monospace;font-variant-numeric:tabular-nums;background:#080808;color:#f2f2f2;border-color:var(--line2)}
+.clip-link .clip-time.bad{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+.clip-link-ai{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.clip-link-ai-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.clip-link-ai-controls{gap:14px}.clip-link-ai-controls .btn{margin-left:auto}
