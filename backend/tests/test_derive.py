@@ -232,3 +232,25 @@ def test_stabilize_reduces_the_frame_to_frame_motion(client, tmp_path, monkeypat
     assert probe(row["path"])["duration_ms"] == pytest.approx(3000, abs=100)
     before, after = _motion(src), _motion(row["path"])
     assert after < before * (0.7 if vidstab else 0.8), (before, after)
+
+
+def test_deleting_a_processed_asset_removes_its_file(client):
+    """Reverse/stabilize outputs live in IMPORTS and belong to the app: deleting the asset deletes the file."""
+    from app import db
+    from app.config import IMPORTS
+    IMPORTS.mkdir(parents=True, exist_ok=True)
+    f = IMPORTS / "reverse_probe.mp4"
+    f.write_bytes(b"x")
+    aid = db.ex("INSERT INTO assets(name,kind,source_type,path,duration_ms,has_audio) VALUES(?,?,?,?,?,?)",
+                ("probe (al revés)", "video", "processed", str(f), 1000, 0))
+    assert client.delete(f"/api/assets/{aid}").status_code == 200
+    assert not f.exists()
+
+
+def test_startup_cleanup_removes_abandoned_work_dirs():
+    """A job killed mid-way (power cut, task manager) leaves TEMP/derive/<uuid>; the next start removes it."""
+    leftover = derive.WORK / "abandoned"
+    leftover.mkdir(parents=True, exist_ok=True)
+    (leftover / "chunk_000.mp4").write_bytes(b"x")
+    derive.cleanup_work()
+    assert not leftover.exists()

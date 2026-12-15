@@ -55,7 +55,7 @@ General rules for every S#:
 ## Tasks
 - T1 — S4, S6, S8 — delegated writer W1 (trigger: long-session context backstop; units run sequentially because they share timeline_render.py, preview.js and inspector.js) — done. RED 15 fail (flip/blend) and 10 fail (export wiring) → GREEN. Real FFmpeg check: flip mirrored, screen blend in gbrp. Risk: none (see L3).
 - T2 — S1, S2 — delegated writer W2 — done. Node RED (modules missing) → 20 pass; Python 13 fail → 37 pass; ASS text 6 fail → 16 pass; shared vectors checked in Node and Python. Real FFmpeg: centroid .2→.8, fade-in darker first frame. Risk: none (split/trim of clips without `kf` unchanged; snapshots byte-identical).
-- T3 — S3, S5, S7 — delegated writer W3 — done, pending the independent verifier. Node RED (module missing) → 23 pass; mediapanel 1 fail → 12 pass; Python ramp 16 fail → 18 pass; test_derive has no observed RED. Real FFmpeg: reverse across chunks, stabilize motion 42.9→20.1 (vidstab) / 23.0 (deshake), Bala duration within one frame. Risk: item 2 (new routes passing subprocess args) and item 4 (jobs, temp dirs, cancellation).
+- T3 — S3, S5, S7 — delegated writer W3 — done, verified (L6). Node RED (module missing) → 23 pass; mediapanel 1 fail → 12 pass; Python ramp 16 fail → 18 pass; test_derive has no observed RED. Real FFmpeg: reverse across chunks, stabilize motion 42.9→20.1 (vidstab) / 23.0 (deshake), Bala duration within one frame. Risk: item 2 (new routes passing subprocess args) and item 4 (jobs, temp dirs, cancellation).
 
 ## Log
 L1 (2026-12-15) — The parent compared Concat's README feature list with the editor and proposed 8 light features: "Animación por puntos clave de posición, escala, rotación y opacidad", "Animaciones de entrada, salida y bucle para clips", "Reproducir al revés", "Voltear horizontal y vertical", "Rampas de velocidad", "Modos de fusión", "Estabilizar un video tembloroso", "Exportar en HEVC o AV1, más livianos, y en 4K a 60 fps". User: "dale, agrega las 8 funciones livianas".
@@ -89,3 +89,16 @@ L5 (2026-12-15) — W3 delivery. Deviations:
 - The Python ramp maths lives in timeline_render.py.
 Not tested: cancellation mid-reverse, and ramps beyond the 400-segment cap.
 Parent: re-ran E2E after the writer's last cosmetic edit (109/109) and Node (210). The ramp screenshot shows the Héroe curve, but the ramped clip shows no thumbnails in the timeline — handed to the verifier.
+L6 (2026-12-15) — Independent verifier (items 2 and 4). No BLOCKER.
+- Security: every route is behind the origin guard; bad numbers, enums and bools are rejected with 400/404; every value in a filter string is validated.
+- Concurrency: cancelling at several points leaves no assets, files or processes behind; same-asset jobs are serialised by the job lock.
+- Differential: `build_command` on 8 representative projects is byte-identical between b96e5e3 and HEAD.
+- Ramped and reversed clips do keep their thumbnails; the blank strip in the screenshot was the new sprite still loading.
+- Verdicts: S3, S7 and S8 PASS. S1, S2, S4, S5 and S6 PARTIAL: tests pass, but the verifier did not run its own real-FFmpeg spot checks or a PUT round-trip. The writers' real-FFmpeg checks are recorded in L3–L5.
+- SHOULD-FIX fixed: deleting a "processed" asset left its file in IMPORTS. `_remove_owned_media` now covers 'processed' (pytest RED → GREEN). Also added a startup sweep of TEMP/derive left by a killed job (`derive.cleanup_work`; RED → GREEN).
+- Notes left as they are:
+  - Sprite positions use the average speed on ramped clips.
+  - Reversing a ramped clip keeps the same curve.
+  - Parallel /api/encoders can run the test encode twice.
+  - A dict `quality` still fails in the job, as before the feature.
+- Totals: pytest 527, Node 210, E2E 109/109.

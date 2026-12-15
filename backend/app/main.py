@@ -749,7 +749,7 @@ def _remove_owned_media(asset):
     """Delete only files the app created: uploads/downloads in IMPORTS and proxies in PROXIES.
     A file the user imported by path is never touched, even if it is the asset's "proxy" (simple H.264 sources)."""
     owned = []
-    if asset.get("source_type") in ("upload", "youtube"):
+    if asset.get("source_type") in ("upload", "youtube", "processed"):   # processed = reverse/stabilize outputs
         owned.append((asset.get("path"), IMPORTS))
     owned.append((asset.get("proxy_path"), PROXIES))
     for value, root in owned:
@@ -1648,6 +1648,7 @@ def run(host="127.0.0.1", port=None, open_browser=False):
     # Only the instance that owns the port recovers state left by a previous run.
     recover_interrupted_jobs()
     ingest.cleanup_youtube_clip_temp()
+    derive.cleanup_work()
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
     print(f"ClipForge Studio en {url}  (cerrá esta ventana para salir)")

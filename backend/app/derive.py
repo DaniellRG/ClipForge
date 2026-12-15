@@ -139,3 +139,8 @@ def stabilize_asset(upd, a, start, end, strength):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return {"asset_id": result["asset_id"]}
+
+
+def cleanup_work():
+    """Remove job folders left by a previous run that was killed mid-job; called once at startup, before any job."""
+    shutil.rmtree(WORK, ignore_errors=True)
