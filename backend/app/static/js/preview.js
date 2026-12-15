@@ -1,4 +1,5 @@
 import { tapMedia, setTapGain, untapMedia } from './meter.js';
+import { rampOf, clipOffset, clipSpeedAt } from './speedramp.js';
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
@@ -156,8 +157,8 @@ function drawKeyer(n, c) {
 }
 
 function syncMedia(n, c, tr, t, active, ext = 0) {
-  const m = n.media, sp = clamp(c.speed || 1, .1, 8);
-  const want = c.in + clamp(t - c.start, 0, c.dur + ext) * sp;
+  const m = n.media, ramped = !!rampOf(c), sp = ramped ? clamp(clipSpeedAt(c, t - c.start), .1, 10) : clamp(c.speed || 1, .1, 8);
+  const want = c.in + clipOffset(c, clamp(t - c.start, 0, c.dur + ext));   // a ramp moves the media time along its curve
   try {
     m.preservesPitch = !(c.audio && c.audio.pitchWithSpeed === true);   // tape-style pitch follows the speed
     m.playbackRate = sp;
@@ -168,10 +169,10 @@ function syncMedia(n, c, tr, t, active, ext = 0) {
     setTapGain(tap, gain > 1 ? gain : 1);
     if (active && S.playing) {
       if (m.paused) m.play().catch(() => {});
-      if (Math.abs(m.currentTime - want) > .35) m.currentTime = want;
+      if (Math.abs(m.currentTime - want) > (ramped ? .15 : .35)) m.currentTime = want;
     } else {
       if (!m.paused) m.pause();
-      const target = active ? want : (t < c.start ? c.in : c.in + srcSpan(c) + ext * sp);
+      const target = active ? want : (t < c.start ? c.in : c.in + clipOffset(c, c.dur + ext));
       if (Math.abs(m.currentTime - target) > .04) m.currentTime = target;
     }
   } catch (e) { /* medio aún no listo */ }
@@ -215,7 +216,7 @@ function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
     let crop = c.crop;
     if (c.keys && c.fit === 'fill' && a && a.width && a.height) {
       const cw = Math.min(1, (a.height * bw / bh) / a.width);
-      const srcT = c.in + (t - c.start) * (c.speed || 1);
+      const srcT = c.in + clipOffset(c, t - c.start);
       crop = { x: clamp(keyAt(c.keys, srcT) - cw / 2, 0, 1 - cw), y: 0, w: cw, h: 1 };
     }
     const aw = a?.width || content.videoWidth || content.naturalWidth || 1;

@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, encoders, faces, ingest, media, projects, sfx, tts
+from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -437,6 +437,44 @@ def asset_frame(aid):
         dest.unlink(missing_ok=True)
         raise
     return jsonify({"asset_id": result["asset_id"]}), 201
+
+
+def _derive_source(aid, video_only):
+    """The asset a derive job (reverse, stabilize) reads, and its range from the request. Raises InvalidRequest or returns an error response."""
+    a = _media_asset(aid)
+    if not a:
+        return None, None, err("Medio no encontrado", 404)
+    if a["kind"] == "image" or (video_only and a["kind"] != "video"):
+        return None, None, err("Solo se puede estabilizar un video." if video_only else "Solo se puede invertir un video o un audio.")
+    if not Path(a["path"] or "").is_file():
+        return None, None, err("El archivo ya no existe en disco", 404)
+    b = json_object()
+    start, end = request_number(b.get("start"), "El inicio"), request_number(b.get("end"), "El final")
+    length = _source_seconds(a)
+    if start < 0 or end - start < 0.1 or end > length + 0.05:
+        return None, None, err("El tramo está fuera del medio.")
+    return a, (start, min(end, length) if length else end), None
+
+
+@app.post("/api/assets/<int:aid>/reverse")
+def asset_reverse(aid):
+    """Job: a reversed copy of the range [start, end] of a video or audio asset, as a new "processed" asset."""
+    a, rng, bad = _derive_source(aid, video_only=False)
+    if bad:
+        return bad
+    return jsonify({"job_id": start_job("reverse", lambda upd: derive.reverse_asset(upd, a, *rng))})
+
+
+@app.post("/api/assets/<int:aid>/stabilize")
+def asset_stabilize(aid):
+    """Job: a stabilized copy of the range [start, end] of a video asset (strength suave|normal|fuerte), as a new "processed" asset."""
+    a, rng, bad = _derive_source(aid, video_only=True)
+    if bad:
+        return bad
+    strength = json_object().get("strength")
+    if not isinstance(strength, str) or strength not in derive.STRENGTHS:
+        return err("El nivel de estabilización debe ser suave, normal o fuerte.")
+    return jsonify({"job_id": start_job("stabilize", lambda upd: derive.stabilize_asset(upd, a, *rng, strength))})
 
 
 AUDIO_RANGES = TEMP / "audio-ranges"

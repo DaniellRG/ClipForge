@@ -47,6 +47,130 @@ def _atempo(sp):
     return ",".join(chain)
 
 
+# ---- speed ramps (S5): the maths mirrors backend/app/static/js/speedramp.js; backend/tests/snapshots/speed_ramp_vectors.json keeps them equal ----
+RAMP_MIN, RAMP_MAX, RAMP_POINTS_MAX = 0.1, 10.0, 6
+RAMP_MAX_SEGMENTS = 400          # a very long ramp is cut into coarser pieces than 0.1 s so the filter graph stays a sane size
+_RAMP_EPS = 1e-9
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def ramp_points(raw):
+    """Valid curve points: 2-6 pairs [u, speed], u clamped to 0..1 and increasing (a repeated u keeps the first), speed clamped to 0.1-10. None when unusable."""
+    if not isinstance(raw, (list, tuple)) or not 2 <= len(raw) <= RAMP_POINTS_MAX:
+        return None
+    pts = []
+    for p in raw:
+        if not isinstance(p, (list, tuple)) or len(p) < 2 or not _is_number(p[0]) or not _is_number(p[1]):
+            return None
+        pts.append([min(1, max(0, p[0])), min(RAMP_MAX, max(RAMP_MIN, p[1]))])
+    pts.sort(key=lambda p: p[0])
+    out = []
+    for p in pts:
+        if not out or p[0] > out[-1][0] + _RAMP_EPS:
+            out.append(p)
+    return out if len(out) >= 2 else None
+
+
+def ramp_spec(c):
+    """(span, points) of a valid c["ramp"] on a video or audio clip, else None (a broken ramp is ignored and the constant speed applies)."""
+    r = c.get("ramp")
+    if c.get("type") not in ("video", "audio") or not isinstance(r, dict):
+        return None
+    points, span = ramp_points(r.get("points")), r.get("span")
+    if not points or not _is_number(span) or not 0 < span <= 1e5:
+        return None
+    return float(span), points
+
+
+def _ramp_closed(points):
+    pts = [[p[0], p[1]] for p in points]
+    if pts[0][0] > 0:
+        pts.insert(0, [0, pts[0][1]])
+    if pts[-1][0] < 1:
+        pts.append([1, pts[-1][1]])
+    return pts
+
+
+def _ramp_inverse_integral(pts, u):
+    acc = 0.0
+    for i in range(1, len(pts)):
+        (ua, sa), (ub, sb) = pts[i - 1], pts[i]
+        if u <= ua:
+            break
+        hi = min(u, ub)
+        sh = sa + (sb - sa) * (hi - ua) / (ub - ua)
+        acc += (hi - ua) / sa if abs(sb - sa) < 1e-12 else math.log(sh / sa) * (ub - ua) / (sb - sa)
+    return acc
+
+
+def ramp_duration(span, points):
+    """Timeline seconds the source range `span` takes under the curve (integral of 1/speed)."""
+    return span * _ramp_inverse_integral(_ramp_closed(points), 1)
+
+
+def ramp_source_at(t, span, points):
+    """Source seconds from the start of the range reached `t` timeline seconds into the clip."""
+    pts = _ramp_closed(points)
+    total = span * _ramp_inverse_integral(pts, 1)
+    if not t > 0:
+        return 0.0
+    if t >= total:
+        return float(span)
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if span * _ramp_inverse_integral(pts, mid) < t:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2 * span
+
+
+def ramp_speed_at(t, span, points):
+    pts = _ramp_closed(points)
+    u = ramp_source_at(t, span, points) / span if span > 0 else 0
+    if u <= pts[0][0]:
+        return pts[0][1]
+    for i in range(1, len(pts)):
+        if u <= pts[i][0]:
+            (ua, sa), (ub, sb) = pts[i - 1], pts[i]
+            return sa + (sb - sa) * (u - ua) / (ub - ua)
+    return pts[-1][1]
+
+
+def ramp_segments(span, points, max_out=0.1):
+    """Constant-speed pieces covering the range, each at most `max_out` output seconds: [{src0, src1, out0, out1, speed}]."""
+    if not span > 0:
+        return []
+    total = ramp_duration(span, points)
+    n = max(1, math.ceil(total / max_out - 1e-9))
+    out, prev_src, prev_out = [], 0.0, 0.0
+    for i in range(1, n + 1):
+        o = total if i == n else total * i / n
+        src = float(span) if i == n else ramp_source_at(o, span, points)
+        out.append({"src0": prev_src, "src1": src, "out0": prev_out, "out1": o, "speed": (src - prev_src) / (o - prev_out)})
+        prev_src, prev_out = src, o
+    return out
+
+
+def ramp_export_max_out(total):
+    """Longest output piece for the export: 0.1 s, or coarser when the ramp would need more than RAMP_MAX_SEGMENTS pieces."""
+    return max(0.1, total / RAMP_MAX_SEGMENTS)
+
+
+def _ramp_setpts(segs):
+    """setpts filter that maps source time to output time through the segments: one flat sum, out(T) = T/s0 + sum(max(0, T-a_i) * (1/s_i - 1/s_(i-1)))."""
+    terms = [f"ld(0)/{segs[0]['speed']:.9f}"]
+    for prev, seg in zip(segs, segs[1:]):
+        k = 1 / seg["speed"] - 1 / prev["speed"]
+        if abs(k) > 1e-9:
+            terms.append(f"max(0,ld(0)-{seg['src0']:.6f})*{k:.9f}")
+    return "setpts='st(0,(PTS-STARTPTS)*TB);(" + "+".join(terms) + ")/TB'"
+
+
 def _volume_expr(keys, dur):
     points = []
     for key in keys or []:
@@ -501,13 +625,20 @@ def build_command(proj, assets, W, H, fps):
                 raise ValueError(f"El archivo de “{a.get('name') or 'un medio'}” no está disponible. Relocalizalo o quitá ese clip antes de exportar.")
             speed = float(c.get("speed") or 1)
             speed = min(8.0, max(0.1, speed))
+            ramp = ramp_spec(c)
+            ramp_segs = None
+            if ramp:                         # the curve replaces the constant speed: the source range is the ramp's span
+                speed = 1.0
+                ramp_total = ramp_duration(*ramp)
+                ramp_segs = ramp_segments(ramp[0], ramp[1], ramp_export_max_out(ramp_total))
             k = n_in
             out_t = t_out.get(c.get("id")) if typ in ("video", "image") and not tr.get("hidden") else None
             extra = out_t[1] if out_t else 0.0      # the outgoing clip keeps showing while the next one transitions in
             if typ == "image":
                 inputs += ["-loop", "1", "-t", f"{dur + extra + .1:.3f}", "-i", a["path"]]
             else:
-                inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{(dur + extra) * speed + .1:.3f}", "-i", a["path"]]
+                src_len = ramp[0] + extra * ramp_segs[-1]["speed"] if ramp else (dur + extra) * speed
+                inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{src_len + .1:.3f}", "-i", a["path"]]
             n_in += 1
             # ---- video ----
             if typ in ("video", "image") and not (tr.get("hidden")):
@@ -528,7 +659,7 @@ def build_command(proj, assets, W, H, fps):
                     cx, cy = min(cx, SW - cw), min(cy, SH - chh)
                     ch.append(f"crop={cw}:{chh}:{cx}:{cy}")
                     SW, SH = cw, chh
-                ch.append("setpts=(PTS-STARTPTS)/%s" % f"{speed:.4f}")
+                ch.append(_ramp_setpts(ramp_segs) if ramp else "setpts=(PTS-STARTPTS)/%s" % f"{speed:.4f}")
                 ch.append(f"fps={fps}")
                 if fit == "fill":
                     ch += [f"scale={FW}:{FH}:force_original_aspect_ratio=increase:flags=lanczos", f"crop={FW}:{FH}"]
@@ -677,7 +808,19 @@ def build_command(proj, assets, W, H, fps):
                 if ms > 0:
                     ac.append(f"adelay={ms}|{ms}")
                 lab = f"a{len(audio_labels)}"
-                fc.append(f"[{k}:a]{','.join(ac)}[{lab}]")
+                a_in = f"{k}:a"
+                if ramp:                     # cut the audio at the segment boundaries, change each piece's speed, and join them again
+                    n_seg = len(ramp_segs)
+                    fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={n_seg}"
+                              + "".join(f"[ra{k}x{i}]" for i in range(n_seg)))
+                    for i, seg in enumerate(ramp_segs):
+                        piece = f"atrim=start={seg['src0']:.6f}:end={seg['src1']:.6f},asetpts=PTS-STARTPTS"
+                        if abs(seg["speed"] - 1) > 0.001:
+                            piece += f",aresample=48000,asetrate={48000 * seg['speed']:.1f},aresample=48000" if aopts and aopts["pitchWithSpeed"] else "," + _atempo(seg["speed"])
+                        fc.append(f"[ra{k}x{i}]{piece}[rb{k}x{i}]")
+                    fc.append("".join(f"[rb{k}x{i}]" for i in range(n_seg)) + f"concat=n={n_seg}:v=0:a=1[rc{k}]")
+                    a_in = f"rc{k}"
+                fc.append(f"[{a_in}]{','.join(ac)}[{lab}]")
                 audio_labels.append(lab)
                 audio_sources.append({"label": lab, "duck": bool(c.get("duck")),
                                       "speech": (typ == "video" and bool(a.get("has_audio"))) or (typ == "audio" and not c.get("duck"))})

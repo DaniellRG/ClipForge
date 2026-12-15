@@ -1,8 +1,10 @@
-import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, fps } from './store.js';
+import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, saveSettings, fps } from './store.js';
 import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
-import { $, h, icon, hydrate, toast, labelFor } from './util.js';
+import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace } from './actions.js';
+import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
+import { PRESET_IDS, PRESET_LABELS, makeRamp, rampOf, timelineDuration, curvePath, speedToY, yToSpeed, addPoint, movePoint, removePoint } from './speedramp.js';
+import { derivedKind } from './clipops.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 import { seek } from './preview.js';
@@ -284,11 +286,95 @@ function tabVideo(c) {
     h('button', { class: 'btn sm mt', onClick: () => change(() => { Object.assign(c, { x: .5, y: .5, scale: 1, rot: 0, opacity: 1, kf: null, crop: null, keys: null, frame: null, sx: 1, sy: 1, fadeIn: 0, fadeOut: 0 }); }) }, 'Restablecer transformación'));
   return box;
 }
+// ---------- velocidad: constante, rampa, al revés y estabilizar ----------
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+// A change of duration moves the keys that live on the clip's own timeline with it, as the speed slider does.
+const rescaleKeys = (k, oldDur) => {
+  if (!(oldDur > 0) || k.dur === oldDur) return;
+  const f = k.dur / oldDur;
+  if (k.volKeys) k.volKeys = k.volKeys.map(([t, level]) => [t * f, level]);
+  if (k.kf) k.kf = scaleKfTime(k.kf, f);
+};
+function setRamp(c, preset) {
+  change(() => {
+    const oldDur = c.dur, cur = rampOf(c), span = cur ? cur.span : srcSpan(c);
+    if (preset === 'none') { delete c.ramp; c.dur = Math.max(.1, span / (c.speed || 1)); }
+    else { c.ramp = makeRamp(preset, span, preset === 'custom' && cur ? cur.points : undefined); c.dur = Math.max(.1, timelineDuration(span, c.ramp.points)); }
+    rescaleKeys(c, oldDur);
+  });
+}
+// Curve of the clip's ramp: speed (log scale, 0.1x to 10x) over the source range. Presets are drawn; Personalizada has draggable points.
+function rampCurve(c) {
+  const W = 240, H = 110, editable = rampOf(c).preset === 'custom';
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'ramp-curve', role: 'img', 'aria-label': 'Curva de velocidad del clip' });
+  const info = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const setPoints = pts => apply(k => { const r = rampOf(k), od = k.dur; k.ramp = { preset: 'custom', points: pts, span: r.span }; k.dur = Math.max(.1, timelineDuration(r.span, pts)); rescaleKeys(k, od); });
+  const readout = () => { const r = rampOf(c); info.textContent = `Dura ${c.dur.toFixed(2)} s para ${r.span.toFixed(2)} s del medio.` + (editable ? ' Tocá la curva para agregar un punto (hasta 6); doble toque en un punto lo quita.' : ''); };
+  const at = ev => { const b = svg.getBoundingClientRect(); return [clamp((ev.clientX - b.left) / b.width, 0, 1), yToSpeed(clamp((ev.clientY - b.top) / b.height, 0, 1) * H, H)]; };
+  const paint = () => {
+    const pts = rampOf(c).points;
+    svg.replaceChildren();
+    for (const s of [.1, .5, 1, 2, 10]) {
+      const y = speedToY(s, H);
+      svg.append(svgEl('line', { x1: 0, x2: W, y1: y, y2: y, class: s === 1 ? 'ramp-one' : 'ramp-grid' }));
+      const t = svgEl('text', { x: 3, y: Math.max(10, y - 2), class: 'ramp-label' }); t.textContent = s + '×'; svg.append(t);
+    }
+    svg.append(svgEl('path', { d: curvePath(pts, W, H), class: 'ramp-path', fill: 'none' }));
+    if (!editable) return;
+    pts.forEach(([u, s], i) => {
+      const dot = svgEl('circle', { cx: u * W, cy: speedToY(s, H), r: 6, class: 'ramp-dot', tabindex: 0, role: 'slider', 'aria-label': `Punto ${i + 1}: ${s.toFixed(2)}×`, 'aria-valuenow': s.toFixed(2) });
+      const edge = i === 0 || i === pts.length - 1;
+      dot.addEventListener('pointerdown', e => {
+        e.preventDefault(); e.stopPropagation();
+        const move = ev => { const [nu, ns] = at(ev); setPoints(movePoint(rampOf(c).points, i, nu, ns)); paint(); readout(); };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      });
+      dot.addEventListener('dblclick', e => { e.stopPropagation(); if (!edge) { setPoints(removePoint(rampOf(c).points, i)); paint(); readout(); } });
+      dot.addEventListener('keydown', e => {
+        const step = e.key === 'ArrowUp' ? 1.1 : e.key === 'ArrowDown' ? 1 / 1.1 : 1, dx = e.key === 'ArrowRight' ? .02 : e.key === 'ArrowLeft' ? -.02 : 0;
+        if (e.key === 'Delete' && !edge) { e.preventDefault(); setPoints(removePoint(rampOf(c).points, i)); paint(); readout(); return; }
+        if (step === 1 && !dx) return;
+        e.preventDefault(); setPoints(movePoint(rampOf(c).points, i, u + dx, s * step)); paint(); readout();
+        const next = svg.querySelectorAll('.ramp-dot')[i]; if (next) next.focus();
+      });
+      svg.append(dot);
+    });
+  };
+  if (editable) svg.addEventListener('pointerdown', e => {
+    if (e.target.classList && e.target.classList.contains('ramp-dot')) return;
+    const [u, s] = at(e), pts = rampOf(c).points;
+    if (pts.length >= 6) return toast('La curva admite hasta 6 puntos.');
+    setPoints(addPoint(pts, u, s)); paint(); readout();
+  });
+  paint(); readout();
+  return h('div', { class: 'ramp-box' }, svg, info);
+}
+function derivedRows(c) {
+  const lock = (S.assets && (assetById(c.asset) || {}).missing) ? 'El archivo del medio ya no existe.' : null;
+  const reversed = derivedKind(c) === 'reverse', stabilized = derivedKind(c) === 'stabilize';
+  const rows = [h('div', { class: 'sec' }, h('h4', {}, 'Dirección')),
+    h('button', { class: 'btn sm', disabled: lock, title: lock, onClick: () => reverseClip(c) }, reversed ? 'Volver al sentido original' : 'Reproducir al revés'),
+    h('p', { class: 'hint mt' }, 'Crea una copia invertida del tramo que usa el clip (también el audio) y el clip pasa a usarla. Se puede deshacer.')];
+  if (c.type === 'video') rows.push(h('div', { class: 'sec' }, h('h4', {}, 'Estabilizar')),
+    select('Nivel', STABILIZE_LEVELS, () => S.settings.stabilize || 'normal', v => { S.settings.stabilize = v; saveSettings(); }),
+    h('button', { class: 'btn sm', disabled: lock, title: lock, onClick: () => stabilizeClip(c, S.settings.stabilize || 'normal') }, stabilized ? 'Quitar estabilización' : 'Estabilizar'),
+    h('p', { class: 'hint mt' }, 'Crea una copia más firme del tramo del clip con menos temblor de cámara y el clip pasa a usarla. Puede tardar un rato; se puede cancelar.'));
+  return rows;
+}
 function tabSpeed(c) {
+  const ramp = rampOf(c);
   const set = v => apply(k => { const oldDur = k.dur, span = srcSpan(k); k.speed = v; k.dur = Math.max(.1, span / v); if (k.volKeys && oldDur > 0) k.volKeys = k.volKeys.map(([t, level]) => [t * k.dur / oldDur, level]); if (k.kf && oldDur > 0) k.kf = scaleKfTime(k.kf, k.dur / oldDur); });
-  const box = h('div', {}, slider('Velocidad', .25, 4, .05, () => c.speed || 1, set, v => v.toFixed(2) + '×'),
+  const box = h('div', {});
+  if (c.type === 'video') box.append(h('div', { class: 'sec' }, h('h4', {}, 'Rampa de velocidad')),
+    select('Rampa de velocidad', [['none', PRESET_LABELS.none], ...PRESET_IDS.map(k => [k, PRESET_LABELS[k]]), ['custom', PRESET_LABELS.custom]], () => ramp ? ramp.preset : 'none', v => setRamp(c, v)));
+  if (ramp && c.type === 'video') box.append(rampCurve(c), h('p', { class: 'hint' }, 'La rampa reemplaza la velocidad constante. La duración del clip sigue la curva y el audio la acompaña.'));
+  else if (ramp) box.append(h('p', { class: 'hint' }, 'Este clip sigue una rampa de velocidad. Se edita en el clip de video.'));
+  else box.append(h('div', { class: 'sec' }, h('h4', {}, 'Velocidad constante')), slider('Velocidad', .25, 4, .05, () => c.speed || 1, set, v => v.toFixed(2) + '×'),
     h('div', { class: 'seg' }, [.5, .75, 1, 1.25, 1.5, 2, 3].map(v => h('button', { class: 'chip' + ((c.speed || 1) === v ? ' on' : ''), onClick: () => { change(() => { const span = srcSpan(c), oldDur = c.dur; c.speed = v; c.dur = Math.max(.1, span / v); if (c.kf && oldDur > 0) c.kf = scaleKfTime(c.kf, c.dur / oldDur); }); } }, v + '×'))),
     h('p', { class: 'hint mt' }, 'La duración del clip se ajusta sola. El audio también cambia de velocidad.'));
+  box.append(...derivedRows(c));
   return box;
 }
 function tabLook(c) {

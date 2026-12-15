@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { uid, clone, toast, confirmBox } from './util.js';
 import { volumeAt, motionWindow } from './clipops.js';
+import { rampOf, sliceRamp, clipOffset, clipSpan, timeAtSource } from './speedramp.js';
 import { projectAssetIds, addMedia, keepMedia, newAssetIds } from './projectmedia.js';
 import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameProjectData } from './drafts.js';
 
@@ -35,7 +36,7 @@ export const assetById = id => S.assets.find(a => a.id === id);
 export const kindOf = c => ({ video: 'video', image: 'video', shape: 'video', audio: 'audio', text: 'text', caption: 'text' })[c.type];
 export const isMedia = c => c.type === 'video' || c.type === 'audio';
 export const endOf = c => c.start + c.dur;
-export const srcSpan = c => c.dur * (c.speed || 1);
+export const srcSpan = clipSpan;
 export const duration = () => S.p ? Math.max(0, ...S.p.clips.map(endOf)) : 0;
 export const selClip = () => S.sel ? clipById(S.sel) : null;
 export const mainVideoTrack = () => [...S.p.tracks].reverse().find(t => t.kind === 'video');
@@ -235,7 +236,9 @@ export function splitClip(id, t, quiet = false) {
   const op = p => {
     const d = t - c.start, r = clone(c);
     r.id = uid(); r.start = t; r.dur = c.dur - d;
-    if (isMedia(c) || c.type === 'image') r.in = c.in + d * (c.speed || 1);
+    const ramp = rampOf(c), left = ramp && sliceRamp(ramp, 0, d), right = ramp && sliceRamp(ramp, d, Infinity);
+    if (isMedia(c) || c.type === 'image') r.in = right ? c.in + right.srcStart : c.in + clipOffset(c, d);
+    if (left && right) { c.ramp = left.ramp; r.ramp = right.ramp; }
     if (c.volKeys && c.volKeys.length) {
       const keys = c.volKeys.map(k => [...k]).sort((a, b) => a[0] - b[0]);
       const value = volumeAt(keys, d, c.vol ?? 1);
@@ -280,12 +283,14 @@ export function cutRange(a, b, opts = {}) {
       if (c.type === 'caption' && s >= a && e <= b) continue;
       const left = s < a - .03, right = e > b + .03;
       if (!left && !right) continue;
-      if (left) { const L = clone(c); L.dur = a - s; L.fadeOut = 0; sliceVolumeKeys(L, 0, L.dur); if (c.kf || c.anim) Object.assign(L, motionWindow(c, 0, a - s, { cutEnd: true })); out.push(L); }
+      const ramp = rampOf(c), rampL = ramp && sliceRamp(ramp, 0, a - s), rampR = ramp && sliceRamp(ramp, b - s, Infinity);
+      if (left) { const L = clone(c); L.dur = a - s; L.fadeOut = 0; if (ramp && rampL) L.ramp = rampL.ramp; sliceVolumeKeys(L, 0, L.dur); if (c.kf || c.anim) Object.assign(L, motionWindow(c, 0, a - s, { cutEnd: true })); out.push(L); }
       if (right) {
         const R = left ? clone(c) : c;
         if (left) R.id = uid();
         R.start = a; R.dur = e - b; R.fadeIn = 0;
-        if (isMedia(c) || c.type === 'image') R.in = c.in + (b - s) * (c.speed || 1);
+        if (isMedia(c) || c.type === 'image') R.in = rampR ? c.in + rampR.srcStart : c.in + clipOffset(c, b - s);
+        if (ramp && rampR) R.ramp = rampR.ramp;
         if (c.type === 'caption') trimCaption(R, b - s);
         sliceVolumeKeys(R, b - s, e - s);
         if (c.kf || c.anim) Object.assign(R, motionWindow(c, b - s, e - s, { cutStart: left || b - s > .03, cutEnd: false }));
@@ -298,7 +303,7 @@ export function cutRange(a, b, opts = {}) {
 }
 // tiempo de línea de tiempo donde aparece el instante `src` (s) de un medio
 export function srcToTimeline(assetId, src) {
-  for (const c of S.p.clips) if (c.asset === assetId && isMedia(c) && src >= c.in - 1e-3 && src <= c.in + srcSpan(c)) return c.start + (src - c.in) / (c.speed || 1);
+  for (const c of S.p.clips) if (c.asset === assetId && isMedia(c) && src >= c.in - 1e-3 && src <= c.in + srcSpan(c)) { const r = rampOf(c); return c.start + (r ? timeAtSource(src - c.in, r.span, r.points) : (src - c.in) / (c.speed || 1)); }
   return null;
 }
 export function videoClipsOfAsset(assetId) { return S.p.clips.filter(c => c.asset === assetId && c.type === 'video'); }

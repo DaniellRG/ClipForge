@@ -55,7 +55,7 @@ General rules for every S#:
 ## Tasks
 - T1 — S4, S6, S8 — delegated writer W1 (trigger: long-session context backstop; units run sequentially because they share timeline_render.py, preview.js and inspector.js) — done. RED 15 fail (flip/blend) and 10 fail (export wiring) → GREEN. Real FFmpeg check: flip mirrored, screen blend in gbrp. Risk: none (see L3).
 - T2 — S1, S2 — delegated writer W2 — done. Node RED (modules missing) → 20 pass; Python 13 fail → 37 pass; ASS text 6 fail → 16 pass; shared vectors checked in Node and Python. Real FFmpeg: centroid .2→.8, fade-in darker first frame. Risk: none (split/trim of clips without `kf` unchanged; snapshots byte-identical).
-- T3 — S3, S5, S7 — delegated writer W3 — pending (after T2)
+- T3 — S3, S5, S7 — delegated writer W3 — done, pending the independent verifier. Node RED (module missing) → 23 pass; mediapanel 1 fail → 12 pass; Python ramp 16 fail → 18 pass; test_derive has no observed RED. Real FFmpeg: reverse across chunks, stabilize motion 42.9→20.1 (vidstab) / 23.0 (deshake), Bala duration within one frame. Risk: item 2 (new routes passing subprocess args) and item 4 (jobs, temp dirs, cancellation).
 
 ## Log
 L1 (2026-12-15) — The parent compared Concat's README feature list with the editor and proposed 8 light features: "Animación por puntos clave de posición, escala, rotación y opacidad", "Animaciones de entrada, salida y bucle para clips", "Reproducir al revés", "Voltear horizontal y vertical", "Rampas de velocidad", "Modos de fusión", "Estabilizar un video tembloroso", "Exportar en HEVC o AV1, más livianos, y en 4K a 60 fps". User: "dale, agrega las 8 funciones livianas".
@@ -78,3 +78,14 @@ L4 (2026-12-15) — W2 delivery. Opacity is exported by stepping `colorchannelmi
 - Clips with keys can't be joined.
 - One "Suavizado" select sets every key under the playhead.
 Parent review: inspector screenshot OK (diamonds, prev/next, Suavizado, timeline diamonds). Totals: pytest 466, Node 186, E2E 98/98.
+L5 (2026-12-15) — W3 delivery. Deviations:
+- `c.ramp` stores `span` too, and the maths uses a closed form plus bisection.
+- Video export uses one `setpts` time map; audio is real segments.
+- The segment cap is relaxed to total/400 for long ramps.
+- Trimming turns a preset ramp into custom points.
+- `derivedFrom` carries `span` and `prev`.
+- Reverse works on audio too.
+- The reverse chunk length shrinks for big frames.
+- The Python ramp maths lives in timeline_render.py.
+Not tested: cancellation mid-reverse, and ramps beyond the 400-segment cap.
+Parent: re-ran E2E after the writer's last cosmetic edit (109/109) and Node (210). The ramp screenshot shows the Héroe curve, but the ramped clip shows no thumbnails in the timeline — handed to the verifier.

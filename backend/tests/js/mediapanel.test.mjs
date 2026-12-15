@@ -86,3 +86,9 @@ test('peakBars downsamples to n bars taking the max of each group, scaled 0..1',
   assert.deepEqual(peakBars(null, 8), []);
   assert.deepEqual(peakBars([150, -4], 2), [1, 0]); // clamped
 });
+
+test('category: reversed and stabilized copies (processed) are Generados, whatever their kind', () => {
+  assert.equal(categoryOf({ id: 9, kind: 'video', source_type: 'processed' }), 'generated');
+  assert.equal(categoryOf({ id: 10, kind: 'audio', source_type: 'processed' }), 'generated');
+  assert.deepEqual(countByCategory([{ id: 9, kind: 'video', source_type: 'processed' }, { id: 1, kind: 'video', source_type: 'upload' }]), { all: 2, video: 1, audio: 0, image: 0, generated: 1 });
+});

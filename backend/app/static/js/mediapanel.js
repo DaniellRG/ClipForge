@@ -7,7 +7,7 @@ const CATEGORIES = FILTERS.map(f => f[0]).filter(k => k !== 'all');
 
 // Generated media (voice-over, sound effects) live in their own category, so the categories add up to Todos.
 export function categoryOf(a) {
-  if (a.source_type === 'tts' || a.source_type === 'sfx') return 'generated';
+  if (a.source_type === 'tts' || a.source_type === 'sfx' || a.source_type === 'processed') return 'generated';
   return a.kind === 'audio' || a.kind === 'image' ? a.kind : 'video';
 }
 export function countByCategory(assets) {

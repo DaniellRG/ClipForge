@@ -836,6 +836,87 @@ def main():
             kf_reset = page.evaluate(STORE + "[m.S.undo.length, m.S.p.clips.some(c => c.kf || c.anim)])")
             step("undoing the keyframe and animation steps restores the project", kf_reset == [kf_before, False], f"{kf_reset}")
 
+            # --- speed ramps, reverse and stabilize (pro editing S5, S3, S7) ---
+            pe_before = page.evaluate(STORE + "m.S.undo.length)")
+            pe_id = page.evaluate("""import('/js/store.js').then(m => { const c = m.S.p.clips.filter(c => c.type === 'video').sort((a, b) => b.dur - a.dur)[0];
+                if (!c) return null; m.select(c.id); m.change(() => { c.dur = 3; c.speed = 1; }); return c.id; })""")
+            pe_state = lambda: page.evaluate("import('/js/store.js').then(m => { const c = m.clipById('%s'); return { asset: c.asset, in: c.in, start: c.start, dur: c.dur, speed: c.speed || 1, ramp: c.ramp || null, from: c.derivedFrom || null, undo: m.S.undo.length }; })" % pe_id)
+            pe_seek = lambda dt: page.evaluate("import('/js/preview.js').then(p => import('/js/store.js').then(m => { const c = m.clipById('%s'); p.seek(c.start + %s); }))" % (pe_id, dt))
+            pe_derived = []
+            page.locator("#inspector .tabs button", has_text="Velocidad").click()
+            pr0 = pe_state()
+            ramp_select = lambda label: page.locator("#inspector .f", has_text="Rampa de velocidad").locator("select").select_option(label=label)
+            ramp_select("Personalizada")
+            pr1 = pe_state()
+            svg = page.locator("#inspector .ramp-curve")
+            box = svg.bounding_box()
+            page.mouse.click(box["x"] + box["width"] * .5, box["y"] + box["height"] * .25)
+            pr2 = pe_state()
+            step("Personalizada starts flat and a click on the curve adds a point that speeds the clip up (dur follows the integral, one undo step each)",
+                 pr1["ramp"] and pr1["ramp"]["preset"] == "custom" and abs(pr1["dur"] - pr0["dur"]) < .01 and pr1["undo"] == pr0["undo"] + 1
+                 and len(pr2["ramp"]["points"]) == 3 and pr2["dur"] < pr0["dur"] - .1 and pr2["undo"] == pr1["undo"] + 1, f"{pr0} -> {pr1} -> {pr2}")
+            dot = page.locator("#inspector .ramp-dot").nth(1).bounding_box()
+            page.mouse.move(dot["x"] + dot["width"] / 2, dot["y"] + dot["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(dot["x"] + dot["width"] / 2, box["y"] + box["height"] * .85, steps=6)
+            page.mouse.up()
+            pr3 = pe_state()
+            step("dragging the point down slows the clip (dur grows) in one undo step", pr3["dur"] > pr2["dur"] + .1 and pr3["undo"] == pr2["undo"] + 1, f"{pr2['dur']} -> {pr3['dur']}, undo {pr2['undo']}→{pr3['undo']}")
+            ramp_select("Héroe")
+            pr4 = pe_state()
+            expect_dur = page.evaluate("import('/js/speedramp.js').then(r => r.timelineDuration(%s, r.PRESETS.hero))" % pr4["ramp"]["span"])
+            curve_ok = page.locator("#inspector .ramp-curve path.ramp-path").count() == 1 and page.locator("#inspector .ramp-dot").count() == 0
+            pe_seek(0.5)
+            wait_for(lambda: page.evaluate("[...document.querySelectorAll('#stage video')].some(v => v.playbackRate > 0)"), 5)
+            shot(page, "inspector-speed-ramp")
+            step("choosing Héroe sets c.ramp.preset=hero, sets dur to the curve's integral, draws the curve (no draggable points) in one undo step",
+                 pr4["ramp"]["preset"] == "hero" and abs(pr4["dur"] - expect_dur) < .02 and abs(pr4["ramp"]["span"] - pr0["dur"]) < .01 and curve_ok and pr4["undo"] == pr3["undo"] + 1,
+                 f"{pr4}, expected dur {expect_dur}, curve={curve_ok}")
+            ramp_select("Ninguna")
+            pr5 = pe_state()
+            step("Ninguna removes the ramp and returns to the constant-speed duration", pr5["ramp"] is None and abs(pr5["dur"] - pr0["dur"]) < .01, f"{pr5}")
+            # reverse: one job, one undo step, then back
+            page.locator("#inspector button", has_text="Reproducir al revés").click()
+            rv = wait_for(lambda: (lambda s: s if s["asset"] != pr5["asset"] else None)(pe_state()), 180)
+            rv_asset = next((a for a in api("/api/assets")[1] if a["id"] == rv["asset"]), None) if rv else None
+            if rv_asset:
+                pe_derived.append(rv_asset["id"])
+            step("Reproducir al revés creates a processed asset and repoints the clip in one undo step, keeping start, dur and speed",
+                 rv and rv_asset and rv_asset["source_type"] == "processed" and rv_asset["name"].endswith("(al revés)") and rv["in"] == 0 and rv["from"]["kind"] == "reverse"
+                 and rv["from"]["asset"] == pr5["asset"] and rv["start"] == pr5["start"] and rv["dur"] == pr5["dur"] and rv["speed"] == pr5["speed"] and rv["undo"] == pr5["undo"] + 1, f"{rv}, {rv_asset}")
+            reversed_shown = wait_for(lambda: page.locator("#inspector button", has_text="Volver al sentido original").count() == 1, 5)
+            generated = page.evaluate("import('/js/mediapanel.js').then(m => m.categoryOf(%s))" % json.dumps(rv_asset))
+            step("the inspector offers to go back and the copy is listed under Generados", reversed_shown and generated == "generated", f"button={reversed_shown}, category={generated}")
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            rv_undo = pe_state()
+            step("one undo restores the original media and range", rv_undo["asset"] == pr5["asset"] and rv_undo["in"] == pr5["in"] and rv_undo["from"] is None and rv_undo["undo"] == pr5["undo"], f"{rv_undo}")
+            page.evaluate("import('/js/store.js').then(m => m.redo())")
+            page.locator("#inspector button", has_text="Volver al sentido original").click()
+            rv_back = pe_state()
+            step("reversing a reversed clip restores the original instead of reversing twice (one undo step)",
+                 rv_back["asset"] == pr5["asset"] and abs(rv_back["in"] - pr5["in"]) < .01 and rv_back["from"] is None and rv_back["undo"] == rv["undo"] + 1, f"{rv_back}")
+            # stabilize a short range
+            page.locator("#inspector .f", has_text="Nivel").locator("select").select_option(label="Suave")
+            page.locator("#inspector button", has_text="Estabilizar").click()
+            progress_seen = wait_for(lambda: page.locator(".toast .prog").count() > 0, 10)
+            st = wait_for(lambda: (lambda s: s if s["asset"] != pr5["asset"] else None)(pe_state()), 240)
+            st_asset = next((a for a in api("/api/assets")[1] if a["id"] == st["asset"]), None) if st else None
+            if st_asset:
+                pe_derived.append(st_asset["id"])
+            shot(page, "inspector-stabilize")
+            step("Estabilizar runs as a job (progress card shown) and repoints the clip to a processed copy in one undo step",
+                 progress_seen and st and st_asset and st_asset["source_type"] == "processed" and st_asset["name"].endswith("(estabilizado)") and st["from"]["kind"] == "stabilize"
+                 and st["in"] == 0 and st["dur"] == rv_back["dur"] and st["start"] == rv_back["start"] and st["undo"] == rv_back["undo"] + 1, f"{st}, {st_asset}, progress={progress_seen}")
+            page.locator("#inspector button", has_text="Quitar estabilización").click()
+            st_off = pe_state()
+            step("Quitar estabilización goes back to the original media in one undo step", st_off["asset"] == pr5["asset"] and st_off["from"] is None and st_off["undo"] == st["undo"] + 1, f"{st_off}")
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; m.select(null); m.saveNow && m.saveNow(); })""" % pe_before)
+            time.sleep(1.5)
+            pe_clean = page.evaluate(STORE + "[m.S.undo.length, m.S.p.clips.some(c => c.ramp || c.derivedFrom)])")
+            gone = [api(f"/api/assets/{aid}", "DELETE")[0] for aid in pe_derived]
+            step("the ramp, reverse and stabilize steps leave the project as it was and their copies are removed from the library",
+                 pe_clean == [pe_before, False] and gone == [200] * len(pe_derived), f"{pe_clean}, delete={gone}")
+
             page.evaluate("import('/js/dialogs.js').then(m => m.openExport())")
             fx_dlg = page.locator(".modal", has_text="Exportar video")
             fx_codec = fx_dlg.get_by_label("Códec")

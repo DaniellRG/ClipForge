@@ -4,6 +4,7 @@ import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } f
 import { seek, toggle } from './preview.js';
 import { openClipMenu, openLaneMenu } from './ctxmenu.js';
 import { PROPS, sliceKf } from './keyframes.js';
+import { rampOf, sliceRamp } from './speedramp.js';
 import { beatsFor, beatSnapTargets, clipBeatTimes, loadBeats, thinMarks } from './beats.js';
 
 const HEAD = 176;
@@ -104,7 +105,7 @@ function clipLabel(c) {
   if (c.type === 'text') return (c.text && c.text.content || 'Texto').split('\n')[0];
   if (c.type === 'caption') return c.caption.words.map(w => w[0]).join(' ');
   if (c.type === 'shape') return 'Forma';
-  return (a ? a.name : 'Medio') + (c.speed && c.speed !== 1 ? `  ${c.speed}x` : '');
+  return (a ? a.name : 'Medio') + (c.ramp && rampOf(c) ? '  rampa' : c.speed && c.speed !== 1 ? `  ${c.speed}x` : '');
 }
 export function renderTimeline() {
   if (!S.p) return;
@@ -208,7 +209,7 @@ function updateClipSprite(el, c, range = timelineWindow()) {
     sprite.style.backgroundImage = 'none'; sprite.style.left = '0'; sprite.style.right = 'auto'; sprite.style.width = '0';
     return;
   }
-  const speed = c.speed || 1, sourceChunk = Math.max(.5, (range.end - range.start) * 1.25 * speed);
+  const speed = rampOf(c) ? srcSpan(c) / c.dur : c.speed || 1, sourceChunk = Math.max(.5, (range.end - range.start) * 1.25 * speed);
   const sourceAtView = c.in + (visibleStart - c.start) * speed;
   const sourceStart = Math.max(c.in, Math.floor(sourceAtView / sourceChunk) * sourceChunk);
   const sourceEnd = Math.min(c.in + srcSpan(c), sourceStart + sourceChunk);
@@ -326,10 +327,10 @@ function startDrag(e, id, mode) {
   const volumeArea = mode === 'volume' || mode === 'volume-point' ? e.target.closest('.wave-area') : null;
   const volumeRect = volumeArea && volumeArea.getBoundingClientRect();
   const volumeKeyIndex = mode === 'volume-point' ? Number(e.target.closest('.vol-point').dataset.keyIndex) : -1;
-  const o = { start: c0.start, dur: c0.dur, in: c0.in, track: c0.track, vol: c0.vol ?? 1, volKeys: c0.volKeys ? c0.volKeys.map(k => [...k]) : null, kf: c0.kf ? JSON.parse(JSON.stringify(c0.kf)) : null };
+  const o = { start: c0.start, dur: c0.dur, in: c0.in, ramp: rampOf(c0), track: c0.track, vol: c0.vol ?? 1, volKeys: c0.volKeys ? c0.volKeys.map(k => [...k]) : null, kf: c0.kf ? JSON.parse(JSON.stringify(c0.kf)) : null };
   const x0 = e.clientX, y0 = e.clientY, thr = 8 / S.pps, tg = snapTargets(id), sp = c0.speed || 1;
   const a = assetById(c0.asset);
-  const maxDur = (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
+  const maxDur = o.ramp ? o.dur : (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
   let moved = false;
   const snap = v => { if (!S.snap) return [v, false]; let best = null; for (const t of tg) if (Math.abs(t - v) < thr && (best == null || Math.abs(t - v) < Math.abs(best - v))) best = t; return best == null ? [v, false] : [best, true]; };
   const move = ev => {
@@ -345,15 +346,17 @@ function startDrag(e, id, mode) {
       const lane = document.elementsFromPoint(ev.clientX, ev.clientY).find(n => n.classList && n.classList.contains('lane'));
       if (lane) { const t = trackById(lane.dataset.track); if (t && !t.locked && t.kind === kindOf(c)) c.track = t.id; }
     } else if (mode === 'trimL') {
-      let d = clamp(dx, Math.max(-o.start, isMedia(c) ? -o.in / sp : -Infinity), o.dur - .1);
+      let d = clamp(dx, o.ramp ? 0 : Math.max(-o.start, isMedia(c) ? -o.in / sp : -Infinity), o.dur - .1);   // a ramped clip only shrinks: its curve cannot grow
       const [s1, h1] = snap(o.start + d); if (h1) { d = s1 - o.start; lineAt = s1; }
       c.start = o.start + d; c.dur = o.dur - d; if (isMedia(c) || c.type === 'image') c.in = o.in + d * sp;
+      if (o.ramp) { const w = sliceRamp(o.ramp, d, Infinity); if (w) { c.in = o.in + w.srcStart; c.ramp = w.ramp; } }
       if (o.volKeys && o.volKeys.length) c.volKeys = [[0, volumeAt(o.volKeys, d, o.vol)], ...o.volKeys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
       if (o.kf) c.kf = sliceKf(o.kf, d, o.dur);
     } else if (mode === 'trimR') {
       let nd = clamp(o.dur + dx, .1, maxDur);
       const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= maxDur) { nd = s1 - o.start; lineAt = s1; }
       c.dur = Math.max(.1, nd);
+      if (o.ramp) { const w = sliceRamp(o.ramp, 0, c.dur); if (w) c.ramp = w.ramp; }
       if (o.volKeys && o.volKeys.length) c.volKeys = [...o.volKeys.filter(k => k[0] < c.dur), [c.dur, volumeAt(o.volKeys, c.dur, o.vol)]];
       if (o.kf) c.kf = sliceKf(o.kf, 0, c.dur);
     } else if (mode === 'volume' || mode === 'volume-point') {

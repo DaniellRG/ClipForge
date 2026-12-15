@@ -79,7 +79,7 @@ const flipCommand = (key, label) => ({
   run: c => change(p => { const k = p.clips.find(x => x.id === c.id); if (k) { if (k[key] === true) delete k[key]; else k[key] = true; } }),
 });
 const LOCAL_COMMANDS = { flipH: flipCommand('flipH', 'Voltear horizontal'), flipV: flipCommand('flipV', 'Voltear vertical') };
-const SECTIONS = [['copy', 'duplicate', 'paste'], ['split', 'trimLeft', 'trimRight', 'join', 'freeze'], ['fit', 'fill', 'flipH', 'flipV', 'detach', 'saveAudio', 'captions'], ['mute', 'lock', 'remove'], ['silences', 'retakes', 'pace']];
+const SECTIONS = [['copy', 'duplicate', 'paste'], ['split', 'trimLeft', 'trimRight', 'join', 'freeze'], ['fit', 'fill', 'flipH', 'flipV', 'reverse', 'stabilize', 'detach', 'saveAudio', 'captions'], ['mute', 'lock', 'remove'], ['silences', 'retakes', 'pace']];
 
 export function clipMenuItems(c) {
   const items = [];

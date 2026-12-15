@@ -1,5 +1,5 @@
 import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip, select, freeStart, kindOf, fps, removeClip, duplicateClip } from './store.js';
-import { insideClip, sourceTimeAt, trimLeft, trimRight, joinBlocker, join, pasteClip, freezePlan, detachAudioClip } from './clipops.js';
+import { insideClip, sourceTimeAt, trimLeft, trimRight, joinBlocker, join, pasteClip, freezePlan, detachAudioClip, derivePatch, restorePatch, derivedKind } from './clipops.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
 import { findRetakes, takeCuts } from './retakes.js';
@@ -582,6 +582,43 @@ export function detachAudio(clip) {
   return id;
 }
 
+// ---------- medios derivados: reproducir al revés y estabilizar ----------
+export const STABILIZE_LEVELS = [['suave', 'Suave'], ['normal', 'Normal'], ['fuerte', 'Fuerte']];
+const applyPatch = (k, patch) => { Object.assign(k, patch); if (!k.derivedFrom) delete k.derivedFrom; };
+
+// Runs the server job on the clip's source range, then points the clip at the new copy in ONE change() (one undo step).
+async function deriveClip(clip, kind, label, path, extra = {}) {
+  const a = assetById(clip.asset);
+  if (!a) return toast('No encuentro el medio de este clip.', 'err');
+  const start = clip.in || 0, end = Math.min(start + srcSpan(clip), a.duration_ms / 1000);
+  if (!(end - start >= .1)) return toast('El tramo del clip es demasiado corto.', 'err');
+  const id = clip.id, assetId = clip.asset;
+  let r;
+  try { r = await runJob(label, path, { start, end, ...extra }); } catch (e) { return; }   // runJob already told the user
+  if (!assetById(r.asset_id)) await loadAssets();
+  const c = clipById(id);
+  if (!c || c.asset !== assetId || Math.abs((c.in || 0) - start) > .01) return toast('El clip cambió mientras se procesaba. La copia quedó en la biblioteca.', 'err');
+  change(p => { const k = p.clips.find(x => x.id === id); applyPatch(k, derivePatch(k, r.asset_id, kind, start, end)); });
+  toast(kind === 'reverse' ? 'Listo: el clip se reproduce al revés.' : 'Listo: el clip está estabilizado.', 'ok');
+}
+// Points the clip back at the media its copy came from (one undo step).
+export function restoreDerived(clip) {
+  const patch = restorePatch(clip);
+  if (patch) change(p => applyPatch(p.clips.find(x => x.id === clip.id), patch));
+}
+// Reversing a reversed clip returns to the original media instead of reversing twice.
+export function reverseClip(clip) {
+  if (derivedKind(clip) === 'reverse') return restoreDerived(clip);
+  return deriveClip(clip, 'reverse', 'Invirtiendo el clip…', `/api/assets/${clip.asset}/reverse`);
+}
+export function stabilizeClip(clip, strength) {
+  if (derivedKind(clip) === 'stabilize') return restoreDerived(clip);
+  const level = STABILIZE_LEVELS.some(l => l[0] === strength) ? strength : 'normal';
+  return deriveClip(clip, 'stabilize', 'Estabilizando el clip…', `/api/assets/${clip.asset}/stabilize`, { strength: level });
+}
+const derivedWhy = (c, kinds) => !kinds.includes(c.type) ? (kinds.length === 1 ? 'Solo para clips de video.' : 'Solo para video y audio.')
+  : trackLockedWhy(c.track) || ((assetById(c.asset) || {}).missing ? 'El archivo del medio ya no existe.' : null);
+
 export const CLIP_COMMANDS = {
   copy: { label: 'Copiar', key: 'Ctrl+C', why: () => null, run: c => { clipboard = clone(c); toast('Clip copiado'); } },
   duplicate: { label: 'Duplicar', key: 'Ctrl+D', why: c => trackLockedWhy(c.track), run: c => duplicateClip(c.id) },
@@ -598,6 +635,8 @@ export const CLIP_COMMANDS = {
   freeze: { label: 'Congelar fotograma', key: 'F', why: c => c.type !== 'video' ? 'Solo para clips de video.' : trackLockedWhy(c.track) || insideWhy(c) || ((assetById(c.asset) || {}).missing ? 'El archivo del video ya no existe.' : null), run: c => freezeFrame(c) },
   fit: { label: 'Ajustar al cuadro', key: '', why: c => !['video', 'image'].includes(c.type) ? 'Solo para video e imágenes.' : trackLockedWhy(c.track) || (c.fit === 'fit' ? 'Ya está ajustado al cuadro.' : null), run: c => patchClip(c.id, { fit: 'fit' }) },
   fill: { label: 'Rellenar cuadro', key: '', why: c => !['video', 'image'].includes(c.type) ? 'Solo para video e imágenes.' : trackLockedWhy(c.track) || (c.fit !== 'fit' ? 'Ya rellena el cuadro.' : null), run: c => patchClip(c.id, { fit: 'fill' }) },
+  reverse: { label: c => derivedKind(c) === 'reverse' ? 'Volver al sentido original' : 'Reproducir al revés', key: '', why: c => derivedWhy(c, ['video', 'audio']), run: c => reverseClip(c) },
+  stabilize: { label: c => derivedKind(c) === 'stabilize' ? 'Quitar estabilización' : 'Estabilizar', key: '', why: c => derivedWhy(c, ['video']), run: c => stabilizeClip(c, S.settings.stabilize || 'normal') },
   detach: { label: 'Separar audio', key: '', why: c => c.type !== 'video' ? 'Solo para clips de video.' : !hasAudio(c) ? 'Este video no tiene audio.' : c.mute ? 'Este clip ya está sin audio.' : trackLockedWhy(c.track), run: c => detachAudio(c) },
   saveAudio: { label: 'Guardar audio como…', key: '', why: c => hasAudio(c) ? null : 'Este clip no tiene audio.', run: c => saveAudioAs(c) },
   captions: { label: 'Generar subtítulos', key: '', why: c => c.type === 'video' && hasAudio(c) ? null : 'Solo para videos con audio.', run: () => autoCaptions() },
