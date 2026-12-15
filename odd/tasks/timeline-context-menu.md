@@ -17,7 +17,7 @@ Acceptance: right-clicking a clip selects it and opens a menu at the pointer (ke
 - Silenciar (M): toggles the clip's `mute`. Bloquear pista: toggles the track's `locked`. Eliminar (Delete): existing removal.
 - Also listed for convenience: existing creator actions for video clips (Quitar silencios, Quitar tomas repetidas, Auto-ritmo…).
 ### S2 — Lane menu (empty space)
-Right-click on empty lane space: Pegar (at the clicked time), Dividir todo en el cabezal? no — keep: Pegar, Agregar texto aquí, Bloquear/desbloquear pista, Silenciar pista.
+Right-click on empty lane space: Pegar (at the clicked time), Agregar texto aquí (text tracks), Silenciar pista, Bloquear/desbloquear pista.
 ### S3 — Deferred items (need a decision)
 “Mejorar”, “Conservar solo la voz”, “Quitar la voz”: real voice/music separation needs an AI model (e.g. Demucs, a large PyTorch download) — not implemented until the user decides; not shown in the menu meanwhile.
 
