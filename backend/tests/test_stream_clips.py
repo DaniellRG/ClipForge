@@ -418,3 +418,60 @@ def test_preview_route_still_requires_a_local_origin(client, proxy):
     path = f"/api/stream-preview/{proxy['token']}/index.m3u8"
     assert client.get(path, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.get(path, headers={"Host": "evil.example.com"}).status_code == 403
+
+
+def test_low_level_http_errors_become_a_502_not_a_crash(client, monkeypatch):
+    import http.client
+    import urllib.request
+    monkeypatch.setattr(ingest, "_previews", {})
+    token = ingest.register_preview(TOKEN_SOURCE)
+    for exc in (http.client.InvalidURL("bad"), http.client.IncompleteRead(b""), http.client.BadStatusLine("x")):
+        class Opener:
+            def open(self, request, timeout=None, _exc=exc):
+                raise _exc
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *h: Opener())
+        r = client.get(f"/api/stream-preview/{token}/index.m3u8")
+        assert r.status_code == 502, type(exc)
+        assert r.get_json()["error"] == "No pude cargar la vista previa desde la plataforma."
+
+
+def test_a_host_that_trickles_bytes_is_cut_off_at_the_deadline(monkeypatch):
+    """A host sending one byte every 19 s (under the per-read timeout) must not hold the request far past the deadline."""
+    import urllib.request
+    clock = [1000.0]
+
+    class Trickle:
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):          # blocks until n bytes arrived: one byte per 19 s
+            clock[0] += 19 * n
+            return b"x" * n
+
+        def read1(self, n=-1):         # returns whatever arrived: one byte
+            clock[0] += 19
+            return b"x"
+
+    class Opener:
+        def open(self, request, timeout=None):
+            return Trickle()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *h: Opener())
+    monkeypatch.setattr(ingest.time, "time", lambda: clock[0])
+    with pytest.raises(ingest.PreviewError) as e:
+        ingest.fetch_preview_bytes("https://a.cloudfront.net/x.ts", 10_000_000)
+    assert e.value.args[0] == "La vista previa tardó demasiado en responder."
+    assert clock[0] - 1000.0 <= ingest.PREVIEW_FETCH_DEADLINE + ingest.PREVIEW_FETCH_TIMEOUT
+
+
+def test_references_with_spaces_or_control_characters_are_dropped(client, proxy):
+    proxy["responses"][CDN] = (b"#EXTM3U\n#EXTINF:10.0,\nhttps://x.cloudfront.net/a b.ts\n#EXTINF:10.0,\n"
+                               b"https://x.cloudfront.net/a\x7fb.ts\n#EXTINF:10.0,\n0.ts\n#EXT-X-ENDLIST\n")
+    body = _get(client, proxy, "index.m3u8").get_data(as_text=True)
+    segments = [l for l in body.split("\n") if l and not l.startswith("#")]
+    assert segments == ["0.ts"]

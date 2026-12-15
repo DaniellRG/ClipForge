@@ -13,7 +13,7 @@ Acceptance: the same dialog accepts YouTube, Twitch VOD (`https://www.twitch.tv/
 Manual ranges download only those ranges (yt-dlp `download_ranges`, as YouTube). AI suggestions work too; assumption: Kick has no audio-only stream, so AI fetches the lowest-quality stream of the whole VOD (Twitch uses `Audio_Only`); the dialog warns that AI on long broadcasts downloads the whole audio/lowest quality first.
 
 ## Tasks
-- T1 — S1–S3 — delegated writer (trigger: long-session context backstop; one unit, backend + frontend depend on each other) — implemented (`af77322` vendor hls.js 1.7.5, `aa3c82d` feature). RED: new pytest 38 fail + 34 errors on old code → GREEN: pytest 260, Node 75, E2E 36/36. Risk: items 2 (fetch proxy) and 5 (vendored lib) → independent verifier running.
+- T1 — S1–S3 — delegated writer (trigger: long-session context backstop; one unit, backend + frontend depend on each other) — implemented (`af77322` vendor hls.js 1.7.5, `aa3c82d` feature). RED: new pytest 38 fail + 34 errors on old code → GREEN: pytest 260, Node 75, E2E 36/36. Risk: items 2 (fetch proxy) and 5 (vendored lib) → independent verifier: S1–S3 PASS, no blocker; 3 should-fix fixed (L5).
 
 ## Log
 ### L1 — 2026-12-14 user request (verbatim)
@@ -27,4 +27,7 @@ Explorer map: dialog `dialogs.js:279-545` (`youtubeVideoId`, `youtubePlayerApi`,
 
 ### L4 — writer delivery
 Deviation accepted pending verification: Kick playlists reference segments by absolute URLs on another host/path (`stream.kick.com/.../hls/160p30/0.ts`), so the proxy resolves references against the playlist and allows https/443/no userinfo on host suffixes `.cloudfront.net .ttvnw.net .twitch.tv .kick.com .live-video.net`; same-directory names stay, others become opaque `x<N>.<ext>` per token; only names seen in a fetched playlist are served; no redirects; caps 2 MB/20 MB, 20 s, 6 h, 50 tokens. Live check (throwaway storage): Kick and Twitch info 200, playlists rewritten (1738 / 1773 segments), segments 200 `video/mp2t`; bad names 404; real 5 s Kick range downloaded in 9 s (ffprobe 5.000 s, h264 1080p + aac). Writer scratch removed by the parent. Not exercised: Safari native HLS fallback.
+
+### L5 — independent verifier (items 2 and 5)
+S1 S2 S3 PASS, no blockers. Hostile-playlist probes through the real route (loopback/metadata IPs, file://, http, lookalike suffixes, userinfo, ports, trailing dots, hostile EXT-X-MAP/KEY) were dropped; client names/tokens never trigger a fetch; redirects truly disabled (real socket 302); streaming size cap enforced; vendored hls.js byte-identical to npm 1.7.5 (Apache-2.0). Fixed with tests (RED 3 fail → GREEN): `http.client` errors (InvalidURL, IncompleteRead, BadStatusLine) now give 502 instead of 500; reads use `read1` so a host trickling bytes cannot hold a request far past the 60 s deadline; playlist references with spaces/control characters are dropped. Live re-check after the fix: real Kick and Twitch playlists fetched (327 KB / 42 KB). Notes accepted: YouTube URLs with explicit port/userinfo are now rejected (stricter); extension-less nested playlists would be served as opaque bytes (no SSRF); pre-existing unvalidated `/api/youtube/info` and `/api/assets/import-youtube` remain out of scope. pytest 263. Verifier scratch removed.
 

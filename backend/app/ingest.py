@@ -536,6 +536,8 @@ def _preview_host_ok(host):
 
 
 def _preview_url_ok(url):
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7f for ch in url):   # spaces/control characters: never a valid CDN reference
+        return False
     try:
         parsed = urlparse(url)
         return (parsed.scheme == "https" and parsed.username is None and parsed.password is None
@@ -646,7 +648,7 @@ def rewrite_preview_playlist(entry, base_url, text):
 
 def fetch_preview_bytes(url, limit):
     """GET `url` (already validated) without following redirects; returns bytes, never more than `limit`."""
-    import urllib.error, urllib.request
+    import http.client, urllib.error, urllib.request
 
     class Handler(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -661,8 +663,10 @@ def fetch_preview_bytes(url, limit):
             if declared and declared.isdigit() and int(declared) > limit:
                 raise PreviewError("El archivo de la vista previa es demasiado grande.", 502)
             chunks, size = [], 0
+            # read1 returns what has arrived instead of blocking for a full chunk, so the deadline holds for slow hosts.
+            read = getattr(response, "read1", response.read)
             while True:
-                chunk = response.read(64 * 1024)
+                chunk = read(64 * 1024)
                 if not chunk:
                     break
                 size += len(chunk)
@@ -673,7 +677,7 @@ def fetch_preview_bytes(url, limit):
                 chunks.append(chunk)
     except PreviewError:
         raise
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         raise PreviewError("No pude cargar la vista previa desde la plataforma.", 502)
     return b"".join(chunks)
 
