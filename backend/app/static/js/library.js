@@ -6,6 +6,8 @@ import { seek } from './preview.js';
 import { clearBeats } from './beats.js';
 import { LOOKS, captionPicker, captionPlacement, captionFineControls } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
+import { openMenu } from './ctxmenu.js';
+import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
@@ -21,49 +23,106 @@ const body = (...k) => h('div', { class: 'pb' }, ...k);
 const sec = (t, ...k) => h('div', { class: 'sec' }, h('h4', {}, t), ...k);
 
 // ---------- Medios ----------
-function pMedia() {
-  const grid = h('div', { class: 'grid' }), mine = projectAssets(), others = otherAssets().filter(a => !a.missing);
-  for (const a of mine) {
-    const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
-      h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? icon('wave') : null),
-      h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
-      h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', 'aria-label': `Agregar ${a.name} a la línea de tiempo`, onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
-      a.missing ? (() => {
-        const input = h('input', { type: 'file', accept: '.mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp', style: { display: 'none' }, onChange: async e => {
-          const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-          try {
-            const form = new FormData(); form.append('file', file, file.name);
-            const { job_id } = await api(`/api/assets/${a.id}/relink`, { form });
-            await pollJob(job_id);
-            clearBeats();   // the old file's beat marks no longer apply
-            await loadAssets();
-            toast('Medio relocalizado. Los proyectos se conservaron; la transcripción y las sugerencias se regeneran para el archivo nuevo.', 'ok', 5500);
-          } catch (er) { toast(er.message, 'err'); }
-        } });
-        return h('div', {}, h('button', { class: 'btn sm', onClick: e => { e.stopPropagation(); input.click(); } }, 'Relocalizar'), input);
-      })() : null,
-      h('button', { title: 'Quitar de la biblioteca', 'aria-label': `Quitar ${a.name} de la biblioteca`, style: { position: 'absolute', left: '5px', bottom: '28px', width: '22px', height: '22px', borderRadius: '50%', background: 'rgba(0,0,0,.7)', color: '#fff', alignItems: 'center', justifyContent: 'center' }, class: 'del',
-        onClick: async e => {
-          e.stopPropagation();
-          if (S.p.clips.some(c => c.asset === a.id)) return toast('Ese medio está usado en este proyecto.');
-          if (!await confirmBox('Quitar medio', `“${a.name}” se quita de la biblioteca.`, 'Quitar')) return;
-          try { await api('/api/assets/' + a.id, { method: 'DELETE' }); await loadAssets(); }
-          catch (error) { toast(error.message, 'err'); }
-        } }, icon('x')),
-      h('div', { class: 'nm' }, a.name));
-    card.querySelector('.del').classList.add('reveal');
-    if (!a.missing) {
-      card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-cf-asset', String(a.id)); e.dataTransfer.effectAllowed = 'copy'; });
-      card.addEventListener('dblclick', () => addAssetClip(a));
-    }
-    grid.append(card);
+// State of the Medios panel that survives its re-renders (the typed search; filter and sort persist in settings).
+const mediaUi = { query: '' };
+const peaksCache = new Map();   // asset id -> Promise of the 0..99 peak list (empty when there is no waveform)
+function loadPeaks(id) {
+  if (!peaksCache.has(id)) peaksCache.set(id, api(`/api/assets/${id}/peaks`).then(d => (d && Array.isArray(d.peaks) ? d.peaks : [])).catch(() => { peaksCache.delete(id); return []; }));
+  return peaksCache.get(id);
+}
+// Green bars with warmer (amber) tips, mirrored around the centre line.
+function drawWave(canvas, peaks) {
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, n = 36, bars = peakBars(peaks, n), bw = W / n;
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#ffc83d'); grad.addColorStop(.3, '#4cd98a'); grad.addColorStop(.7, '#4cd98a'); grad.addColorStop(1, '#ffc83d');
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = grad;
+  bars.forEach((v, i) => { const bh = Math.max(6, v * H * .84); ctx.beginPath(); ctx.roundRect(i * bw + bw * .2, (H - bh) / 2, bw * .6, bh, bw * .3); ctx.fill(); });
+}
+// The icon stays until the peaks arrive; they are fetched when the card scrolls into view.
+function waveThumb(a) {
+  const canvas = h('canvas', { class: 'wave', width: 240, height: 150, 'aria-hidden': 'true' });
+  const fill = () => loadPeaks(a.id).then(peaks => { if (!peaks.length) return; drawWave(canvas, peaks); canvas.parentElement && canvas.parentElement.classList.add('has-wave'); });
+  if (a.missing) return canvas;
+  if ('IntersectionObserver' in window) { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); fill(); } }); io.observe(canvas); } else fill();
+  return canvas;
+}
+function mediaMenu(button, items, x) {
+  const r = button.getBoundingClientRect();
+  openMenu(items, { x: x ?? r.left, y: r.bottom + 4, focusBack: () => root.querySelector(button.dataset.back) });
+}
+function importMenuItems(others) {
+  return [
+    { label: 'Archivos del equipo…', run: () => emit('import-files') },
+    { label: 'YouTube…', run: openYoutube },
+    { label: 'Clips desde enlace (YouTube, Twitch, Kick)…', run: openYoutubeClips },
+    { label: 'Grabar…', run: () => openRecord(f => importMany([f], true)) },
+    { label: 'Lista de cortes…', run: pickCutList },
+    ...(others.length ? [{ separator: true }, { label: `Medios de otros proyectos (${others.length})…`, run: openOtherMedia }] : []),
+  ];
+}
+function mediaCard(a) {
+  const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
+    h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? [icon('wave'), waveThumb(a)] : null),
+    h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
+    h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', 'aria-label': `Agregar ${a.name} a la línea de tiempo`, onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
+    a.missing ? (() => {
+      const input = h('input', { type: 'file', accept: '.mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp', style: { display: 'none' }, onChange: async e => {
+        const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+        try {
+          const form = new FormData(); form.append('file', file, file.name);
+          const { job_id } = await api(`/api/assets/${a.id}/relink`, { form });
+          await pollJob(job_id);
+          clearBeats();   // the old file's beat marks no longer apply
+          peaksCache.delete(a.id);   // nor does its waveform
+          await loadAssets();
+          toast('Medio relocalizado. Los proyectos se conservaron; la transcripción y las sugerencias se regeneran para el archivo nuevo.', 'ok', 5500);
+        } catch (er) { toast(er.message, 'err'); }
+      } });
+      return h('div', {}, h('button', { class: 'btn sm', onClick: e => { e.stopPropagation(); input.click(); } }, 'Relocalizar'), input);
+    })() : null,
+    h('button', { title: 'Quitar de la biblioteca', 'aria-label': `Quitar ${a.name} de la biblioteca`, style: { position: 'absolute', left: '5px', bottom: '28px', width: '22px', height: '22px', borderRadius: '50%', background: 'rgba(0,0,0,.7)', color: '#fff', alignItems: 'center', justifyContent: 'center' }, class: 'del',
+      onClick: async e => {
+        e.stopPropagation();
+        if (S.p.clips.some(c => c.asset === a.id)) return toast('Ese medio está usado en este proyecto.');
+        if (!await confirmBox('Quitar medio', `“${a.name}” se quita de la biblioteca.`, 'Quitar')) return;
+        try { await api('/api/assets/' + a.id, { method: 'DELETE' }); await loadAssets(); }
+        catch (error) { toast(error.message, 'err'); }
+      } }, icon('x')),
+    h('div', { class: 'nm' }, a.name));
+  card.querySelector('.del').classList.add('reveal');
+  if (!a.missing) {
+    card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-cf-asset', String(a.id)); e.dataTransfer.effectAllowed = 'copy'; });
+    card.addEventListener('dblclick', () => addAssetClip(a));
   }
+  return card;
+}
+function pMedia() {
+  const mine = projectAssets(), others = otherAssets().filter(a => !a.missing);
+  const counts = countByCategory(mine), filter = effectiveFilter(S.settings.mediaFilter, counts), sort = SORTS.some(s => s[0] === S.settings.mediaSort) ? S.settings.mediaSort : 'recent';
+  const searchable = showSearch(mine.length);
+  if (!searchable) mediaUi.query = '';
+  const grid = h('div', { class: 'grid' }), empty = h('p', { class: 'hint' });
+  const drawGrid = () => {
+    const list = visibleAssets(mine, { filter, sort, query: mediaUi.query });
+    grid.replaceChildren(...list.map(mediaCard));
+    empty.textContent = list.length ? '' : (mediaUi.query.trim() ? `Ningún medio coincide con “${mediaUi.query.trim()}”.` : 'No hay medios en este filtro.');
+    empty.hidden = !!list.length;
+  };
+  drawGrid();
+  const arrow = h('button', { class: 'btn pri split-arrow', type: 'button', 'aria-haspopup': 'menu', 'data-back': '.split-arrow', title: 'Más formas de importar', 'aria-label': 'Más formas de importar',
+    onClick: () => mediaMenu(arrow, importMenuItems(others), split.getBoundingClientRect().left),
+    onKeydown: e => { if (e.key === 'ArrowDown') { e.preventDefault(); arrow.click(); } } }, icon('chev'));
+  const split = h('div', { class: 'split' }, h('button', { class: 'btn pri', type: 'button', onClick: () => emit('import-files') }, icon('plus'), 'Importar'), arrow);
+  const sortBtn = h('button', { class: 'btn mp-sort', type: 'button', 'aria-haspopup': 'menu', 'data-back': '.mp-sort', title: `Ordenar: ${SORTS.find(s => s[0] === sort)[1]}`, 'aria-label': `Ordenar medios (${SORTS.find(s => s[0] === sort)[1]})`,
+    onClick: () => mediaMenu(sortBtn, SORTS.map(([k, l]) => ({ label: l, key: k === sort ? '✓' : null, run: () => { S.settings.mediaSort = k; saveSettings(); return renderLibrary().then(() => { const b = root.querySelector('.mp-sort'); if (b) b.focus(); }); } })), Math.max(8, sortBtn.getBoundingClientRect().right - 250)),
+    onKeydown: e => { if (e.key === 'ArrowDown') { e.preventDefault(); sortBtn.click(); } } }, icon('clock'));
+  const chips = h('div', { class: 'mp-chips', role: 'group', 'aria-label': 'Filtrar medios por tipo' }, visibleCategories(counts).map(k =>
+    h('button', { class: 'chip' + (k === filter ? ' on' : ''), type: 'button', 'data-filter': k, 'aria-pressed': String(k === filter), onClick: () => { S.settings.mediaFilter = k; saveSettings(); renderLibrary().then(() => { const c = root.querySelector(`.mp-chips .chip[data-filter="${k}"]`); if (c) c.focus(); }); } },
+      FILTERS.find(f => f[0] === k)[1], h('span', { class: 'n' }, String(counts[k])))));
+  const search = searchable ? h('input', { type: 'search', class: 'mp-search', placeholder: 'Buscar medios…', 'aria-label': 'Buscar medios', value: mediaUi.query, onInput: e => { mediaUi.query = e.target.value; drawGrid(); } }) : null;
   const drop = h('div', { class: 'drop', onClick: () => emit('import-files') }, 'Soltá archivos acá o tocá para importar', h('br'), h('span', { class: 'small' }, 'Video · audio · imágenes'));
-  return [head('Medios'), body(h('div', { class: 'seg mb' }, h('button', { class: 'btn pri', onClick: () => emit('import-files') }, icon('plus'), 'Importar'),
-    h('button', { class: 'btn', onClick: openYoutube }, icon('yt'), 'YouTube'), h('button', { class: 'btn', title: 'Crear clips desde un enlace de YouTube, Twitch o Kick', onClick: openYoutubeClips }, icon('scissors'), 'Clips desde enlace'), h('button', { class: 'btn', onClick: () => openRecord(f => importMany([f], true)) }, icon('record'), 'Grabar'),
-    h('button', { class: 'btn', title: 'Agrega los cortes de un CSV o una EDL usando los medios de la biblioteca', onClick: pickCutList }, icon('layers'), 'Lista de cortes')),
-    mine.length ? grid : drop,
-    others.length ? h('button', { class: 'btn mt', title: 'Usar en este proyecto medios que importaste en otros proyectos', onClick: openOtherMedia }, icon('film'), `Medios de otros proyectos (${others.length})`) : null)];
+  return [head('Medios'), body(h('div', { class: 'mp-head' }, split, mine.length > 1 ? sortBtn : null),
+    mine.length ? [chips, search, empty, grid] : drop)];
 }
 // Media imported in other projects: picking one adds it to this project's library (nothing is copied or re-imported).
 function openOtherMedia() {

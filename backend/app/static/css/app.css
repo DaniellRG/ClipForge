@@ -291,3 +291,21 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 /* projects list: a frame of each project's first visual clip */
 .proj-thumb{flex:none;width:72px;height:44px;border-radius:6px;background:var(--panel3);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted)}
 .proj-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+
+/* Medios panel: split import button, sort, category chips, search and waveform thumbnails */
+.mp-head{display:flex;gap:6px;align-items:center;margin-bottom:10px}
+.split{display:flex;flex:1;min-width:0}
+.split .btn.pri:first-child{flex:1;border-top-right-radius:0;border-bottom-right-radius:0}
+.split .split-arrow{width:32px;padding:0;border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(26,17,0,.35)}
+.split .split-arrow i[data-i]{width:15px;height:15px}
+.mp-sort{width:32px;padding:0;flex:none}
+.mp-sort i[data-i]{width:16px;height:16px}
+.mp-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+.mp-chips .chip{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;font-size:11.5px}
+.mp-chips .chip .n{color:var(--muted);font-size:10.5px;font-variant-numeric:tabular-nums}
+.mp-chips .chip.on .n{color:inherit;opacity:.8}
+.mp-search{width:100%;margin-bottom:10px}
+.card .im{position:relative}
+.card .im canvas.wave{opacity:0;position:absolute;inset:0;width:100%;height:100%}   /* kept laid out so it can be observed; shown once drawn */
+.card .im.has-wave canvas.wave{opacity:1}
+.card .im.has-wave i[data-i]{display:none}

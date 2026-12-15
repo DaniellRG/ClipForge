@@ -64,6 +64,12 @@ def wait_for(fn, timeout=30, every=0.25):
     return None
 
 
+def import_menu_item(page, name):
+    """Open the Medios panel's Importar menu (the split button's arrow) and click one item."""
+    page.locator("#library .split-arrow").click()
+    page.get_by_role("menuitem", name=name).click()
+
+
 def shot(page, name):
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
@@ -308,7 +314,7 @@ def main():
             dur_before = page.evaluate("import('/js/store.js').then(m => m.duration())")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
             with page.expect_file_chooser() as fc:
-                page.get_by_role("button", name="Lista de cortes").click()
+                import_menu_item(page, "Lista de cortes")
             fc.value.set_files(str(csv_path))
             imported = wait_for(lambda: page.evaluate(media_js) == media_before * 2, 10)
             dur_after = page.evaluate("import('/js/store.js').then(m => m.duration())")
@@ -317,7 +323,7 @@ def main():
             missing_csv = scratch / "missing.csv"
             missing_csv.write_text("source,in,out,start\nno-existe.mp4,0,1,0\n", encoding="utf-8")
             with page.expect_file_chooser() as fc2:
-                page.get_by_role("button", name="Lista de cortes").click()
+                import_menu_item(page, "Lista de cortes")
             fc2.value.set_files(str(missing_csv))
             missing_toast = wait_for(lambda: page.locator(".toast", has_text="no-existe.mp4").count() > 0, 5)
             step("cut list exports CSV and EDL and imports back after the timeline end in one undo step",
@@ -538,7 +544,7 @@ def main():
                 route.fulfill(status=200, content_type=kind, body=file.read_bytes())
             page.route("**/api/stream-preview/x/*", serve_hls)
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
-            page.get_by_role("button", name="Clips desde enlace").click()
+            import_menu_item(page, "Clips desde enlace")
             clip_modal = page.locator(".modal").last
             clip_modal.locator(".youtube-clip-url").fill(kick_url)
             clip_modal.get_by_role("button", name="Cargar vista previa").click()
@@ -820,6 +826,63 @@ def main():
             page.evaluate(STORE + "m.select(null))")
             step("with a dialog open, the selection frame and stage layers stay under it", leaks["shown"] and not leaks["out"], f"{leaks}")
 
+            # --- Medios panel: Importar menu, category chips, sort and audio waveform ---
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
+            tone = scratch / "tono.wav"
+            subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=3", str(tone)], check=True)
+            page.set_input_files("#file-input", str(tone))
+            two_cards = wait_for(lambda: page.locator("#library .card").count() == 2, 30)
+            page.evaluate("import('/js/store.js').then(m => m.undo())")   # importing also put the tone on the timeline
+            card_names = lambda: page.locator("#library .card .nm").all_inner_texts()
+            chip_texts = lambda: page.evaluate("[...document.querySelectorAll('#library .mp-chips .chip')].map(c => c.textContent)")
+            page.locator("#library .split-arrow").click()
+            items = [t.strip() for t in page.get_by_role("menuitem").all_inner_texts()]
+            first_focus = page.evaluate("document.activeElement.textContent")
+            page.keyboard.press("ArrowDown")
+            second_focus = page.evaluate("document.activeElement.textContent")
+            shot(page, "media-panel-menu")
+            page.keyboard.press("Escape")
+            closed_by_esc = page.get_by_role("menu").count() == 0
+            focus_back = page.evaluate("document.activeElement.classList.contains('split-arrow')")
+            page.locator("#library .split-arrow").click()
+            page.locator("#library .ph h3").click()
+            closed_outside = page.get_by_role("menu").count() == 0
+            haspopup = page.locator("#library .split-arrow").get_attribute("aria-haspopup")
+            step("the Importar split button opens an accessible menu with the import paths; arrows move, Esc and an outside click close it",
+                 items[:5] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Grabar…", "Lista de cortes…"] and len(items) in (5, 6)
+                 and first_focus == "Archivos del equipo…" and second_focus == "YouTube…" and closed_by_esc and focus_back and closed_outside and haspopup == "menu",
+                 f"items={items}, focus={first_focus!r}/{second_focus!r}, esc={closed_by_esc}, back={focus_back}, outside={closed_outside}")
+            chips_all = chip_texts()
+            step("category chips show their counts and hide the empty categories", bool(two_cards) and chips_all == ["Todos2", "Video1", "Audio1"], f"{chips_all}")
+            page.locator("#library .mp-chips .chip[data-filter=audio]").click()
+            only_audio = card_names()
+            saved_filter = page.evaluate(STORE + "m.S.settings.mediaFilter)")
+            step("the Audio chip filters the cards and the choice is saved", only_audio == ["tono"] and saved_filter == "audio", f"{only_audio}, {saved_filter}")
+            wave_ok = wait_for(lambda: page.evaluate("""(() => { const c = document.querySelector('#library .card .im.has-wave canvas.wave'); if (!c) return false;
+                const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false; })()"""), 10)
+            shot(page, "media-panel-audio")
+            step("an audio card draws its waveform from the peaks instead of the icon", bool(wave_ok))
+            page.locator("#library .mp-chips .chip[data-filter=all]").click()
+            recent_order = card_names()
+            page.locator("#library .mp-sort").click()
+            sort_items = [" ".join(t.split()) for t in page.get_by_role("menuitem").all_inner_texts()]
+            shot(page, "media-sort-menu")
+            page.get_by_role("menuitem", name="Nombre").click()
+            name_order = card_names()
+            saved_sort = page.evaluate(STORE + "m.S.settings.mediaSort)")
+            sort_focus = page.evaluate("document.activeElement.classList.contains('mp-sort')")
+            step("the sort menu reorders the cards (recent first, then by name) and saves the choice",
+                 recent_order == ["tono", "synthetic"] and name_order == ["synthetic", "tono"] and saved_sort == "name"
+                 and sort_items[:2] == ["Más recientes ✓", "Más antiguos"] and sort_focus, f"{recent_order} -> {name_order}, {saved_sort}, {sort_items}, focus={sort_focus}")
+            page.locator("#library .mp-chips .chip[data-filter=audio]").click()
+            tone_id = next(a["id"] for a in api("/api/assets")[1] if a["name"] == "tono")
+            wait_for(lambda: api(f"/api/assets/{tone_id}", "DELETE")[0] < 300, 10)
+            page.evaluate("import('/js/store.js').then(m => m.loadAssets())")
+            fell_back = wait_for(lambda: chip_texts() == ["Todos1", "Video1"] and page.locator("#library .mp-chips .chip.on").inner_text().startswith("Todos"), 8)
+            step("the filter falls back to Todos when its category empties", bool(fell_back) and card_names() == ["synthetic"], f"{chip_texts()}")
+            page.evaluate("import('/js/store.js').then(m => { delete m.S.settings.mediaFilter; delete m.S.settings.mediaSort; m.saveSettings(); })")
+            page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
+
             # --- per-project library and project thumbnails ---
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
             pid0 = page.evaluate(STORE + "m.S.pid)")
@@ -834,7 +897,10 @@ def main():
             pid1 = page.evaluate(STORE + "m.S.pid)")
             page.wait_for_timeout(300)
             cards_new = page.locator(".card").count()
-            page.locator("button", has_text="Medios de otros proyectos").click()
+            page.locator("#library .split-arrow").click()
+            menu_labels = [t.strip() for t in page.get_by_role("menuitem").all_inner_texts()]
+            shot(page, "media-import-menu")
+            page.get_by_role("menuitem", name="Medios de otros proyectos").click()
             picker = page.locator(".modal", has_text="Medios de otros proyectos")
             picker.wait_for()
             offered = picker.locator(".pick-asset").count()
@@ -846,6 +912,9 @@ def main():
             cards_back = page.locator(".card").count()
             api("/api/projects/%d" % pid1, "DELETE")
             step("projects list shows a thumbnail of what each project contains", bool(thumb_ok))
+            step("the Importar menu lists the six import paths when other projects have media",
+                 menu_labels[:5] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Grabar…", "Lista de cortes…"]
+                 and len(menu_labels) == 6 and menu_labels[5].startswith("Medios de otros proyectos (") and menu_labels[5].endswith(")…"), f"{menu_labels}")
             step("a new project starts with an empty library and can bring media in from other projects; the old project keeps its media",
                  cards0 > 0 and cards_new == 0 and offered > 0 and bool(cards_added) and cards_back == cards0,
                  f"before={cards0}, new={cards_new}, offered={offered}, added={bool(cards_added)}, back={cards_back}")

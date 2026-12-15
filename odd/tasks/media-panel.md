@@ -28,8 +28,9 @@ UI strings in Spanish consistent with the surrounding UI; code/comments/tests in
 - S6 — Non-regression: every import path still works and the existing E2E steps stay green. Steps that clicked the removed buttons go through the new menu.
 
 ## Tasks
-- T1 — S1–S6 — delegated writer (trigger: long-session context backstop) — pending. Risk: none expected (UI only).
+- T1 — S1–S6 — delegated writer (trigger: long-session context backstop) — done. Node 11 new tests (RED: module missing → GREEN). E2E 7 new steps, old button steps routed through the menu. Risk: none (UI only; ctxmenu.js unchanged; peaks read-only).
 
 ## Log
 L1 (2026-12-15) — user request, verbatim: "si quieres mejoramos esta parte de medios [Image #1] que se vea mas profecional o esten esos botones ocupando espacio buscar un acomodo que se vea bien mira como esta este [Image #2] mira de aqui donde estoy sacando las ideas https://github.com/jub0t/Concat". Image 1: current Medios panel (five buttons, one card, "Medios de otros proyectos (15)"). Image 2: reference panel with a left category list (Medios: Todos los…, Vídeo 2, Audio 1, Imágenes; Generado: Voz, Procesado), a dashed "Importar" button, a clock/sort dropdown and an audio card with a green/yellow waveform.
 L2 — Decision: the library column is narrow (~360 px), so categories are chips instead of a left sub-list. Concat is AGPL-3.0; the README does not describe its media panel, so the design follows the screenshot.
+L3 (2026-12-15) — Writer delivery. Deviations: icons live in util.js (chev/clock already there); "Generados" (tts/sfx) is exclusive, not also counted under Audio; the waveform canvas uses opacity 0 until drawn so the IntersectionObserver fires; no `aria-expanded` on the arrow because `openMenu` has no close hook. Parent review: screenshots of the import menu (6 items) and the Audio filter with waveform look clean. Totals: pytest 344, Node 153, E2E 75/75 (one full green run).
