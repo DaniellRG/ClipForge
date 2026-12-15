@@ -155,3 +155,9 @@ def test_malformed_json_returns_400_without_internals(client, tmp_path):
 def test_patch_asset_rejects_non_text_name(client, tmp_path):
     aid = _asset(tmp_path / "v.mp4")
     assert client.patch(f"/api/assets/{aid}", json={"name": {"x": 1}}).status_code == 400
+
+
+def test_unknown_asset_gives_404_not_a_crash(client):
+    r = client.get("/api/assets/999999/thumb")
+    assert r.status_code == 404
+    assert r.get_json()["error"] == "Medio no encontrado"

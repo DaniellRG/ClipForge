@@ -2,7 +2,7 @@ import json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading,
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import urlopen
-from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
+from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
 from . import ai, faces, ingest, media, projects, sfx, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
@@ -62,7 +62,7 @@ def request_integer(value, label):
 def need_asset(aid):
     a = one("SELECT * FROM assets WHERE id=?", (aid,))
     if not a or a.get("source_type") == "youtube_clip_temp":
-        abort(err("Medio no encontrado", 404))
+        abort(make_response(err("Medio no encontrado", 404)))
     return a
 
 
