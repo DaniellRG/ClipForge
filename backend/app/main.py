@@ -402,6 +402,133 @@ def sfx_asset(name):
     return jsonify({"asset_id": aid}), 201 if created else 200
 
 
+def _media_asset(aid):
+    a = one("SELECT * FROM assets WHERE id=?", (aid,))
+    return a if a and a.get("source_type") != "youtube_clip_temp" else None
+
+
+def _source_seconds(a):
+    return (a.get("duration_ms") or 0) / 1000
+
+
+@app.post("/api/assets/<int:aid>/frame")
+def asset_frame(aid):
+    """Extract one frame of a video asset as a PNG image asset (used by the timeline "freeze frame")."""
+    a = _media_asset(aid)
+    if not a:
+        return err("Medio no encontrado", 404)
+    if a["kind"] != "video":
+        return err("Solo se puede congelar un fotograma de un video.")
+    src = Path(a["path"] or "")
+    if not src.is_file():
+        return err("El archivo ya no existe en disco", 404)
+    t = request_number(json_object().get("t"), "El instante")
+    length = _source_seconds(a)
+    if t < 0 or t > length + 0.05:
+        return err("El instante está fuera del video.")
+    t = min(t, max(0.0, length - 0.1))   # a seek past the last frame yields nothing
+    dest = IMPORTS / f"frame_{aid}_{uuid.uuid4().hex[:8]}.png"
+    try:
+        run_ffmpeg(["-ss", f"{t:.3f}", "-i", str(src), "-frames:v", "1", str(dest)])
+        if not dest.is_file():
+            raise RuntimeError("No pude extraer el fotograma.")
+        result = ingest.register_asset(f"Fotograma {Path(a['name']).stem} {t:.2f}s", dest, "upload", None, lambda *_: None)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    return jsonify({"asset_id": result["asset_id"]}), 201
+
+
+AUDIO_RANGES = TEMP / "audio-ranges"
+AUDIO_RANGE_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _audio_range_path(token, suffix=".m4a"):
+    return AUDIO_RANGES / f"{token}{suffix}" if AUDIO_RANGE_ID.fullmatch(token) else None
+
+
+def _prune_audio_ranges(max_age_s=3600):
+    """Exported ranges are throwaway downloads: drop any older than an hour."""
+    for f in AUDIO_RANGES.glob("*"):
+        try:
+            if time.time() - f.stat().st_mtime > max_age_s:
+                f.unlink()
+        except OSError:
+            pass
+
+
+def _atempo_chain(speed):
+    """FFmpeg atempo only accepts 0.5-2 per filter, so chain several for other speeds."""
+    speed = min(4.0, max(0.25, speed))
+    parts = []
+    while speed > 2.0 + 1e-9:
+        parts.append(2.0)
+        speed /= 2.0
+    while speed < 0.5 - 1e-9:
+        parts.append(0.5)
+        speed *= 2.0
+    if abs(speed - 1.0) > 1e-6:
+        parts.append(speed)
+    return ",".join(f"atempo={p:.6f}" for p in parts)
+
+
+@app.post("/api/assets/<int:aid>/audio-range")
+def asset_audio_range(aid):
+    """Export the audio of a clip's source range (in/dur in source seconds, with its speed) as an m4a download."""
+    a = _media_asset(aid)
+    if not a:
+        return err("Medio no encontrado", 404)
+    if a["kind"] == "image" or (a["kind"] == "video" and not a.get("has_audio")):
+        return err("Ese medio no tiene audio.")
+    src = Path(a["path"] or "")
+    if not src.is_file():
+        return err("El archivo ya no existe en disco", 404)
+    b = json_object()
+    start = request_number(b.get("in"), "El inicio")
+    length = request_number(b.get("dur"), "La duración")
+    speed = request_number(b.get("speed", 1), "La velocidad")
+    total = _source_seconds(a)
+    if start < 0 or length <= 0.05 or start + length > total + 0.1:
+        return err("El tramo de audio está fuera del medio.")
+    if speed <= 0:
+        return err("La velocidad debe ser mayor que cero.")
+    _prune_audio_ranges()
+    token = uuid.uuid4().hex
+    name = f"{safe(Path(a['name']).stem)}.m4a"
+
+    def run(upd):
+        AUDIO_RANGES.mkdir(parents=True, exist_ok=True)
+        _prune_audio_ranges()
+        out = AUDIO_RANGES / f"{token}.m4a"
+        partial = AUDIO_RANGES / f".{token}.partial.m4a"
+        args = ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(src), "-vn"]
+        chain = _atempo_chain(speed)
+        if chain:
+            args += ["-af", chain]
+        args += ["-c:a", "aac", "-b:a", "192k", str(partial)]
+        try:
+            run_ffmpeg(args, duration_s=length / speed, on_progress=lambda p: upd(p * 100))
+            (AUDIO_RANGES / f"{token}.txt").write_text(name, encoding="utf-8")
+            partial.replace(out)
+        finally:
+            partial.unlink(missing_ok=True)
+        return {"token": token, "name": name}
+    return jsonify({"job_id": start_job("audio-range", run)})
+
+
+@app.get("/api/audio-ranges/<token>/download")
+def audio_range_download(token):
+    path = _audio_range_path(token)
+    if not path or not path.is_file():
+        return err("Ese audio ya no existe.", 404)
+    label = _audio_range_path(token, ".txt")
+    try:
+        name = label.read_text(encoding="utf-8") or "audio.m4a"
+    except OSError:
+        name = "audio.m4a"
+    return send_file(path, mimetype="audio/mp4", as_attachment=True, download_name=name, max_age=0)
+
+
 @app.get("/api/tts/voices")
 def tts_voices():
     return jsonify({"available": tts.piper_available(), "voices": tts.voices()})
