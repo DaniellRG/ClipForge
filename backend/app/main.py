@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, tts
+from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, titles, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
@@ -941,14 +941,22 @@ def reframe(aid):
 
 @app.get("/api/assets/<int:aid>/hooks")
 def hooks(aid):
-    need_asset(aid)
-    a_ms = int(request_number(request.args.get("start", 0), "El inicio") * 1000)
-    b_ms = int(request_number(request.args.get("end", 60), "El final") * 1000)
-    if a_ms < 0 or b_ms <= a_ms:
-        raise InvalidRequest("El tramo para buscar momentos no es válido.")
-    segs = q("SELECT text FROM segments WHERE asset_id=? AND end_ms>? AND start_ms<? ORDER BY start_ms", (aid, a_ms, b_ms))
+    """Title ideas from the asset name and its transcript (the whole one, or the range given)."""
+    a = need_asset(aid)
+    seed = request_integer(request.args.get("seed", request.args.get("page", 0)), "La tanda de ideas")
+    if seed < 0:
+        raise InvalidRequest("La tanda de ideas no es válida.")
+    if request.args.get("start") is None and request.args.get("end") is None:
+        segs = q("SELECT text FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,))
+    else:
+        a_ms = int(request_number(request.args.get("start", 0), "El inicio") * 1000)
+        b_ms = int(request_number(request.args.get("end", 24 * 3600), "El final") * 1000)
+        if a_ms < 0 or b_ms <= a_ms:
+            raise InvalidRequest("El tramo para buscar momentos no es válido.")
+        segs = q("SELECT text FROM segments WHERE asset_id=? AND end_ms>? AND start_ms<? ORDER BY start_ms", (aid, a_ms, b_ms))
     text = " ".join(s["text"] for s in segs)
-    return jsonify({"text": text, "options": ai.hook_options(text) if text else []})
+    r = titles.generate(a["name"] or "", text, seed)
+    return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]], "page": seed})
 
 
 def _score_asset(aid, count, tmin, tmax, upd, replace=True):

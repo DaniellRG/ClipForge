@@ -350,11 +350,3 @@ def title_from(text, n=8):
     w = text.split()
     t = " ".join(w[:n]).strip(" ,.;:¿?¡!")
     return (t[:1].upper() + t[1:]) if t else "Clip"
-
-
-def hook_options(text):
-    sents = [s.strip() for s in re.split(r"(?<=[.?!])\s+", text) if s.strip()]
-    opts = [title_from(s, 10) for s in sents[:2]]
-    first = title_from(text, 6)
-    opts += [f"{first}… ¿te lo esperabas?", f"Lo que nadie te cuenta: {first.lower()}"]
-    return opts[:4]

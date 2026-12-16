@@ -765,13 +765,37 @@ export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop =
   });
 }
 
-// ---------- ideas de gancho ----------
+// ---------- ideas de título ----------
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { /* fall back to a hidden textarea */ }
+  const ta = h('textarea', { style: { position: 'fixed', opacity: '0', left: '-1000px' } }); ta.value = t;
+  document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { /* not allowed */ }
+  ta.remove(); return ok;
+}
+
 export async function openHooks(clip, addText) {
-  let r;
-  try { r = await api(`/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}`); } catch (e) { return toast(e.message, 'err'); }
-  if (!r.options.length) return toast('Necesito la transcripción: usá “Subtítulos automáticos” primero.');
+  const url = page => `/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}&seed=${page}`;
+  let r, page = 0, filter = 'Todas';
+  try { r = await api(url(page)); } catch (e) { return toast(e.message, 'err'); }
+  if (!r.ideas || !r.ideas.length) return toast('No pude generar ideas para este video.');
+  const chips = h('div', { class: 'seg' }), list = h('div', { class: 'list' });
   let m;
-  m = modal({ title: 'Ideas de título / gancho', body: h('div', { class: 'list' }, r.options.map(o => h('div', { class: 'it', style: { cursor: 'pointer' }, onClick: () => { addText(o); m.close(); } }, h('div', { class: 't' }, h('b', { style: { whiteSpace: 'normal' } }, o)), h('span', { class: 'small muted' }, 'Agregar')))) });
+  const draw = () => {
+    const types = ['Todas', ...new Set(r.ideas.map(i => i.type))];
+    if (!types.includes(filter)) filter = 'Todas';
+    chips.replaceChildren(...types.map(t => h('button', { class: 'chip' + (t === filter ? ' on' : ''), onClick: () => { filter = t; draw(); } }, t)));
+    list.replaceChildren(...r.ideas.filter(i => filter === 'Todas' || i.type === filter).map(i => h('div', { class: 'it' },
+      h('div', { class: 't' }, h('b', { style: { whiteSpace: 'normal' } }, i.text), h('span', { class: 'small muted' }, i.type)),
+      h('button', { class: 'btn sm', onClick: async () => toast(await copyText(i.text) ? 'Copiado.' : 'No pude copiar: seleccioná el texto a mano.') }, 'Copiar'),
+      h('button', { class: 'btn sm', onClick: () => { addText(i.text); m.close(); } }, 'Agregar como texto'))));
+  };
+  draw();
+  m = modal({ title: 'Ideas de título', wide: true,
+    body: h('div', { class: 'col' }, h('p', { class: 'hint' }, `Tema detectado: ${r.topic}`), chips, list),
+    actions: [{ label: 'Cerrar' }, { label: 'Más ideas', primary: true, keepOpen: true, onClick: async () => {
+      try { r = await api(url(page + 1)); page += 1; draw(); } catch (e) { toast(e.message, 'err'); }
+    } }] });
 }
 
 // ---------- paleta de comandos ----------

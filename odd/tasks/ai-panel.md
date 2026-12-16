@@ -40,8 +40,8 @@ Branch: `feat/ai-panel` (from `feat/pro-editing`). Local only, no push. Runners:
 - S4 — Non-regression: existing E2E AI-tab steps stay green (update selectors as needed); the AI suggestions request count step stays at one fetch.
 
 ## Tasks
-- T1 — S1 — delegated writer A (parallel unit; surface: library.js pAI, app.css, browser_flow.py) — pending
-- T2 — S2, S3 — delegated writer B (parallel unit; surface: ai.py, main.py hooks route, dialogs.js openHooks, tests) — pending
+- T1 — S1 — delegated writer A — done. E2E 5 new steps. Short tool labels with full aria-labels; tools not tied to a clip stay enabled.
+- T2 — S2, S3 — delegated writer B — done. pytest RED (module missing) → 50 pass. titles.py has 80 formulas in 8 types. Risk: item 3, the /hooks response shape (only consumer openHooks, rewritten; `options` kept).
 Trigger: two independent units with disjoint surfaces, launched together. The parent runs one seam check (full suites) at the end.
 
 ## Log
@@ -49,3 +49,4 @@ L1 (2026-12-15) — user request, verbatim: "[Image #1] vamos a mejorar esta par
 - Image 1: the IA tab (video select, 5 clips, 20–60 s, Buscar mejores clips, Resultados, batch export controls, tool buttons).
 - Image 3: the hooks dialog with "Empecé a 10, si hombre", "500", "Empecé a 10, si hombre. 500… ¿te lo esperabas?" and "Lo que nadie te cuenta: empecé a 10, si hombre. 500".
 L2 — Cause: `ai.hook_options` takes the first two transcript sentences and appends two fixed tails. Decision: a local template + keyword engine, with no download. A local LLM would give better titles but needs a ~1 GB model; offer it to the user later as an option.
+L3 (2026-12-15) — Both units delivered. Seam check: pytest 577, Node 210, E2E 114/114. Sample titles for the Mystery Box video: "Nadie esperaba lo que salió en la Mystery Box de $10.000", "No gastes $10.000 en la Mystery Box hasta ver esto", "Mystery Box de cartas Pokémon: $1 vs $10.000, ¿cuál gana?". Lista/Pregunta titles are more generic. Item 3 was the requested change and its only consumer is updated, so no verifier.
