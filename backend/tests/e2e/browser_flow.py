@@ -523,6 +523,32 @@ def main():
             page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
                 m.S.redo = []; m.select(null); })""" % tr_undo_before)
 
+            # --- drag to reorder: the first part of a split clip dropped over the end of the second swaps places ---
+            ro_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            ro_ids = page.evaluate("""import('/js/store.js').then(m => {
+                const t0 = Math.ceil(m.duration()) + 2; let tid;
+                m.change(p => { const tr = m.addTrack('video', 'E2E reordenar'); tid = tr.id;
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: t0, dur: 9, in: 0 })); });
+                const a = m.S.p.clips.at(-1).id, b = m.splitClip(a, t0 + 3), c = m.splitClip(b, t0 + 6);
+                return { a, b, c, t0, u: m.S.undo.length }; })""")
+            page.evaluate("document.querySelectorAll('.toast').forEach(t => t.remove())")   # an earlier toast may cover the lane
+            page.wait_for_timeout(300)
+            ro_a = page.locator(f'.clip[data-id="{ro_ids["a"]}"]')
+            ro_a.scroll_into_view_if_needed()
+            ro_box_a, ro_box_b = ro_a.bounding_box(), page.locator(f'.clip[data-id="{ro_ids["b"]}"]').bounding_box()
+            ro_y = ro_box_a["y"] + ro_box_a["height"] / 2
+            page.mouse.move(ro_box_a["x"] + ro_box_a["width"] / 2, ro_y); page.mouse.down()
+            # drop with A's centre over the right half of B
+            page.mouse.move(ro_box_b["x"] + ro_box_b["width"] * .8, ro_y, steps=8)
+            ro_line = page.evaluate("(() => { const l = document.querySelector('.snapline'); return l.classList.contains('insert') && getComputedStyle(l).display === 'block'; })()")
+            page.mouse.up()
+            ro_after = page.evaluate("""import('/js/store.js').then(m => { const s = id => Math.round((m.S.p.clips.find(x => x.id === id).start - %f) * 100) / 100;
+                return [s('%s'), s('%s'), s('%s'), m.S.undo.length]; })""" % (ro_ids["t0"], ro_ids["a"], ro_ids["b"], ro_ids["c"]))
+            step("dragging a split part over the next one swaps them, shows the insert line, and is one undo step",
+                 ro_line and ro_after[:3] == [3, 0, 6] and ro_after[3] == ro_ids["u"] + 1, f"line={ro_line}, starts A/B/C={ro_after[:3]}, undo +{ro_after[3] - ro_ids['u']}")
+            page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
+                m.S.redo = []; m.select(null); })""" % ro_undo_before)
+
             # --- "Clips desde enlace" recognises a Kick VOD and previews it through the HLS proxy path (no network) ---
             hls_dir = scratch / "hls"
             hls_dir.mkdir()
