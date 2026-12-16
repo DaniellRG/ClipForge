@@ -1152,6 +1152,33 @@ def main():
             page.evaluate("import('/js/store.js').then(async m => { const id = m.S.p.clips[0].id; for (let i = 0; i < 5; i++) { m.select(null); m.select(id); await new Promise(r => setTimeout(r, 50)); } })")
             page.wait_for_timeout(500)
             step("AI tab fetches suggestions once, not on every selection", first_load == 1 and len(ai_calls) == 1, f"{len(ai_calls)} request(s)")
+
+            # --- AI tab layout: four sections, batch note, clip tools gated on a selected clip ---
+            TOOLS_JS = "[...document.querySelectorAll('#library [data-tool]')].map(b => ({tool: b.dataset.tool, disabled: b.disabled, title: b.title, h: b.getBoundingClientRect().height}))"
+            page.evaluate(STORE + "m.select(null))")
+            page.wait_for_timeout(300)
+            secs = page.evaluate("[...document.querySelectorAll('#library [data-ai-sec]')].map(s => s.dataset.aiSec)")
+            step("AI tab has the four sections", secs == ["find", "results", "batch", "tools"], f"{secs}")
+            batch_txt = page.locator("#library [data-ai-sec=batch]").inner_text()
+            export_disabled = page.locator("#library [data-ai-sec=batch] button", has_text="Exportar seleccionados").is_disabled()
+            step("batch export explains why it is disabled while nothing is selected",
+                 export_disabled and "Marcá uno o más resultados" in batch_txt and "Exportar seleccionados (0)" in batch_txt, batch_txt[:80])
+            page.locator("#library [data-ai-sec=batch]").scroll_into_view_if_needed()
+            shot(page, "ai-panel")
+            tools_off = page.evaluate(TOOLS_JS)
+            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-person", "titles"}
+            off_ok = all(t["disabled"] and "Seleccioná un clip" in t["title"] for t in tools_off if t["tool"] in need)
+            step("with no clip selected the clip tools are disabled with an explanatory title",
+                 len(tools_off) == 9 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
+            page.wait_for_timeout(500)
+            tools_on = page.evaluate(TOOLS_JS)
+            step("with a clip selected the clip tools are enabled", len(tools_on) == 9 and not any(t["disabled"] for t in tools_on),
+                 f"{[t['tool'] for t in tools_on if t['disabled']]}")
+            tall = [(t["tool"], t["h"]) for t in tools_on if t["h"] > 40]
+            step("AI tool buttons do not wrap (each is at most 40px tall)", not tall and all(t["h"] > 0 for t in tools_on), f"{tall}")
+            page.locator("#library [data-ai-sec=tools]").scroll_into_view_if_needed()
+            shot(page, "ai-panel-clip")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- export, then cancel a second export ---

@@ -238,15 +238,16 @@ async function pAI() {
   const opt = (v, l, cur) => h('option', { value: v, selected: String(v) === String(cur) }, l);
   const sel = (items, cur, fn) => h('select', { onChange: e => fn(e.target.value) }, items.map(([v, l]) => opt(v, l, cur)));
   const asset = assetById(aiState.asset);
-  wrap.append(sec('Buscar clips virales',
+  const card = (key, title, ...kids) => h('section', { class: 'ai-card', 'data-ai-sec': key }, h('h4', {}, ...[].concat(title)), ...kids);
+  const transcribed = !!(asset && asset.transcribed);
+  wrap.append(card('find', ['Buscar momentos', h('span', { class: 'ai-badge' + (transcribed ? ' ok' : ''), title: transcribed ? 'Ya está transcrito: el análisis usa lo que se dice.' : 'Primero transcribo el audio (tarda según la duración). Sin transcripción solo uso el volumen del audio.' }, transcribed ? '✓ Transcrito' : 'Sin transcribir')],
     h('div', { class: 'col' }, sel(vids.map(a => [a.id, a.name]), aiState.asset, v => { aiState.asset = +v; aiState._touched = true; aiState.picked.clear(); renderLibrary(); }),
-      h('div', { class: 'row' }, sel([[3, '3 clips'], [5, '5 clips'], [8, '8 clips'], [12, '12 clips']], aiState.count, v => aiState.count = +v), sel([['15,30', '15–30 s'], ['20,60', '20–60 s'], ['45,90', '45–90 s'], ['60,180', '1–3 min']], aiState.range, v => aiState.range = v)),
-      h('button', { class: 'btn pri block', onClick: findClips }, icon('sparkle'), 'Buscar mejores clips'),
-      h('p', { class: 'hint' }, asset && asset.transcribed ? '✓ Ya está transcrito: el análisis usa lo que se dice.' : 'Primero transcribo el audio (tarda según la duración). Sin transcripción solo uso el volumen del audio.'))));
+      h('div', { class: 'row ai-two' }, sel([[3, '3 clips'], [5, '5 clips'], [8, '8 clips'], [12, '12 clips']], aiState.count, v => aiState.count = +v), sel([['15,30', '15–30 s'], ['20,60', '20–60 s'], ['45,90', '45–90 s'], ['60,180', '1–3 min']], aiState.range, v => aiState.range = v)),
+      h('button', { class: 'btn pri block', onClick: findClips }, icon('sparkle'), 'Buscar mejores clips'))));
   const res = h('div', { class: 'list' });
-  wrap.append(sec('Resultados', res));
-  const out = h('div', { class: 'col mt' });
-  wrap.append(out);
+  wrap.append(card('results', 'Resultados', res));
+  const out = h('div', { class: 'col' });
+  wrap.append(card('batch', 'Exportar en lote', out));
   // refresh=false reuses the list already fetched for this video (re-renders happen on every selection change).
   const load = async (refresh = true) => {
     if (!aiState.asset) return;
@@ -267,15 +268,23 @@ async function pAI() {
         h('div', { class: 'col', style: { gap: '4px' } }, h('button', { class: 'btn sm', onClick: () => preview(c) }, '▶'),
           h('button', { class: 'btn sm', title: 'Abrir el editor para corregir el clip y sus subtítulos', onClick: () => editClip(c) }, 'Editar clip'),
           h('button', { class: 'btn sm', title: 'Agregar a este proyecto', onClick: () => addToTimeline(c) }, '＋')));
-    }) : [h('p', { class: 'hint' }, 'Todavía no hay resultados para este video.')]));
+    }) : [h('p', { class: 'hint ai-empty' }, icon('sparkle'), 'Todavía no hay resultados para este video. Tocá “Buscar mejores clips” y van a aparecer acá, ordenados por puntaje.')]));
     hydrate(res); updBtn();
   };
   const expBtn = h('button', { class: 'btn pri block', onClick: exportPicked }, icon('upload'), 'Exportar seleccionados');
-  const updBtn = () => { expBtn.lastChild.textContent = `Exportar seleccionados (${aiState.picked.size})`; expBtn.disabled = !aiState.picked.size; };
+  const batchNote = h('p', { class: 'hint ai-note' }, 'Marcá uno o más resultados de arriba para exportarlos juntos.');
+  const batchControls = h('div', { class: 'col' });
+  const updBtn = () => {
+    const none = !aiState.picked.size;
+    expBtn.lastChild.textContent = `Exportar seleccionados (${aiState.picked.size})`;
+    expBtn.disabled = none; batchNote.style.display = none ? '' : 'none';
+    batchControls.classList.toggle('is-off', none);
+    batchControls.querySelectorAll('select').forEach(el => { el.disabled = none; });
+  };
   const savedStyles = S.presets.saved_caption || [];
   const captionOptions = Object.entries(S.presets.caption).map(([k, p]) => [k, 'Subtítulos: ' + p.label])
     .concat(savedStyles.map(p => [`saved:${p.id}`, `Estilo guardado: ${p.name}`]), [['none', 'Sin subtítulos']]);
-  const deleteStyle = h('button', { class: 'btn sm', disabled: !aiState.style.startsWith('saved:'), onClick: async () => {
+  const deleteStyle = h('button', { class: 'btn sm', style: { display: aiState.style.startsWith('saved:') ? '' : 'none' }, onClick: async () => {
     if (!aiState.style.startsWith('saved:')) return;
     const id = Number(aiState.style.slice(6));
     const selected = savedStyles.find(p => p.id === id);
@@ -283,14 +292,28 @@ async function pAI() {
     try { await api('/api/caption-styles/' + id, { method: 'DELETE' }); S.presets = await api('/api/presets'); aiState.style = 'karaoke'; renderLibrary(); }
     catch (e) { toast(e.message, 'err'); }
   } }, 'Eliminar estilo');
-  out.append(h('div', { class: 'hint' }, 'Salida para “Editar” y para exportar en lote:'),
-    h('div', { class: 'row' }, sel([['9:16', '9:16 Shorts/Reels'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']], aiState.aspect, v => aiState.aspect = v),
+  batchControls.append(
+    h('div', { class: 'row ai-two' }, sel([['9:16', '9:16 Shorts/Reels'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']], aiState.aspect, v => aiState.aspect = v),
       sel([['fill', 'Centrado'], ['follow', 'Seguir persona'], ['blur', 'Fondo desenfocado']], aiState.layout, v => aiState.layout = v)),
-    h('div', { class: 'row' }, sel(captionOptions, aiState.style, v => { aiState.style = v; deleteStyle.disabled = !v.startsWith('saved:'); }), deleteStyle), expBtn);
-  wrap.append(sec('Herramientas sobre el clip seleccionado',
-    h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: autoCaptions }, 'Subtítulos automáticos'), h('button', { class: 'btn sm', onClick: () => removeSilences() }, 'Quitar silencios'), h('button', { class: 'btn sm', onClick: () => removeRetakes() }, 'Quitar tomas repetidas'), h('button', { class: 'btn sm', onClick: () => autoPace() }, 'Auto-ritmo'), h('button', { class: 'btn sm', onClick: () => openVoiceOver() }, 'Voz en off'), h('button', { class: 'btn sm', onClick: openStyles }, 'Mi estilo'),
-      h('button', { class: 'btn sm', onClick: () => reframe('follow') }, 'Reencuadre: seguir a quien habla'), h('button', { class: 'btn sm', onClick: () => reframe('person') }, 'Reencuadre: persona fija'),
-      h('button', { class: 'btn sm', onClick: () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); } }, 'Ideas de gancho'))));
+    h('div', { class: 'row' }, sel(captionOptions, aiState.style, v => { aiState.style = v; deleteStyle.style.display = v.startsWith('saved:') ? '' : 'none'; }), deleteStyle), expBtn);
+  out.append(batchNote, batchControls);
+  // Tools that act on the selected clip stay disabled (with the reason in the title) until one is selected.
+  const isVid = !!(sc && sc.type === 'video');
+  const NEED = 'Seleccioná un clip de video en la línea de tiempo para usar esta herramienta.';
+  const tool = (key, ic, label, tip, fn, needs, full) => {
+    const off = needs === 'clip' ? !isVid : needs === 'visual' ? !(sc && (sc.type === 'video' || sc.type === 'image')) : false;
+    return h('button', { class: 'btn ai-tool', type: 'button', 'data-tool': key, 'aria-label': full || label, disabled: off, title: off ? NEED : tip, onClick: fn }, icon(ic), h('span', {}, label));
+  };
+  wrap.append(card('tools', 'Herramientas del clip', h('div', { class: 'ai-tools' },
+    tool('captions', 'captions', 'Subtítulos auto', 'Transcribe y agrega subtítulos automáticos a los videos de la línea de tiempo', autoCaptions, null, 'Subtítulos automáticos'),
+    tool('silences', 'scissors', 'Quitar silencios', 'Corta los silencios del clip seleccionado', () => removeSilences(), 'clip'),
+    tool('retakes', 'split', 'Quitar repetidas', 'Detecta y quita las tomas repetidas del clip seleccionado', () => removeRetakes(), 'clip', 'Quitar tomas repetidas'),
+    tool('pace', 'ripple', 'Auto-ritmo', 'Ajusta el ritmo del clip seleccionado', () => autoPace(), 'visual'),
+    tool('voiceover', 'mic', 'Voz en off', 'Grabá o generá una voz en off', () => openVoiceOver()),
+    tool('styles', 'type', 'Mi estilo', 'Tus estilos de subtítulos guardados', openStyles),
+    tool('reframe-follow', 'user', 'Seguir al que habla', 'Reencuadre: la cámara virtual sigue a quien habla', () => reframe('follow'), 'clip', 'Reencuadre: seguir a quien habla'),
+    tool('reframe-person', 'fit', 'Persona fija', 'Reencuadre: encuadra a una persona fija', () => reframe('person'), 'clip', 'Reencuadre: persona fija'),
+    tool('titles', 'sparkle', 'Ideas de título', 'Títulos que enganchan para el clip seleccionado', () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); }, 'clip'))));
   load(false).catch(e => toast(e.message, 'err'));
   return [head('IA'), body(wrap)];
 
