@@ -546,6 +546,20 @@ def main():
                 return [s('%s'), s('%s'), s('%s'), m.S.undo.length]; })""" % (ro_ids["t0"], ro_ids["a"], ro_ids["b"], ro_ids["c"]))
             step("dragging a split part over the next one swaps them, shows the insert line, and is one undo step",
                  ro_line and ro_after[:3] == [3, 0, 6] and ro_after[3] == ro_ids["u"] + 1, f"line={ro_line}, starts A/B/C={ro_after[:3]}, undo +{ro_after[3] - ro_ids['u']}")
+
+            # now B A C: the last part dragged to the front goes first, then dragged past the end goes last
+            def ro_drag(cid, to_x):
+                box = page.locator(f'.clip[data-id="{cid}"]').bounding_box()
+                page.mouse.move(box["x"] + box["width"] / 2, ro_y); page.mouse.down()
+                page.mouse.move(to_x, ro_y, steps=10); page.mouse.up()
+                return page.evaluate("""import('/js/store.js').then(m => { const s = id => Math.round((m.S.p.clips.find(x => x.id === id).start - %f) * 100) / 100;
+                    return [s('%s'), s('%s'), s('%s')]; })""" % (ro_ids["t0"], ro_ids["a"], ro_ids["b"], ro_ids["c"]))
+            ro_first_box = page.locator(f'.clip[data-id="{ro_ids["b"]}"]').bounding_box()
+            ro_front = ro_drag(ro_ids["c"], ro_first_box["x"] + ro_first_box["width"] * .2)
+            ro_last_box = page.locator(f'.clip[data-id="{ro_ids["a"]}"]').bounding_box()     # A is last now
+            ro_back = ro_drag(ro_ids["c"], ro_last_box["x"] + ro_last_box["width"] + 60)
+            step("the last part dragged onto the first goes to the start, and dragged past the end goes back to the end",
+                 ro_front == [6, 3, 0] and ro_back == [3, 0, 6], f"front A/B/C={ro_front}, end A/B/C={ro_back}")
             page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
                 m.S.redo = []; m.select(null); })""" % ro_undo_before)
 

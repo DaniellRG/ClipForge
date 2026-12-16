@@ -5,7 +5,7 @@ import { seek, toggle } from './preview.js';
 import { openClipMenu, openLaneMenu } from './ctxmenu.js';
 import { PROPS, sliceKf } from './keyframes.js';
 import { rampOf, sliceRamp } from './speedramp.js';
-import { insertPoint, reorderDrop } from './reorder.js';
+import { canAppend, insertPoint, reorderDrop } from './reorder.js';
 import { beatsFor, beatSnapTargets, clipBeatTimes, loadBeats, thinMarks } from './beats.js';
 
 const HEAD = 176;
@@ -332,7 +332,8 @@ function startDrag(e, id, mode) {
   const x0 = e.clientX, y0 = e.clientY, thr = 8 / S.pps, tg = snapTargets(id), sp = c0.speed || 1;
   const a = assetById(c0.asset);
   const maxDur = o.ramp ? o.dur : (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
-  let moved = false, insertAt = null;
+  let moved = false, insertAt = null, mouseAt = null;
+  const clipEl = e.target.closest('.clip'), grab = clipEl ? (x0 - clipEl.getBoundingClientRect().left) / S.pps : 0;   // seconds from the clip's start to the mouse
   const snap = v => { if (!S.snap) return [v, false]; let best = null; for (const t of tg) if (Math.abs(t - v) < thr && (best == null || Math.abs(t - v) < Math.abs(best - v))) best = t; return best == null ? [v, false] : [best, true]; };
   const move = ev => {
     if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return;
@@ -347,7 +348,8 @@ function startDrag(e, id, mode) {
       const lane = document.elementsFromPoint(ev.clientX, ev.clientY).find(n => n.classList && n.classList.contains('lane'));
       if (lane) { const t = trackById(lane.dataset.track); if (t && !t.locked && t.kind === kindOf(c)) c.track = t.id; }
       // over another clip: show where it will be inserted (the rest of the track shifts on drop)
-      const ins = insertPoint(S.p.clips.filter(x => x.track === c.track && x.id !== id), c.start, c.dur);
+      mouseAt = o.start + grab + dx;
+      const ins = insertPoint(S.p.clips.filter(x => x.track === c.track && x.id !== id), c.start, c.dur, mouseAt, canAppend(S.p.clips, id, { start: o.start, track: o.track }));
       insertAt = ins;
       if (ins != null) lineAt = ins;
     } else if (mode === 'trimL') {
@@ -384,7 +386,7 @@ function startDrag(e, id, mode) {
   };
   const up = () => {
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-    if (moved) { const c = clipById(id); if (c && mode !== 'volume' && mode !== 'volume-point' && !(mode === 'move' && reorderDrop(S.p.clips, id, { start: o.start, track: o.track }))) { c.start = freeStart(c.track, c.start, c.dur, id); } if (c && mode === 'volume-point') c.volKeys.sort((a, b) => a[0] - b[0]); for (const t of S.p.tracks.slice()) { /* pistas vacías se conservan */ } touch('timeline'); renderTimeline(); }
+    if (moved) { const c = clipById(id); if (c && mode !== 'volume' && mode !== 'volume-point' && !(mode === 'move' && reorderDrop(S.p.clips, id, { start: o.start, track: o.track }, mouseAt))) { c.start = freeStart(c.track, c.start, c.dur, id); } if (c && mode === 'volume-point') c.volKeys.sort((a, b) => a[0] - b[0]); for (const t of S.p.tracks.slice()) { /* pistas vacías se conservan */ } touch('timeline'); renderTimeline(); }
     snapLine && (snapLine.style.display = 'none', snapLine.classList.remove('insert'));
   };
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
