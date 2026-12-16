@@ -1,5 +1,6 @@
 import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, trackById, assetById, endOf, duration, srcSpan, kindOf, isMedia,
-  freeStart, splitClip, removeClip, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings } from './store.js';
+  freeStart, splitClip, removeClip, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings,
+  trimBounds, dropUnchangedSnapshot, flushRecoveryDraft } from './store.js';
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
 import { openClipMenu, openLaneMenu } from './ctxmenu.js';
@@ -332,7 +333,8 @@ function startDrag(e, id, mode) {
   const x0 = e.clientX, y0 = e.clientY, thr = 8 / S.pps, tg = snapTargets(id), sp = c0.speed || 1;
   const a = assetById(c0.asset);
   const maxDur = o.ramp ? o.dur : (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
-  let moved = false, insertAt = null, mouseAt = null;
+  const bounds = trimBounds(c0);   // a trim never grows into the neighbouring clips
+  let moved = false, insertAt = null, mouseAt = null, frame = 0, paintLine = null;
   const clipEl = e.target.closest('.clip'), grab = clipEl ? (x0 - clipEl.getBoundingClientRect().left) / S.pps : 0;   // seconds from the clip's start to the mouse
   const snap = v => { if (!S.snap) return [v, false]; let best = null; for (const t of tg) if (Math.abs(t - v) < thr && (best == null || Math.abs(t - v) < Math.abs(best - v))) best = t; return best == null ? [v, false] : [best, true]; };
   const move = ev => {
@@ -353,15 +355,17 @@ function startDrag(e, id, mode) {
       insertAt = ins;
       if (ins != null) lineAt = ins;
     } else if (mode === 'trimL') {
-      let d = clamp(dx, o.ramp ? 0 : Math.max(-o.start, isMedia(c) ? -o.in / sp : -Infinity), o.dur - .1);   // a ramped clip only shrinks: its curve cannot grow
-      const [s1, h1] = snap(o.start + d); if (h1) { d = s1 - o.start; lineAt = s1; }
+      const lowest = Math.max(o.ramp ? 0 : Math.max(-o.start, isMedia(c) ? -o.in / sp : -Infinity), bounds.lo - o.start);   // a ramped clip only shrinks: its curve cannot grow
+      let d = clamp(dx, lowest, o.dur - .1);
+      const [s1, h1] = snap(o.start + d); if (h1 && s1 - o.start >= lowest && s1 - o.start <= o.dur - .1) { d = s1 - o.start; lineAt = s1; }
       c.start = o.start + d; c.dur = o.dur - d; if (isMedia(c) || c.type === 'image') c.in = o.in + d * sp;
       if (o.ramp) { const w = sliceRamp(o.ramp, d, Infinity); if (w) { c.in = o.in + w.srcStart; c.ramp = w.ramp; } }
       if (o.volKeys && o.volKeys.length) c.volKeys = [[0, volumeAt(o.volKeys, d, o.vol)], ...o.volKeys.filter(k => k[0] > d).map(k => [k[0] - d, k[1]])];
       if (o.kf) c.kf = sliceKf(o.kf, d, o.dur);
     } else if (mode === 'trimR') {
-      let nd = clamp(o.dur + dx, .1, maxDur);
-      const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= maxDur) { nd = s1 - o.start; lineAt = s1; }
+      const longest = Math.min(maxDur, bounds.hi - o.start);
+      let nd = clamp(o.dur + dx, .1, longest);
+      const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= longest) { nd = s1 - o.start; lineAt = s1; }
       c.dur = Math.max(.1, nd);
       if (o.ramp) { const w = sliceRamp(o.ramp, 0, c.dur); if (w) c.ramp = w.ramp; }
       if (o.volKeys && o.volKeys.length) c.volKeys = [...o.volKeys.filter(k => k[0] < c.dur), [c.dur, volumeAt(o.volKeys, c.dur, o.vol)]];
@@ -375,21 +379,38 @@ function startDrag(e, id, mode) {
         c.volKeys[volumeKeyIndex] = [time, Math.round(level * 200) / 100];
       } else c.vol = Math.round(level * 200) / 100;
     } else {
-      let nd = clamp(o.dur + dx, .1, maxDur);
-      const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= maxDur) { nd = s1 - o.start; lineAt = s1; }
+      const longest = Math.min(maxDur, bounds.hi - o.start);
+      let nd = clamp(o.dur + dx, .1, longest);
+      const [s1, h1] = snap(o.start + nd); if (h1 && s1 - o.start <= longest) { nd = s1 - o.start; lineAt = s1; }
       c.dur = Math.max(.1, nd);
     }
-    touch('timeline'); renderTimeline();      // rebuilds the snap line, so style it afterwards
-    snapLine.classList.toggle('insert', insertAt != null);
-    snapLine.style.display = lineAt == null ? 'none' : 'block';
-    if (lineAt != null) snapLine.style.left = (HEAD + lineAt * S.pps) + 'px';
+    paintLine = lineAt;
+    if (!frame) frame = requestAnimationFrame(paint);   // many pointermoves per frame: the data follows every one, the DOM is rebuilt once
   };
+  const paint = () => {
+    frame = 0;
+    touch('timeline');                                  // its 'project' listener rebuilds the timeline (and the snap line), so style it afterwards
+    snapLine.classList.toggle('insert', insertAt != null);
+    snapLine.style.display = paintLine == null ? 'none' : 'block';
+    if (paintLine != null) snapLine.style.left = (HEAD + paintLine * S.pps) + 'px';
+  };
+  // Release, a cancelled pointer (touch gesture taken over by the browser) and losing focus all end the drag the same way,
+  // so the listeners never outlive it.
   const up = () => {
-    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-    if (moved) { const c = clipById(id); if (c && mode !== 'volume' && mode !== 'volume-point' && !(mode === 'move' && reorderDrop(S.p.clips, id, { start: o.start, track: o.track }, mouseAt))) { c.start = freeStart(c.track, c.start, c.dur, id); } if (c && mode === 'volume-point') c.volKeys.sort((a, b) => a[0] - b[0]); for (const t of S.p.tracks.slice()) { /* pistas vacías se conservan */ } touch('timeline'); renderTimeline(); }
+    for (const [type, fn] of [['pointermove', move], ['pointerup', up], ['pointercancel', up], ['blur', up]]) window.removeEventListener(type, fn);
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    if (moved) {
+      const c = clipById(id);
+      // Only a moved clip lands in a free slot (or is reordered); trims were already limited to the room they have.
+      if (c && mode === 'move' && !reorderDrop(S.p.clips, id, { start: o.start, track: o.track }, mouseAt)) c.start = freeStart(c.track, c.start, c.dur, id);
+      if (c && mode === 'volume-point') c.volKeys.sort((a, b) => a[0] - b[0]);
+      if (dropUnchangedSnapshot()) renderTimeline();   // dragged out and back: nothing changed, so no undo step and no save
+      else { touch('timeline'); flushRecoveryDraft(); }
+    }
     snapLine && (snapLine.style.display = 'none', snapLine.classList.remove('insert'));
   };
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up); window.addEventListener('blur', up);
 }
 
 // ---------- cursor ----------

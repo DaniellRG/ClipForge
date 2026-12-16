@@ -1,6 +1,6 @@
 import { tapMedia, setTapGain, untapMedia } from './meter.js';
 import { rampOf, clipOffset, clipSpeedAt } from './speedramp.js';
-import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt } from './store.js';
+import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt, projectVersion } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
 import { transitionMap, transitionState } from './transitions.js';
@@ -279,10 +279,13 @@ function updateText(n, c, tr, t, active, z) {
       background: cs.box ? rgba(cs.out, .75) : 'transparent', padding: cs.box ? '.1em .3em' : '0', borderRadius: cs.box ? '.15em' : '0',
       textShadow: cs.glow ? `0 0 ${fs * .25}px ${cs.hl || cs.base}` : (cs.shadow ? `0 ${fs * cs.shadow}px ${fs * cs.shadow * 1.5}px rgba(0,0,0,.6)` : 'none'),
     });
-    const key = JSON.stringify(words);
-    if (n.key !== key) {
-      n.key = key; el.textContent = '';
-      words.forEach((w, j) => { if (j) el.append(' '); el.append(h('span', { 'data-j': j }, w[0])); });
+    if (n.wordsRef !== words || n.keyVer !== projectVersion()) {   // the words only change with a project change: not worth stringifying every frame
+      n.wordsRef = words; n.keyVer = projectVersion();
+      const key = JSON.stringify(words);
+      if (n.key !== key) {
+        n.key = key; el.textContent = '';
+        words.forEach((w, j) => { if (j) el.append(' '); el.append(h('span', { 'data-j': j }, w[0])); });
+      }
     }
     const rel = t - c.start;
     let ai = -1; words.forEach((w, j) => { if (w[1] <= rel) ai = j; });
@@ -300,10 +303,16 @@ function updateText(n, c, tr, t, active, z) {
 }
 
 // ---------- render ----------
+let tmCache = { ver: -1, p: null, fps: 0, map: null };
+function transitions() {   // recomputed only when the project changed, not on every playback frame
+  const ver = projectVersion(), f = fps();
+  if (tmCache.ver !== ver || tmCache.p !== S.p || tmCache.fps !== f) tmCache = { ver, p: S.p, fps: f, map: transitionMap(S.p.clips, f) };
+  return tmCache.map;
+}
 export function render() {
   if (!S.p) return;
   const t = S.t, order = S.p.tracks.map(x => x.id), live = new Set();
-  const tm = transitionMap(S.p.clips, fps());
+  const tm = transitions();
   for (const c of S.p.clips) {
     const tr = trackById(c.track); if (!tr) continue;
     const tin = tm.incoming.get(c.id) || null, tout = tm.outgoing.get(c.id) || null, ext = tout ? tout.dur : 0;
@@ -423,7 +432,7 @@ function onMove(e) {
       if (k.includes('n') || k.includes('s')) stretch(c, drag, 'y', k.includes('s') ? 1 : -1, dy);
     }
   }
-  touch('preview'); render();
+  touch('preview');   // the 'project' listener below renders once; a second render() here doubled the work of every move
 }
 function onUp() { drag = null; window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); emit('inspect-refresh'); }
 

@@ -44,12 +44,12 @@ CREATE TABLE IF NOT EXISTS caption_styles(
 def _conn():
     c = sqlite3.connect(DB_PATH, timeout=30)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
     return c
 
 
 def init_db():
     with closing(_conn()) as c:
+        c.execute("PRAGMA journal_mode=WAL")  # stored in the database file: set once here, not on every connection
         c.executescript(SCHEMA)
         asset_columns = {row[1] for row in c.execute("PRAGMA table_info(assets)")}
         if "detected_language" not in asset_columns:
@@ -69,6 +69,12 @@ def recover_interrupted_jobs():
     """Mark jobs left queued/running by a previous process. Call only from the process that owns the server,
     never on import, or a second launch would break the jobs of the instance already running."""
     ex("UPDATE jobs SET status='interrupted',message='Interrumpido al cerrar la aplicación' WHERE status IN ('queued','running')")
+
+
+def prune_old_jobs(days=30):
+    """Finished jobs older than `days` are history nobody reads; active ones are never touched."""
+    return ex_count("DELETE FROM jobs WHERE status IN ('done','failed','cancelled','interrupted','retried') "
+                    "AND COALESCE(updated_at,created_at) < datetime('now', ?)", (f"-{int(days)} days",))
 
 
 def q(sql, args=()):

@@ -6,10 +6,10 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, abort
 
 from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, titles, tts
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
-from .db import create_snapshot, delete_project, ex, init_db, one, q, recover_interrupted_jobs, restore_snapshot, save_project
+from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_jobs, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
-from .jobs import cancel_job, claim_retry, get_job, set_retry_data, start_job
-from .timeline_render import ASPECTS, render_project
+from .jobs import cancel_job, cancel_jobs_of_type, claim_retry, get_job, set_retry_data, start_job
+from .timeline_render import ASPECTS, cleanup_render_dirs, render_project
 
 STATIC = Path(__file__).parent / "static"
 app = Flask(__name__, static_folder=str(STATIC), static_url_path="")
@@ -127,6 +127,11 @@ def on_error(e):
 @app.errorhandler(InvalidRequest)
 def on_invalid_request(e):
     return err(str(e), 400)
+
+
+@app.errorhandler(media.MissingSource)
+def on_missing_source(e):
+    return err(str(e), 404)
 
 
 # ---------------- páginas / estado ----------------
@@ -295,7 +300,7 @@ def style_delete(sid):
 
 @app.post("/api/caption-styles")
 def caption_style_create():
-    payload, error = _caption_style_payload(request.json or {})
+    payload, error = _caption_style_payload(json_object())
     if error:
         return err(error)
     name, style = payload
@@ -358,11 +363,20 @@ def upload():
     if ext not in ALLOWED_EXT:
         return err(f"Formato no soportado ({ext})")
     dest = IMPORTS / f"{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
-    f.save(dest)
+    _save_upload(f, dest)
     name = request.form.get("name") or Path(f.filename).stem
     jid = start_job("import", lambda upd: ingest.register_asset(name, dest, "upload", None, upd),
                     cleanup=lambda: _discard_unregistered_upload(dest))
     return jsonify({"job_id": jid})
+
+
+def _save_upload(f, dest):
+    """Write the uploaded file; a failure part-way (disk full, dropped connection) leaves no half file behind."""
+    try:
+        f.save(dest)
+    except BaseException:
+        Path(dest).unlink(missing_ok=True)
+        raise
 
 
 def _discard_unregistered_upload(path):
@@ -382,7 +396,7 @@ def relink_asset(aid):
     if ext not in ALLOWED_EXT:
         return err(f"Formato no soportado ({ext})")
     dest = IMPORTS / f"relink_{aid}_{uuid.uuid4().hex[:8]}{ext}"
-    f.save(dest)
+    _save_upload(f, dest)
 
     # The uploaded replacement is removed if the job fails or is cancelled before adopting it.
     return jsonify({"job_id": start_job("relink", lambda upd: ingest.relink_asset(aid, dest, upd),
@@ -676,9 +690,7 @@ def _youtube_clip_ranges(value):
 
 @app.post("/api/youtube/clips/manual")
 def youtube_clips_manual():
-    body = request.json or {}
-    if not isinstance(body, dict):
-        return err("Los datos del video no son válidos.")
+    body = json_object()
     try:
         platform, url = ingest.normalize_clip_url(body.get("url"))
         browser = ingest.normalize_youtube_browser(body.get("browser")) if platform == "youtube" else None
@@ -690,9 +702,7 @@ def youtube_clips_manual():
 
 @app.post("/api/youtube/clips/ai")
 def youtube_clips_ai():
-    body = request.json or {}
-    if not isinstance(body, dict):
-        return err("Los datos del video no son válidos.")
+    body = json_object()
     try:
         platform, url = ingest.normalize_clip_url(body.get("url"))
         browser = ingest.normalize_youtube_browser(body.get("browser")) if platform == "youtube" else None
@@ -776,8 +786,10 @@ def asset_media(aid):
 def asset_thumb(aid):
     a = need_asset(aid)
     if a["kind"] == "image":
+        if not Path(a["path"] or "").is_file():
+            raise media.MissingSource("El archivo ya no existe en disco")
         return send_file(a["path"], max_age=3600)
-    t = media.thumb(a)
+    t = media.with_source(a, lambda: media.thumb(a), proxy=True)
     return send_file(t, max_age=3600) if t else abort(404)
 
 
@@ -789,7 +801,8 @@ def asset_sprite(aid):
     def arg(key, default=None):
         value = request.args.get(key)
         return default if value is None else request_number(value, key)
-    return send_file(media.sprite(a, arg("start", 0), arg("duration"), arg("step")), max_age=3600)
+    start, duration, step = arg("start", 0), arg("duration"), arg("step")
+    return send_file(media.with_source(a, lambda: media.sprite(a, start, duration, step)), max_age=3600)
 
 
 @app.get("/api/assets/<int:aid>/peaks")
@@ -797,7 +810,7 @@ def asset_peaks(aid):
     a = need_asset(aid)
     if not a["has_audio"]:
         return jsonify({"per_sec": 20, "peaks": []})
-    return Response(media.peaks(a), mimetype="application/json")
+    return Response(media.with_source(a, lambda: media.peaks(a)), mimetype="application/json")
 
 
 # ---------------- IA ----------------
@@ -849,7 +862,7 @@ def transcript(aid):
 @app.post("/api/assets/<int:aid>/translate-lines")
 def translate_caption_lines(aid):
     need_asset(aid)
-    b = request.json or {}
+    b = json_object()
     source, target = b.get("source_language"), b.get("target_language")
     texts = b.get("texts")
     if source not in ("en", "es") or target not in ("en", "es"):
@@ -1169,7 +1182,7 @@ def aiclip_project(cid):
     c = one("SELECT * FROM ai_clips WHERE id=?", (cid,))
     if not c:
         return err("No existe", 404)
-    b = request.json or {}
+    b = json_object()
 
     def run(upd):
         p = _project_from_aiclip(c, b)
@@ -1181,7 +1194,7 @@ def aiclip_project(cid):
 @app.post("/api/ai-clips/export")
 def aiclips_export():
     """Exporta varios clips de la IA directo (lote)."""
-    b = request.json or {}
+    b = json_object()
     return jsonify({"job_id": start_job("aibatch", lambda upd: _run_ai_batch(b, upd), {"kind": "aibatch", "options": b})})
 
 
@@ -1381,7 +1394,7 @@ def encoders_list():
 
 @app.post("/api/projects/<int:pid>/export")
 def export(pid):
-    b = request.json or {}
+    b = json_object()
     r = one("SELECT * FROM projects WHERE id=?", (pid,))
     if not r:
         return err("Proyecto no encontrado", 404)
@@ -1394,6 +1407,7 @@ def export(pid):
     except ValueError as e:
         raise InvalidRequest(str(e))
     retry = {"kind": "export", "project_id": pid, "project": proj, "options": opts}
+    cancel_jobs_of_type("preview")   # the auto preview must never make an export wait for the render lock
     return jsonify({"job_id": start_job("export", lambda upd: _do_export(pid, proj, opts, upd), retry)})
 
 
@@ -1576,7 +1590,7 @@ def exports_list():
 def _exp(eid):
     r = one("SELECT * FROM exports WHERE id=?", (eid,))
     if not r or not Path(r["file_path"]).exists():
-        abort(err("Archivo no encontrado", 404))
+        abort(make_response(err("Archivo no encontrado", 404)))
     return r
 
 
@@ -1595,7 +1609,11 @@ def export_stream(eid):
 def export_del(eid):
     r = one("SELECT * FROM exports WHERE id=?", (eid,))
     if r:
-        Path(r["file_path"]).unlink(missing_ok=True)
+        try:
+            Path(r["file_path"]).unlink(missing_ok=True)
+        except PermissionError:
+            # Windows refuses to delete a file a player still has open: keep the row so the file is not orphaned.
+            return err("El video está abierto en otro programa. Cerralo y volvé a intentar.", 409)
         ex("DELETE FROM exports WHERE id=?", (eid,))
     return jsonify({"ok": True})
 
@@ -1641,6 +1659,19 @@ def _open_when_ready(url, timeout=60):
     return False
 
 
+def startup_housekeeping():
+    """State left by a previous run and caches nobody needs any more. Only the instance that owns the port runs this."""
+    recover_interrupted_jobs()
+    ingest.cleanup_youtube_clip_temp()
+    derive.cleanup_work()
+    for step in (cleanup_render_dirs, media.sweep_caches, prune_old_jobs):
+        try:
+            step()
+        except Exception:
+            import traceback
+            traceback.print_exc()   # housekeeping must never stop the app from starting
+
+
 def run(host="127.0.0.1", port=None, open_browser=False):
     port = int(port or os.getenv("CLIPFORGE_PORT") or 8000)
     url = f"http://{host}:{port}"
@@ -1654,9 +1685,7 @@ def run(host="127.0.0.1", port=None, open_browser=False):
               f"Cerrá ese programa o elegí otro puerto, por ejemplo:  set CLIPFORGE_PORT=8010  y volvé a abrir run.bat")
         return 1
     # Only the instance that owns the port recovers state left by a previous run.
-    recover_interrupted_jobs()
-    ingest.cleanup_youtube_clip_temp()
-    derive.cleanup_work()
+    startup_housekeeping()
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
     print(f"ClipForge Studio en {url}  (cerrá esta ventana para salir)")

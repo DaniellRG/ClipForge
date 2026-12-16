@@ -168,6 +168,19 @@ def main():
             step("stage click adds no undo step, drag adds one", after_click == before and after_drag == before + 1,
                  f"undo {before} → click {after_click} → drag {after_drag}")
 
+            # --- one preview render per move of a stage drag (the move used to render twice) ---
+            page.evaluate("""(() => { window.__wrapRects = 0; const orig = Element.prototype.getBoundingClientRect;
+                Element.prototype.getBoundingClientRect = function () { if (this.id === 'stage-wrap') window.__wrapRects++; return orig.call(this); };
+                window.__origRect = orig; })()""")
+            page.mouse.move(cx, cy); page.mouse.down()
+            page.evaluate("window.__wrapRects = 0")
+            page.mouse.move(cx - 30, cy - 10, steps=10)
+            wrap_rects = page.evaluate("window.__wrapRects")
+            page.mouse.up()
+            page.evaluate("(() => { Element.prototype.getBoundingClientRect = window.__origRect; })()")
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            step("a stage drag renders the preview once per move", wrap_rects <= 12, f"{wrap_rects} renders for 10 moves")
+
             # --- accessibility: keyboard reach, labels, dialog focus ---
             page.keyboard.press("Escape")
             add_btn = page.locator(".card button.add").first
@@ -562,6 +575,58 @@ def main():
                  ro_front == [6, 3, 0] and ro_back == [3, 0, 6], f"front A/B/C={ro_front}, end A/B/C={ro_back}")
             page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
                 m.S.redo = []; m.select(null); })""" % ro_undo_before)
+
+            # --- trims stop at the neighbouring clip, dragging is cheap, and a drag that changes nothing leaves no undo step ---
+            tm_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            tm_ids = page.evaluate("""import('/js/store.js').then(m => {
+                const t0 = Math.ceil(m.duration()) + 2; let tid;
+                m.change(p => { const tr = m.addTrack('video', 'E2E recortar'); tid = tr.id;
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: t0, dur: 9, in: 5 })); });
+                const a = m.S.p.clips.at(-1).id, b = m.splitClip(a, t0 + 3);
+                return { a, b, t0 }; })""")
+            page.evaluate("document.querySelectorAll('.toast').forEach(t => t.remove())")
+            page.wait_for_timeout(300)
+            page.locator(f'.clip[data-id="{tm_ids["a"]}"]').scroll_into_view_if_needed()
+            tm_state = """import('/js/store.js').then(m => { const r = id => { const c = m.S.p.clips.find(x => x.id === id); return [Math.round((c.start - %f) * 100) / 100, Math.round(c.dur * 100) / 100]; };
+                return [r('%s'), r('%s'), m.S.undo.length]; })""" % (tm_ids["t0"], tm_ids["a"], tm_ids["b"])
+            handle_r = page.locator(f'.clip[data-id="{tm_ids["a"]}"] .hd.r').bounding_box()
+            hy = handle_r["y"] + handle_r["height"] / 2
+            page.mouse.move(handle_r["x"] + handle_r["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_r["x"] + 160, hy, steps=8); page.mouse.up()
+            trim_r = page.evaluate(tm_state)
+            handle_l = page.locator(f'.clip[data-id="{tm_ids["b"]}"] .hd.l').bounding_box()
+            page.mouse.move(handle_l["x"] + handle_l["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_l["x"] - 150, hy, steps=8); page.mouse.up()
+            trim_l = page.evaluate(tm_state)
+            step("trimming into a neighbouring clip stops at its edge instead of moving the clip",
+                 trim_r[0] == [0, 3] and trim_r[1] == [3, 6] and trim_l[0] == [0, 3] and trim_l[1] == [3, 6],
+                 f"after right trim A/B={trim_r[:2]}, after left trim A/B={trim_l[:2]}")
+            # a trim that has room still works as before, one undo step each
+            handle_r = page.locator(f'.clip[data-id="{tm_ids["b"]}"] .hd.r').bounding_box()
+            u0 = trim_l[2]
+            page.mouse.move(handle_r["x"] + handle_r["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_r["x"] - 90, hy, steps=6); page.mouse.up()
+            trim_free = page.evaluate(tm_state)
+            step("a trim with free room still shortens the clip as one undo step",
+                 trim_free[1][0] == 3 and trim_free[1][1] < 6 and trim_free[2] == u0 + 1, f"B={trim_free[1]}, undo +{trim_free[2] - u0}")
+            # dragging a clip away and back to where it started adds no undo step and renders the timeline at most once per move
+            page.evaluate("""(() => { window.__tlRenders = 0; const inner = document.querySelector('#tl-inner');
+                window.__obs = new MutationObserver(rs => { for (const r of rs) if (r.target === inner && r.removedNodes.length) window.__tlRenders++; });
+                window.__obs.observe(inner, { childList: true }); })()""")
+            clip_b = page.locator(f'.clip[data-id="{tm_ids["b"]}"]').bounding_box()
+            bx, by = clip_b["x"] + clip_b["width"] / 2, clip_b["y"] + clip_b["height"] / 2
+            u1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.mouse.move(bx, by); page.mouse.down()
+            page.mouse.move(bx + 60, by, steps=10); page.mouse.move(bx, by, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(100)
+            u2 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            tl_renders = page.evaluate("window.__obs.takeRecords().length + window.__tlRenders")
+            page.evaluate("window.__obs.disconnect()")
+            step("dragging a clip out and back leaves no undo step and rebuilds the timeline at most once per move",
+                 u2 == u1 and tl_renders <= 22, f"undo {u1} → {u2}, {tl_renders} timeline rebuilds for 20 moves")
+            page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
+                m.S.redo = []; m.select(null); })""" % tm_undo_before)
 
             # --- "Clips desde enlace" recognises a Kick VOD and previews it through the HLS proxy path (no network) ---
             hls_dir = scratch / "hls"

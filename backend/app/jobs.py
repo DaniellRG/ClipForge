@@ -1,5 +1,5 @@
 import json, threading, traceback
-from .db import ex, ex_count, one
+from .db import ex, ex_count, one, q
 
 _LOCK = threading.Lock()  # un trabajo pesado a la vez (cola simple)
 _CANCEL = {}  # job id -> threading.Event, only while the job is queued or running
@@ -83,6 +83,15 @@ def cancel_job(jid):
                 "WHERE id=? AND status='queued'", (jid,)):
         return "cancelled"
     return "cancelling"
+
+
+def cancel_jobs_of_type(type_):
+    """Cancel every queued or running job of a type (e.g. the auto preview when an export starts). Returns how many."""
+    n = 0
+    for row in q("SELECT id FROM jobs WHERE type=? AND status IN ('queued','running')", (type_,)):
+        if cancel_job(row["id"]) in ("cancelled", "cancelling"):
+            n += 1
+    return n
 
 
 def claim_retry(jid):
