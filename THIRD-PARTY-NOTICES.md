@@ -1,0 +1,42 @@
+# Avisos de terceros / Third-party notices
+
+ClipForge Studio is distributed with the open-source components below. Each keeps its own license.
+Full license texts are in each project's repository and inside the installed `_internal` folder.
+
+## Bundled in the Windows installer
+
+| Component | License |
+| --- | --- |
+| Python runtime | PSF License 2.0 |
+| Flask, Werkzeug, Jinja2, MarkupSafe, ItsDangerous, Click, Blinker | BSD-3-Clause |
+| Waitress | Zope Public License 2.1 |
+| NumPy | BSD-3-Clause (plus 0BSD, MIT, Zlib, CC0 for bundled parts) |
+| OpenCV (opencv-python-headless) | Apache-2.0 (its wheel also carries LGPL-2.1 FFmpeg-based video I/O libraries from OpenCV) |
+| faster-whisper | MIT |
+| CTranslate2 | MIT |
+| ONNX Runtime | MIT |
+| Hugging Face Hub, Tokenizers | Apache-2.0 |
+| SentencePiece, Stanza | Apache-2.0 |
+| yt-dlp | Unlicense (public domain) |
+| Argos Translate | MIT |
+| pywebview | BSD-3-Clause |
+| pythonnet, clr-loader | MIT |
+| PyInstaller bootloader | GPL-2.0-or-later with the PyInstaller exception, which permits distributing the built application under any license |
+| certifi | MPL-2.0 |
+| tqdm | MPL-2.0 and MIT |
+| Requests, urllib3 | Apache-2.0 / MIT |
+| PyYAML | MIT |
+| Microsoft Edge WebView2 Evergreen bootstrapper | Microsoft redistributable license terms |
+
+## Not bundled
+
+- **FFmpeg** is licensed under the GPL (the build used here is GPLv3). It is NOT included: the installer uses the copy
+  already on the PC or installs `Gyan.FFmpeg` through WinGet. ClipForge Studio runs `ffmpeg` and `ffprobe` as separate programs.
+- **PyAV** is NOT included. Its wheel bundles GPL FFmpeg libraries (x264/x265). Audio for transcription is decoded
+  by the system FFmpeg; a minimal stand-in module (`app/av_stub`) only satisfies faster-whisper's `import av`.
+- **Piper** (GPL-3.0) voices and engine are optional, downloaded on demand and run as a separate process.
+- **AI models** (Whisper, translation packages) are downloaded when first used and keep their own licenses.
+
+## Installer tooling
+
+The setup is built with Inno Setup (Inno Setup License) and the app with PyInstaller.

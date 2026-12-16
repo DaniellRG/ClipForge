@@ -1,0 +1,12 @@
+/* Update windows. They reuse the editor's modal look (.modal, .mh, .mb, .mf, .btn, .prog). */
+.upd-mask{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:1200}
+.upd-modal{width:min(94vw,520px);min-width:0}
+.upd-body{display:flex;flex-direction:column;gap:10px;user-select:text}
+.upd-body p{margin:0}
+.upd-sec h4{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
+.upd-sec ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.upd-meta{margin-top:2px}
+.upd-pct-row{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.upd-bar{height:10px}
+.upd-modal .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.upd-modal .hint{color:var(--muted)}

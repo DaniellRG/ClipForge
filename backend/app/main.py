@@ -1672,6 +1672,11 @@ def startup_housekeeping():
             traceback.print_exc()   # housekeeping must never stop the app from starting
 
 
+# In-app updates from GitHub Releases (routes behind guard_local_origin like every other API route).
+from . import updates  # noqa: E402
+updates.register(app)
+
+
 def run(host="127.0.0.1", port=None, open_browser=False):
     port = int(port or os.getenv("CLIPFORGE_PORT") or 8000)
     url = f"http://{host}:{port}"

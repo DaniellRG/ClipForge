@@ -10,6 +10,17 @@ Editor de video local con línea de tiempo, IA para sugerir clips (Shorts / Reel
 Si el puerto 8000 está ocupado por otro programa, `run.bat` lo explica; podés usar otro con `set CLIPFORGE_PORT=8010` antes de abrirlo. Si ClipForge ya estaba abierto, reutiliza esa ventana.
 
 Tus datos (medios, proyectos, exportados) quedan en `C:\Users\TU_USUARIO\ClipForgeStudioData`
+
+### Instalador de Windows y actualizaciones
+También hay una versión instalable (`ClipForgeStudio-Setup.exe`): se abre en su propia ventana, sin navegador ni Python, y no incluye FFmpeg (usa el que ya tengas o lo instala con winget). Al abrirse, la app busca sola si hay una versión nueva en los [Releases de GitHub](https://github.com/DaniellRG/ClipForge/releases): muestra qué se corrigió, arregló y mejoró, descarga el instalador con barra de progreso, verifica su SHA-256 y pregunta si reiniciar ahora o después.
+
+**Publicar una versión nueva** (solo quien publica; necesita PyInstaller, Inno Setup 6 y `gh auth login`):
+
+```powershell
+.\packaging\publish_release.ps1 -Version 1.1.0 -Notes notas-1.1.0.md
+```
+
+`notas-1.1.0.md` es Markdown con los títulos `## Corregido`, `## Arreglado` y `## Mejorado`. El script sube la versión en `backend/app/version.py`, compila con PyInstaller e Inno Setup, calcula el SHA-256 y crea el Release con `gh` subiendo `ClipForgeStudio-Setup.exe` y `ClipForgeStudio-Setup.exe.sha256`. Con `-DryRun` hace todo menos publicar. Los avisos de licencias de lo que se distribuye están en `THIRD-PARTY-NOTICES.md`.
 (se cambia con la variable `CLIPFORGE_STORAGE`). `update.bat` actualiza los componentes (incluido yt-dlp) si YouTube falla.
 
 ## Pantalla

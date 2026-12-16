@@ -1,0 +1,47 @@
+# PyInstaller onedir build. FFmpeg, WebView2 Runtime, and AI models are not bundled.
+from PyInstaller.utils.hooks import collect_all
+from pathlib import Path
+
+root = Path(SPECPATH)
+datas = [
+    (str(root / "backend" / "app" / "static"), "app/static"),
+    (str(root / "backend" / "app" / "models"), "app/models"),
+    (str(root / "packaging" / "assets" / "clipforge.ico"), "packaging/assets"),
+    (str(root / "THIRD-PARTY-NOTICES.md"), "."),
+]
+binaries = []
+hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "waitress", "webview", "webview.platforms.edgechromium"]
+for package in (
+    "flask", "waitress", "numpy", "cv2", "faster_whisper", "ctranslate2",
+    "yt_dlp", "argostranslate", "webview", "clr_loader", "pythonnet",
+):
+    package_datas, package_binaries, package_hiddenimports = collect_all(package)
+    datas += package_datas
+    binaries += package_binaries
+    hiddenimports += package_hiddenimports
+
+a = Analysis(
+    [str(root / "backend" / "desktop_entry.py")],
+    pathex=[str(root / "backend")],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    # PyAV's wheel bundles GPL FFmpeg libraries (x264/x265): it is never shipped. app.av_stub stands in for the
+# `import av` inside faster-whisper; audio is decoded by the system FFmpeg (see app/ai.py decode_audio).
+excludes=["av", "piper_tts", "torch", "torchaudio", "tensorflow"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz, a.scripts, [], exclude_binaries=True, name="ClipForgeStudio",
+    debug=False, bootloader_ignore_signals=False, strip=False, upx=True,
+    console=False, disable_windowed_traceback=False,
+    icon=str(root / "packaging" / "assets" / "clipforge.ico"),
+)
+coll = COLLECT(
+    exe, a.binaries, a.datas, strip=False, upx=True,
+    upx_exclude=[], name="ClipForgeStudio",
+)
