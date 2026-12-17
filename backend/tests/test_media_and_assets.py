@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app import ai, config, db, ffmpeg_utils, ingest, main, media, timeline_render
+from app import ai, asset_presence, config, db, ffmpeg_utils, ingest, main, media, timeline_render
 from conftest import wait_job
 
 
@@ -22,6 +22,34 @@ def test_asset_used_by_project_cannot_be_deleted(client, tmp_path):
     r = client.delete(f"/api/assets/{aid}")
     assert r.status_code == 409
     assert db.one("SELECT id FROM assets WHERE id=?", (aid,))
+
+
+def test_asset_list_batches_checks_by_directory_and_detects_external_deletion(client, tmp_path, monkeypatch):
+    sources = [tmp_path / f"listed_{i}.mp4" for i in range(3)]
+    asset_ids = []
+    for i, src in enumerate(sources):
+        src.write_bytes(b"x")
+        asset_ids.append(_asset(src))
+    scans = []
+    original_scandir = asset_presence.os.scandir
+
+    def count_directory_scan(path="."):
+        if Path(path) == tmp_path:
+            scans.append(path)
+        return original_scandir(path)
+
+    monkeypatch.setattr(asset_presence.os, "scandir", count_directory_scan)
+    first = client.get("/api/assets")
+    first_rows = {item["id"]: item for item in first.get_json()}
+    assert all(first_rows[aid]["missing"] is False for aid in asset_ids)
+    assert len(scans) == 1
+
+    sources[1].unlink()
+    refreshed = client.get("/api/assets")
+    refreshed_rows = {item["id"]: item for item in refreshed.get_json()}
+    assert refreshed_rows[asset_ids[1]]["missing"] is True
+    assert refreshed_rows[asset_ids[0]]["missing"] is False
+    assert len(scans) == 2
 
 
 def test_deleting_path_import_keeps_source_but_removes_owned_proxy_and_cache(client, tmp_path):

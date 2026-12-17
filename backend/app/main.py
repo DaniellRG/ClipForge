@@ -5,10 +5,12 @@ from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
 from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, titles, tts
+from .asset_presence import files_exist as _asset_files_exist
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_jobs, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, cancel_jobs_of_type, claim_retry, get_job, set_retry_data, start_job
+from .project_listing import project_list_metadata
 from .timeline_render import ASPECTS, cleanup_render_dirs, render_project
 
 STATIC = Path(__file__).parent / "static"
@@ -74,9 +76,9 @@ def safe(s):
     return re.sub(r"[^\w\- ]+", "", s or "", flags=re.U).strip().replace(" ", "_")[:40] or "video"
 
 
-def _pub(a):
+def _pub(a, exists):
     a = dict(a)
-    a["missing"] = not Path(a.get("path") or "").is_file()
+    a["missing"] = not exists
     a.pop("path", None)
     a.pop("proxy_path", None)
     return a
@@ -324,7 +326,9 @@ def job(jid):
 # ---------------- biblioteca de medios ----------------
 @app.get("/api/assets")
 def assets():
-    return jsonify([_pub(a) for a in q("SELECT * FROM assets WHERE source_type IS NULL OR source_type!='youtube_clip_temp' ORDER BY id DESC")])
+    rows = q("SELECT * FROM assets WHERE source_type IS NULL OR source_type!='youtube_clip_temp' ORDER BY id DESC")
+    existing = _asset_files_exist(a.get("path") for a in rows)
+    return jsonify([_pub(asset, existing[index]) for index, asset in enumerate(rows)])
 
 
 def _clear_asset_cache(aid):
@@ -1223,26 +1227,9 @@ def projects_list():
     rows = q("SELECT id,name,created_at,updated_at,data FROM projects ORDER BY updated_at DESC")
     out = []
     for r in rows:
-        try:
-            d = json.loads(r.pop("data") or "{}")
-            clips = d.get("clips", []) if isinstance(d, dict) else None
-            if not isinstance(clips, list):
-                raise ValueError
-            r["aspect"], r["clips"], r["damaged"] = d.get("aspect"), len(clips), False
-            r["thumb_asset"] = _preview_asset(clips)
-        except (TypeError, ValueError):
-            r["aspect"], r["clips"], r["damaged"] = None, 0, True  # still listed so it can be deleted
-            r["thumb_asset"] = None
+        r.update(project_list_metadata(r["id"], r.pop("data")))
         out.append(r)
     return jsonify(out)
-
-
-def _preview_asset(clips):
-    """Asset of the earliest video or image clip, shown as the project's thumbnail in the list; None without one."""
-    visual = [c for c in clips if isinstance(c, dict) and c.get("type") in ("video", "image") and isinstance(c.get("asset"), int) and not isinstance(c.get("asset"), bool)]
-    def start(c):
-        return c.get("start") if isinstance(c.get("start"), (int, float)) else float("inf")
-    return min(visual, key=start)["asset"] if visual else None
 
 
 def _project_payload(body, required=True):

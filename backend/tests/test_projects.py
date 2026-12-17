@@ -1,7 +1,7 @@
 """Project persistence: payload validation (H-04) and stale-write detection (H-03)."""
 import json
 
-from app import db
+from app import db, main
 
 VALID = {"name": "P", "tracks": [], "clips": []}
 
@@ -73,3 +73,44 @@ def test_project_list_names_the_media_to_preview(client):
     rows = {r["id"]: r for r in client.get("/api/projects").get_json()}
     assert rows[pid]["thumb_asset"] == 6 and rows[pid]["clips"] == 4
     assert rows[empty]["thumb_asset"] is None
+
+
+def test_project_list_reuses_metadata_for_unchanged_json_and_refreshes_changed_data(client, monkeypatch):
+    first = {"name": "Cached A", "aspect": "9:16", "tracks": [], "clips": []}
+    second = {"name": "Cached B", "aspect": "16:9", "tracks": [], "clips": [{"type": "image", "asset": 7, "start": 1}]}
+    a = db.ex("INSERT INTO projects(name,data) VALUES(?,?)", (first["name"], json.dumps(first)))
+    b = db.ex("INSERT INTO projects(name,data) VALUES(?,?)", (second["name"], json.dumps(second)))
+    damaged = db.ex("INSERT INTO projects(name,data) VALUES(?,?)", ("Damaged", "{invalid"))
+    calls = []
+    original_loads = main.json.loads
+
+    def count_loads(value, *args, **kwargs):
+        calls.append(value)
+        return original_loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(main.json, "loads", count_loads)
+    initial = client.get("/api/projects")
+    initial_loads = len(calls)
+    initial_rows = initial.get_json()
+    after_response_decode = len(calls)
+    repeated = client.get("/api/projects")
+    repeated_route_loads = len(calls) - after_response_decode
+    repeated_rows = repeated.get_json()
+
+    assert initial.status_code == repeated.status_code == 200
+    assert initial_loads == 3
+    assert repeated_route_loads == 0
+    assert repeated_rows == initial_rows
+    damaged_row = next(row for row in initial_rows if row["id"] == damaged)
+    assert (damaged_row["aspect"], damaged_row["clips"], damaged_row["damaged"], damaged_row["thumb_asset"]) == (None, 0, True, None)
+
+    changed = dict(second, aspect="1:1", clips=[{"type": "video", "asset": 9, "start": 0}])
+    db.ex("UPDATE projects SET data=? WHERE id=?", (json.dumps(changed), b))
+    before_changed_request = len(calls)
+    refreshed = client.get("/api/projects")
+    changed_route_loads = len(calls) - before_changed_request
+    refreshed_rows = {row["id"]: row for row in refreshed.get_json()}
+    assert changed_route_loads == 1
+    assert refreshed_rows[b]["aspect"] == "1:1"
+    assert refreshed_rows[b]["thumb_asset"] == 9
+    assert refreshed_rows[a]["aspect"] == "9:16"
