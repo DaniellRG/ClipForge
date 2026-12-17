@@ -26,8 +26,10 @@ class _Feed:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 feed.hits.append(self.path)
-                status, body = feed.routes.get(self.path, (404, b""))
+                status, body, *extra = feed.routes.get(self.path, (404, b""))
                 self.send_response(status)
+                for name, value in (extra[0] if extra else {}).items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -343,3 +345,137 @@ def test_routes_sit_behind_the_local_origin_guard(client, feed):
     assert client.post("/api/update/download", json={}, headers=cross).status_code == 403
     assert client.get("/api/update/check", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.get("/api/update/check", headers={"Host": "evil.example"}).status_code == 403
+
+
+# ---------- correction batch ----------
+def test_ready_installer_rehashed_before_spawn(client, feed, monkeypatch):
+    _ready(client, feed)
+    monkeypatch.delenv("CLIPFORGE_UPDATE_DRY_RUN", raising=False)
+    launched = []
+    monkeypatch.setattr(updates, "_spawn", lambda cmd: launched.append(cmd))
+    monkeypatch.setattr(updates, "_close_app", lambda: True)
+    path = updates.ready_installer()
+    assert client.post("/api/update/apply", json={"when": "later"}).status_code == 200
+    path.write_bytes(INSTALLER + b"tampered")           # swapped after the verified download
+    assert updates.run_pending_installer() is False
+    assert launched == []
+    assert not path.exists()
+
+
+def test_untampered_installer_still_spawns_after_rehash(client, feed, monkeypatch):
+    _ready(client, feed)
+    monkeypatch.delenv("CLIPFORGE_UPDATE_DRY_RUN", raising=False)
+    launched = []
+    monkeypatch.setattr(updates, "_spawn", lambda cmd: launched.append(cmd))
+    client.post("/api/update/apply", json={"when": "later"})
+    assert updates.run_pending_installer() is True and len(launched) == 1
+
+
+def test_update_job_does_not_hold_render_lock(client, feed, monkeypatch):
+    import time
+    from app import jobs
+    started, release = threading.Event(), threading.Event()
+
+    def slow(rel, upd):
+        started.set()
+        while not release.is_set():
+            upd(5, "descargando")
+            time.sleep(0.02)
+        return {"version": rel["version"]}
+
+    monkeypatch.setattr(updates, "_download_job", slow)
+    feed.release()
+    client.get("/api/update/check")
+    update_id = client.post("/api/update/download", json={}).get_json()["job_id"]
+    try:
+        assert started.wait(5)
+        export_id = jobs.start_job("export", lambda upd: {"ok": 1})
+        row = wait_job(export_id, 5)                    # finishes while the download is still running
+        assert row["status"] == "done"
+        assert db_status(update_id) == "running"
+    finally:
+        release.set()
+        wait_job(update_id, 5)
+
+
+def db_status(jid):
+    from app import db
+    return db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"]
+
+
+def test_second_download_request_reuses_the_running_job(client, feed, monkeypatch):
+    import time
+    release = threading.Event()
+    monkeypatch.setattr(updates, "_download_job", lambda rel, upd: (release.wait(5), {"version": "x"})[1])
+    feed.release()
+    client.get("/api/update/check")
+    first = client.post("/api/update/download", json={}).get_json()["job_id"]
+    time.sleep(0.2)
+    assert client.post("/api/update/download", json={}).get_json()["job_id"] == first
+    release.set()
+    wait_job(first, 5)
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://github.com/DaniellRG/ClipForge/releases/download/v1/setup.exe", True),
+    ("https://github.com/DaniellRG/ClipForge/releases/download/v1/setup.exe.sha256", True),
+    ("https://github.com/evil/repo/releases/download/v1/setup.exe", False),
+    ("https://github.com/DaniellRG/ClipForge/archive/main.zip", False),
+    ("https://github.com/DaniellRG/ClipForge-evil/releases/download/v1/x.exe", False),
+    ("https://github.com/daniellrg/clipforge/releases/download/v1/x.exe", False),
+    ("https://objects.githubusercontent.com/github-production-release-asset/abc?x=1", True),
+    ("https://release-assets.githubusercontent.com/github-production-release-asset/abc", True),
+    ("http://github.com/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://user@github.com/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://user:pw@objects.githubusercontent.com/a", False),
+    ("https://github.com:8443/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://github.com.evil.com/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://github.com./DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://evil.com\\github.com/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://github.com\\@evil.com/DaniellRG/ClipForge/releases/download/v1/x.exe", False),
+    ("https://github.com/DaniellRG/ClipForge/releases/download/../../../../evil/x.exe", False),
+    ("https://github.com/DaniellRG/ClipForge/releases/download/%2e%2e/%2e%2e/evil/x.exe", False),
+])
+def test_download_url_requires_repo_path(url, expected):
+    assert updates.is_allowed_download_url(url) is expected
+
+
+def test_feed_redirect_to_other_host_rejected(client, feed):
+    other = _Feed()                                     # a different origin that would happily serve a newer release
+    try:
+        other.release()
+        feed.routes["/feed"] = (302, b"", {"Location": other.base + "/feed"})
+        with pytest.raises(Exception):
+            updates._http_get(feed.base + "/feed")
+        updates.reset_state()
+        r = client.get("/api/update/check")
+        assert r.status_code == 200 and r.get_json()["available"] is False
+        assert "/feed" not in other.hits
+    finally:
+        other.close()
+
+
+def test_feed_redirect_within_the_feed_origin_is_followed(client, feed):
+    feed.release()
+    feed.routes["/old"] = (302, b"", {"Location": feed.base + "/feed"})
+    assert json.loads(updates._http_get(feed.base + "/old"))["tag_name"] == "v9.9.9"
+
+
+def test_github_api_feed_hosts_are_allowed_for_redirects():
+    assert updates._feed_allowed("https://api.github.com/repos/DaniellRG/ClipForge/releases/latest")
+    assert not updates._feed_allowed("https://evil.example/x")
+    assert not updates._feed_allowed("http://api.github.com/x")
+
+
+def test_later_spawns_nothing_until_the_window_closes_and_now_waits_for_exit(client, feed, monkeypatch):
+    _ready(client, feed)
+    monkeypatch.delenv("CLIPFORGE_UPDATE_DRY_RUN", raising=False)
+    events = []
+    monkeypatch.setattr(updates, "_spawn", lambda cmd: events.append("spawn"))
+    monkeypatch.setattr(updates, "_close_app", lambda: events.append("close") or True)
+    client.post("/api/update/apply", json={"when": "later"})
+    assert events == []
+    client.post("/api/update/apply", json={"when": "now"})
+    assert events == ["close"]                          # asks the window to close; the spawn waits for the exit
+    updates.run_pending_installer()
+    assert events == ["close", "spawn"]

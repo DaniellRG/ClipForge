@@ -90,7 +90,7 @@ def run() -> int:
     from . import av_stub
     av_stub.ensure()
 
-    from . import db, ingest, main, updates
+    from . import main, updates
 
     updates.register(main.app)
     server = create_server(
@@ -108,8 +108,7 @@ def run() -> int:
         if not _wait_until_ready(url):
             raise RuntimeError("ClipForge no respondió al iniciar. Reiniciá la aplicación.")
 
-        db.recover_interrupted_jobs()
-        ingest.cleanup_youtube_clip_temp()
+        main.startup_housekeeping()   # same sweeps as the browser run: jobs, caches, render dirs
 
         icon = _resource_root() / "packaging" / "assets" / "clipforge.ico"
         webview.create_window(

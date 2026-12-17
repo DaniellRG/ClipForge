@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from flask import Blueprint, jsonify, request
 
@@ -28,6 +28,9 @@ bp = Blueprint("updates", __name__)
 FEED_URL = "https://api.github.com/repos/DaniellRG/ClipForge/releases/latest"
 # Release assets are served from github.com and redirected to GitHub's asset CDNs.
 ALLOWED_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+FEED_HOSTS = ALLOWED_HOSTS | {"api.github.com"}
+# On github.com only this repository's release downloads are accepted; the asset CDNs are only reached by redirect.
+REPO_DOWNLOAD_PREFIX = "/DaniellRG/ClipForge/releases/download/"
 CACHE_SECONDS = 300
 TIMEOUT = 8
 MAX_FEED_BYTES = 2 * 1024 * 1024
@@ -35,12 +38,13 @@ MAX_NOTES_CHARS = 20000
 INSTALLER_ARGS = ["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", "/RELAUNCH=1"]
 
 _lock = threading.RLock()
-_state = {"key": None, "checked": 0.0, "release": None, "ready": None, "pending": None, "job": None}
+_DOWNLOAD_LOCK = threading.Lock()   # one update download at a time, without holding the render/export job lock
+_state = {"key": None, "checked": 0.0, "release": None, "ready": None, "ready_sha": None, "pending": None, "job": None}
 
 
 def reset_state():
     with _lock:
-        _state.update(key=None, checked=0.0, release=None, ready=None, pending=None, job=None)
+        _state.update(key=None, checked=0.0, release=None, ready=None, ready_sha=None, pending=None, job=None)
 
 
 # ---------- versions ----------
@@ -69,19 +73,32 @@ def _is_dry_run():
     return os.environ.get("CLIPFORGE_UPDATE_DRY_RUN") == "1"
 
 
-def is_allowed_download_url(url):
-    """https on a GitHub host, no credentials, default port."""
+def _https_host(url, hosts):
+    """Parsed url when it is https on one of hosts with no credentials, default port and no backslash tricks."""
     try:
+        if "\\" in (url or ""):
+            return None
         p = urlparse(url or "")
-        return p.scheme == "https" and (p.hostname or "") in ALLOWED_HOSTS and p.username is None and p.port in (None, 443)
+        ok = p.scheme == "https" and (p.hostname or "") in hosts and p.username is None and p.password is None and p.port in (None, 443)
+        return p if ok else None
     except ValueError:
+        return None
+
+
+def is_allowed_download_url(url):
+    """https on a GitHub host; on github.com, only this repository's release downloads."""
+    p = _https_host(url, ALLOWED_HOSTS)
+    if not p:
         return False
-
-
-def _download_allowed(url):
-    """The allow-list, plus the feed's own origin when a test/mirror feed is configured through the environment."""
-    if is_allowed_download_url(url):
+    if p.hostname != "github.com":
         return True
+    path = unquote(p.path)
+    if "%" in path or not p.path.startswith(REPO_DOWNLOAD_PREFIX) or not path.startswith(REPO_DOWNLOAD_PREFIX):
+        return False
+    return all(part not in ("", ".", "..") for part in path[len(REPO_DOWNLOAD_PREFIX):].split("/"))
+
+
+def _same_origin_as_override(url):
     override = _feed_override()
     if not override:
         return False
@@ -89,11 +106,23 @@ def _download_allowed(url):
     return bool(a.scheme in ("http", "https") and a.scheme == b.scheme and a.netloc == b.netloc and a.username is None)
 
 
-class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _download_allowed(newurl):
-            raise urllib.error.URLError("Redirección a un sitio no permitido.")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def _feed_allowed(url):
+    """Where the release feed (and its redirects) may live: GitHub's API hosts, or the configured test/mirror feed."""
+    return bool(_https_host(url, FEED_HOSTS)) or _same_origin_as_override(url)
+
+
+def _download_allowed(url):
+    """The allow-list, plus the feed's own origin when a test/mirror feed is configured through the environment."""
+    return is_allowed_download_url(url) or _same_origin_as_override(url)
+
+
+def _redirect_handler(is_allowed):
+    class Checked(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not is_allowed(newurl):
+                raise urllib.error.URLError("Redirección a un sitio no permitido.")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    return Checked
 
 
 _HEADERS = {"User-Agent": "ClipForgeStudio-Updater", "Accept": "application/vnd.github+json, application/octet-stream, */*"}
@@ -102,7 +131,7 @@ _HEADERS = {"User-Agent": "ClipForgeStudio-Updater", "Accept": "application/vnd.
 def _http_get(url, timeout=TIMEOUT, limit=MAX_FEED_BYTES):
     """Small GET (feed / hash file) with a timeout and a size cap."""
     req = urllib.request.Request(url, headers=_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.build_opener(_redirect_handler(_feed_allowed)).open(req, timeout=timeout) as resp:
         data = resp.read(limit + 1)
     if len(data) > limit:
         raise ValueError("response too large")
@@ -113,7 +142,7 @@ def _open(url, timeout=TIMEOUT):
     """Open a release asset; every redirect hop is checked against the allow-list."""
     if not _download_allowed(url):
         raise RuntimeError("La descarga no viene de un sitio permitido.")
-    opener = urllib.request.build_opener(_CheckedRedirects)
+    opener = urllib.request.build_opener(_redirect_handler(_download_allowed))
     return opener.open(urllib.request.Request(url, headers=_HEADERS), timeout=timeout)
 
 
@@ -225,6 +254,14 @@ def _stream_to_file(resp, dest, size, upd):
     return digest.hexdigest()
 
 
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _remove(path):
     try:
         Path(path).unlink()
@@ -239,7 +276,7 @@ def _download_job(release, upd):
         if old.is_file():
             _remove(old)
     with _lock:
-        _state["ready"] = None
+        _state["ready"] = _state["ready_sha"] = None
     safe = re.sub(r"[^0-9A-Za-z._-]", "_", release["version"])
     final = folder / f"ClipForgeStudio-Setup-{safe}.exe"
     part = final.with_name(final.name + ".part")
@@ -258,7 +295,7 @@ def _download_job(release, upd):
         _remove(final)
         raise
     with _lock:
-        _state["ready"] = final
+        _state["ready"], _state["ready_sha"] = final, actual
     return {"version": release["version"]}
 
 
@@ -271,7 +308,7 @@ def download():
         running = _state["job"] and get_job(_state["job"])
         if running and running["status"] in ("queued", "running"):
             return jsonify({"job_id": running["id"]})
-        jid = start_job("update", lambda upd: _download_job(release, upd))
+        jid = start_job("update", lambda upd: _download_job(release, upd), lock=_DOWNLOAD_LOCK)
         _state["job"] = jid
     return jsonify({"job_id": jid})
 
@@ -292,7 +329,13 @@ def run_pending_installer():
     """Run the installer chosen with 'now' or 'later'. Called once the app has released its files."""
     with _lock:
         path, _state["pending"] = _state["pending"], None
+        expected = _state["ready_sha"]
     if not path or _is_dry_run() or not Path(path).is_file():
+        return False
+    if not expected or _file_sha256(path) != expected:     # swapped or damaged since the verified download
+        _remove(path)
+        with _lock:
+            _state["ready"] = _state["ready_sha"] = None
         return False
     _spawn([str(path)] + INSTALLER_ARGS)
     return True

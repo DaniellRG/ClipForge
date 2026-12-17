@@ -63,31 +63,43 @@ if (-not $DryRun) {
     if ($LASTEXITCODE -eq 0) { throw "Release v$Version already exists in $Repo." }
 }
 
-# 1. version
-$VersionFile = Join-Path $Root 'backend\app\version.py'
-Set-Content -LiteralPath $VersionFile -Value "__version__ = `"$Version`"" -Encoding ascii
-Write-Host "==> version.py set to $Version"
+$OriginalVersionFile = Get-Content -LiteralPath (Join-Path $Root 'backend\app\version.py') -Raw
+try {
+    # 1. version
+    $VersionFile = Join-Path $Root 'backend\app\version.py'
+    Set-Content -LiteralPath $VersionFile -Value "__version__ = `"$Version`"" -Encoding ascii
+    Write-Host "==> version.py set to $Version"
 
-# 2. build
-Invoke-Step 'PyInstaller' { & $Python -m PyInstaller --noconfirm --clean (Join-Path $Root 'ClipForgeStudio.spec') }
-if (Test-Path (Join-Path $Root 'dist\ClipForgeStudio\_internal\av')) { throw 'PyAV (GPL FFmpeg libraries) ended up in the build.' }
-Invoke-Step 'Inno Setup' { & $Iscc "/DAppVersion=$Version" (Join-Path $Root 'packaging\windows\ClipForgeStudio.iss') }
+    # 2. build
+    Invoke-Step 'PyInstaller' { & $Python -m PyInstaller --noconfirm --clean (Join-Path $Root 'ClipForgeStudio.spec') }
+    $Internal = Join-Path $Root 'dist\ClipForgeStudio\_internal'
+    if (Test-Path (Join-Path $Internal 'av')) { throw 'PyAV (GPL FFmpeg libraries) ended up in the build.' }
+    # GPL FFmpeg/x264/x265 libraries must not ship. cv2's opencv_videoio_ffmpeg*.dll is LGPL and allowed.
+    $Gpl = Get-ChildItem -Path $Internal -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(avcodec|x264|x265)' }
+    if ($Gpl) { throw ('GPL media libraries ended up in the build: ' + (($Gpl | Select-Object -First 5 -ExpandProperty FullName) -join ', ')) }
+    Invoke-Step 'Inno Setup' { & $Iscc "/DAppVersion=$Version" (Join-Path $Root 'packaging\windows\ClipForgeStudio.iss') }
 
-# 3. hash
-$Setup = Join-Path $Root 'release\ClipForgeStudio-Setup.exe'
-if (-not (Test-Path $Setup)) { throw "Setup not found: $Setup" }
-$Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Setup).Hash.ToLower()
-$HashFile = "$Setup.sha256"
-Set-Content -LiteralPath $HashFile -Value "$Hash  ClipForgeStudio-Setup.exe" -Encoding ascii
-$SizeMB = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
-Write-Host "==> setup $SizeMB MB, sha256 $Hash"
+    # 3. hash
+    $Setup = Join-Path $Root 'release\ClipForgeStudio-Setup.exe'
+    if (-not (Test-Path $Setup)) { throw "Setup not found: $Setup" }
+    $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Setup).Hash.ToLower()
+    $HashFile = "$Setup.sha256"
+    Set-Content -LiteralPath $HashFile -Value "$Hash  ClipForgeStudio-Setup.exe" -Encoding ascii
+    $SizeMB = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
+    Write-Host "==> setup $SizeMB MB, sha256 $Hash"
 
-# 4. publish
-if ($DryRun) {
-    Write-Host '==> DryRun: nothing was published.' -ForegroundColor Yellow
-    return
+    # 4. publish
+    if ($DryRun) {
+        Write-Host '==> DryRun: nothing was published.' -ForegroundColor Yellow
+        return
+    }
+    Invoke-Step 'gh release create' {
+        gh release create "v$Version" $Setup $HashFile --repo $Repo --title "ClipForge Studio $Version" --notes-file $NotesPath
+    }
+    Write-Host "==> Published v$Version. Commit backend/app/version.py and push the tag's commit." -ForegroundColor Green
+} finally {
+    if ($DryRun) {
+        # A dry run must leave the working tree as it found it.
+        [System.IO.File]::WriteAllText((Join-Path $Root 'backend\app\version.py'), $OriginalVersionFile)
+    }
 }
-Invoke-Step 'gh release create' {
-    gh release create "v$Version" $Setup $HashFile --repo $Repo --title "ClipForge Studio $Version" --notes-file $NotesPath
-}
-Write-Host "==> Published v$Version. Commit backend/app/version.py and push the tag's commit." -ForegroundColor Green

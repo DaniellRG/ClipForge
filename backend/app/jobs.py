@@ -26,7 +26,9 @@ def check_cancelled():
         raise JobCancelled("Cancelado por el usuario")
 
 
-def start_job(type_, fn, retry_data=None, cleanup=None):
+def start_job(type_, fn, retry_data=None, cleanup=None, lock=None):
+    """lock: serialises this job on a lock of its own instead of the shared heavy-job lock (e.g. a download)."""
+    run_lock = lock or _LOCK
     jid = ex("INSERT INTO jobs(type,status,message,retry_data) VALUES(?,?,?,?)",
              (type_, "queued", "En cola", json.dumps(retry_data) if retry_data is not None else None))
     event = threading.Event()
@@ -47,7 +49,7 @@ def start_job(type_, fn, retry_data=None, cleanup=None):
                 traceback.print_exc()
 
     def run():
-        with _LOCK:
+        with run_lock:
             try:
                 # Compare-and-set: a job cancelled while queued is never started.
                 if event.is_set() or not ex_count("UPDATE jobs SET status='running', message='Trabajando…' WHERE id=? AND status='queued'", (jid,)):

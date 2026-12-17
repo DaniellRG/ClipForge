@@ -9,6 +9,8 @@ def _no_blueprint_registration(monkeypatch):
     """main.app has already served requests in this session; registering routes now is not allowed."""
     from app import updates
     monkeypatch.setattr(updates, "register", lambda app: None)
+    from app import main
+    monkeypatch.setattr(main, "startup_housekeeping", lambda: None)
 
 
 class _Server:
@@ -38,7 +40,8 @@ def test_desktop_window_uses_loopback_and_closes_server(monkeypatch):
     monkeypatch.setattr(waitress, "create_server", lambda app, **kwargs: server)
     monkeypatch.setattr(desktop, "_wait_until_ready", lambda url, **kwargs: True)
     recovered = []
-    monkeypatch.setattr(db, "recover_interrupted_jobs", lambda: recovered.append(True))
+    from app import main
+    monkeypatch.setattr(main, "startup_housekeeping", lambda: recovered.append(True))
 
     windows = []
     started = []
