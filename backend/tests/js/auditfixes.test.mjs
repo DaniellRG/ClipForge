@@ -58,6 +58,37 @@ test('freeStart still moves a dropped clip to the nearest free slot', async () =
   assert.equal(freeStart('v1', 7, 2), 7);          // already free
 });
 
+test('clearTimeline removes clips once, preserves tracks and media, and undo restores the clips', async () => {
+  const p = project();
+  p.tracks.push({ id: 'a1', kind: 'audio', name: 'A' });
+  p.media = [1, 2];
+  p.clips = [clip('a', 0, 4), { id: 'b', track: 'a1', type: 'audio', asset: 2, start: 0, dur: 8 }];
+  await open(p);
+  M.select('a'); S.t = 3;
+  const undoBefore = S.undo.length;
+
+  assert.equal(M.clearTimeline(), true);
+  assert.deepEqual(S.p.clips, []);
+  assert.deepEqual(S.p.media, [1, 2]);
+  assert.equal(S.p.tracks.length, 2);
+  assert.equal(S.sel, null);
+  assert.equal(S.t, 0);
+  assert.equal(S.undo.length, undoBefore + 1);
+
+  M.undo();
+  assert.deepEqual(S.p.clips.map(c => c.id), ['a', 'b']);
+  assert.deepEqual(S.p.media, [1, 2]);
+  M.redo();
+  assert.deepEqual(S.p.clips, []);
+});
+
+test('clearTimeline on an empty timeline does not create an undo step', async () => {
+  await open();
+  const undoBefore = S.undo.length;
+  assert.equal(M.clearTimeline(), false);
+  assert.equal(S.undo.length, undoBefore);
+});
+
 test('recovery draft is written at most a few times during a burst of edits, and once at the end', async () => {
   await open();
   draftWrites = 0;

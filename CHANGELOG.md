@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.0.1
+
+### Mejorado
+- Agregué la acción "Vaciar" para quitar los clips de la línea de tiempo sin borrar los medios ni las pistas; se puede deshacer.
+
 ## 1.0.0
 
 Primera versión instalable de ClipForge Studio para Windows, con ventana propia y actualizaciones desde GitHub Releases.

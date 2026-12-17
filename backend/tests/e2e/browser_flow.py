@@ -1362,6 +1362,30 @@ def main():
             relinked = wait_for(lambda: not api("/api/assets")[1][0]["missing"], 60)
             step("relink a missing source", relinked)
 
+            # --- clear all timeline clips without deleting imported media; cancellation and undo stay safe ---
+            clear_before = page.evaluate("""import('/js/store.js').then(({S}) => ({clips: structuredClone(S.p.clips), media: [...S.p.media],
+                tracks: structuredClone(S.p.tracks), undo: S.undo.length}))""")
+            page.locator("#tb-clear").click()
+            clear_dialog = page.locator(".modal", has_text="Vaciar línea de tiempo")
+            cancel_clear = clear_dialog.get_by_role("button", name="Cancelar")
+            cancel_clear.click()
+            after_cancel = page.evaluate("""import('/js/store.js').then(({S}) => ({clips: S.p.clips, media: S.p.media,
+                tracks: S.p.tracks, undo: S.undo.length}))""")
+            cancel_unchanged = after_cancel == clear_before
+
+            page.locator("#tb-clear").click()
+            page.locator(".modal", has_text="Vaciar línea de tiempo").get_by_role("button", name="Vaciar", exact=True).click()
+            cleared = wait_for(lambda: page.evaluate("import('/js/store.js').then(({S}) => S.p.clips.length === 0)"), 5)
+            clear_state = page.evaluate("""import('/js/store.js').then(({S}) => ({media: S.p.media, tracks: S.p.tracks,
+                undo: S.undo.length, selected: S.sel, time: S.t}))""")
+            page.locator('#tl-toolbar button[title="Deshacer (Ctrl+Z)"]').click()
+            restored = wait_for(lambda: page.evaluate("import('/js/store.js').then(({S}) => S.p.clips.length === %d)" % len(clear_before["clips"])), 5)
+            step("Vaciar clears every track after confirmation, preserves media, supports cancel and undo",
+                 cancel_unchanged and cleared and clear_state["media"] == clear_before["media"]
+                 and clear_state["tracks"] == clear_before["tracks"] and clear_state["undo"] == clear_before["undo"] + 1
+                 and clear_state["selected"] is None and clear_state["time"] == 0 and restored,
+                 f"cancel unchanged={cancel_unchanged}, cleared={cleared}, media kept={clear_state['media'] == clear_before['media']}, undo restored={restored}")
+
             browser.close()
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
         # Expected: the deliberate stale save (409) and media requests while the source was missing (404).

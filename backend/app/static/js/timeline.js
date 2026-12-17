@@ -1,5 +1,5 @@
 import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, trackById, assetById, endOf, duration, srcSpan, kindOf, isMedia,
-  freeStart, splitClip, removeClip, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings,
+  freeStart, splitClip, removeClip, clearTimeline, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings,
   trimBounds, dropUnchangedSnapshot, flushRecoveryDraft } from './store.js';
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
@@ -18,6 +18,13 @@ let ph, snapLine, tt, playBtn, spriteRefreshPending = false;
 
 // ---------- barra de herramientas ----------
 function tb(ic, title, fn, id) { return h('button', { class: 'tb', title, id, onClick: fn }, icon(ic)); }
+async function clearTimelineFromToolbar() {
+  if (!S.p?.clips?.length) return toast('La línea de tiempo ya está vacía.');
+  const confirmed = await confirmBox('Vaciar línea de tiempo',
+    'Se quitarán los clips de todas las pistas. Los medios importados y la configuración del proyecto se conservarán. Podés recuperar los clips con Deshacer.',
+    'Vaciar');
+  if (confirmed && clearTimeline()) toast('Línea de tiempo vaciada. Podés recuperar los clips con Deshacer.', 'ok');
+}
 export function buildToolbar() {
   tt = h('span', { class: 'tt' }, '00:00 / 00:00');
   playBtn = tb('play', 'Reproducir (Espacio)', toggle);
@@ -28,6 +35,7 @@ export function buildToolbar() {
     h('span', { class: 'sep' }), playBtn, tt, h('span', { class: 'sep' }),
     tb('scissors', 'Dividir en el cursor (S)', splitAtPlayhead, 'tb-split'),
     tb('trash', 'Eliminar (Supr)', () => deleteSel(false), 'tb-del'),
+    h('button', { class: 'btn sm danger', id: 'tb-clear', title: 'Quitar todos los clips de la línea de tiempo', onClick: clearTimelineFromToolbar }, icon('trash'), 'Vaciar'),
     tb('copy', 'Duplicar (Ctrl+D)', () => emit('duplicate')),
     tb('undo', 'Deshacer (Ctrl+Z)', undo), tb('redo', 'Rehacer (Ctrl+Y)', redo),
     h('span', { class: 'sep' }),

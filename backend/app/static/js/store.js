@@ -118,6 +118,13 @@ export function dropUnchangedSnapshot() {
 }
 export function touch(src) { scheduleSave(); emit('project', { src }); }
 export function change(fn, opts = {}) { if (opts.snap !== false) snapshot(); fn(S.p); touch(opts.src); }
+export function clearTimeline() {
+  if (!S.p || !Array.isArray(S.p.clips) || S.p.clips.length === 0) return false;
+  change(p => { p.clips = []; });
+  select(null);
+  if (S.t !== 0) { S.t = 0; emit('time'); }
+  return true;
+}
 function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; emit('select'); } }
 export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.undo.pop())); fixSel(); touch(); }
 export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.redo.pop())); fixSel(); touch(); }

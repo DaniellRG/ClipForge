@@ -8,6 +8,8 @@
   3. Computes the SHA-256 of the setup and writes ClipForgeStudio-Setup.exe.sha256.
   4. Creates the GitHub Release vX.Y.Z with `gh`, uploading both files. The release notes are the
      -Notes file; the in-app updater shows them (use the headings Corregido / Arreglado / Mejorado).
+     Publishing requires a clean worktree and an existing local vX.Y.Z tag at HEAD; push the commit
+     and tag first so GitHub cannot create the release tag on the default branch by mistake.
 
   Requirements: .venv with requirements-desktop-build.txt installed, Inno Setup 6, and `gh auth login`.
 
@@ -59,8 +61,17 @@ if (-not $Iscc) { throw 'Inno Setup 6 not found. Install it with: winget install
 if (-not $DryRun) {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'The GitHub CLI (gh) is required to publish.' }
     Invoke-Step 'gh auth status' { gh auth status }
-    gh release view "v$Version" --repo $Repo *> $null
-    if ($LASTEXITCODE -eq 0) { throw "Release v$Version already exists in $Repo." }
+    $WorkingTree = & git status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the Git working tree.' }
+    if ($WorkingTree) { throw 'Commit all source and release-note changes before publishing.' }
+    $HeadCommit = (& git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve HEAD.' }
+    $TagName = "v$Version"
+    $TagCommit = & git rev-parse --verify "$TagName^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "Local tag $TagName is missing. Create and push it at the release commit first." }
+    if ($TagCommit.Trim() -ne $HeadCommit) { throw "Tag $TagName does not point to HEAD; refusing to publish an installer from a different commit." }
+    gh release view $TagName --repo $Repo *> $null
+    if ($LASTEXITCODE -eq 0) { throw "Release $TagName already exists in $Repo." }
 }
 
 $OriginalVersionFile = Get-Content -LiteralPath (Join-Path $Root 'backend\app\version.py') -Raw
@@ -94,9 +105,9 @@ try {
         return
     }
     Invoke-Step 'gh release create' {
-        gh release create "v$Version" $Setup $HashFile --repo $Repo --title "ClipForge Studio $Version" --notes-file $NotesPath
+        gh release create $TagName $Setup $HashFile --repo $Repo --verify-tag --title "ClipForge Studio $Version" --notes-file $NotesPath
     }
-    Write-Host "==> Published v$Version. Commit backend/app/version.py and push the tag's commit." -ForegroundColor Green
+    Write-Host "==> Published $TagName. The release commit and tag were already pushed to $Repo." -ForegroundColor Green
 } finally {
     if ($DryRun) {
         # A dry run must leave the working tree as it found it.
