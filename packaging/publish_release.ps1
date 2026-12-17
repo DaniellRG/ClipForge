@@ -70,6 +70,16 @@ if (-not $DryRun) {
     $TagCommit = & git rev-parse --verify "$TagName^{commit}" 2>$null
     if ($LASTEXITCODE -ne 0) { throw "Local tag $TagName is missing. Create and push it at the release commit first." }
     if ($TagCommit.Trim() -ne $HeadCommit) { throw "Tag $TagName does not point to HEAD; refusing to publish an installer from a different commit." }
+    $RemoteUrl = "https://github.com/$Repo.git"
+    $TagRef = "refs/tags/$TagName"
+    $PeeledTagRef = $TagRef + '^{}'
+    $RemoteTagLines = @(& git ls-remote --tags $RemoteUrl $TagRef $PeeledTagRef)
+    if ($LASTEXITCODE -ne 0) { throw "Could not inspect remote tag $TagName in $Repo." }
+    $RemoteTagLine = $RemoteTagLines | Where-Object { ($_ -split '\s+', 2)[1] -eq $PeeledTagRef } | Select-Object -First 1
+    if (-not $RemoteTagLine) { $RemoteTagLine = $RemoteTagLines | Where-Object { ($_ -split '\s+', 2)[1] -eq $TagRef } | Select-Object -First 1 }
+    if (-not $RemoteTagLine) { throw "Remote tag $TagName is missing from $Repo; push it before publishing." }
+    $RemoteTagCommit = ($RemoteTagLine -split '\s+', 2)[0]
+    if ($RemoteTagCommit -ne $HeadCommit) { throw "Remote tag $TagName does not point to HEAD; refusing to publish an installer for a different commit." }
     gh release view $TagName --repo $Repo *> $null
     if ($LASTEXITCODE -eq 0) { throw "Release $TagName already exists in $Repo." }
 }
