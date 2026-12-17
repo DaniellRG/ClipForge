@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.0.2
+
+### Mejorado
+- Renovado el icono de ClipForge Studio con la imagen proporcionada.
+
 ## 1.0.1
 
 ### Mejorado
