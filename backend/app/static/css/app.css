@@ -360,6 +360,11 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .ai-note{margin:0 0 8px;padding:8px 10px;background:var(--panel3);border-radius:8px}
 .ai-card .is-off{opacity:.55}
 .ai-card .is-off select{cursor:not-allowed}
+.ai-evidence-track{height:32px;position:relative;display:flex;align-items:center;gap:2px;margin:7px 0 3px;padding:3px 5px;border-radius:6px;background:var(--panel3);overflow:hidden}
+.ai-evidence-peak{z-index:0;display:block;flex:1;min-width:1px;max-height:24px;border-radius:2px;background:color-mix(in srgb,var(--ok) 72%,transparent)}
+.ai-evidence-range{position:absolute;z-index:1;top:3px;bottom:3px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:3px;pointer-events:none}
+.ai-evidence-scene{position:absolute;z-index:2;top:2px;bottom:2px;width:2px;background:#ffd166;pointer-events:auto}
+.ai-evidence-label{position:absolute;z-index:3;right:5px;bottom:2px;padding:1px 4px;border-radius:3px;background:color-mix(in srgb,var(--panel3) 88%,transparent);font-size:9px;color:var(--muted);pointer-events:none}
 .ai-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .btn.ai-tool{height:34px;padding:0 8px;gap:6px;justify-content:flex-start;font-size:12px;white-space:nowrap;min-width:0}
 .btn.ai-tool span{overflow:hidden;text-overflow:ellipsis;min-width:0}
