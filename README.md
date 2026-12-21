@@ -12,6 +12,17 @@ Si el puerto 8000 está ocupado por otro programa, `run.bat` lo explica; podés 
 Tus datos (medios, proyectos, exportados) quedan en `C:\Users\TU_USUARIO\ClipForgeStudioData`
 (se cambia con la variable `CLIPFORGE_STORAGE`). `update.bat` actualiza los componentes (incluido yt-dlp) si YouTube falla.
 
+## Instalar (Linux: Ubuntu/Debian, amd64)
+Descargá e instalá el paquete desde una terminal:
+
+```bash
+curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb \
+  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb
+sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb
+```
+
+Después, abrí **ClipForge Studio** desde el menú de aplicaciones o ejecutá `clipforge-studio`. Para desinstalarlo: `sudo apt remove clipforge-studio`.
+
 ## Pantalla
 - **Izquierda (rail):** Medios · Texto · Subtítulos · IA · Formas · Escenas · Efectos · Plantillas.
 - **Centro:** inspector del clip seleccionado (vídeo, velocidad, look, audio, texto…). Sin selección: ajustes del proyecto.
