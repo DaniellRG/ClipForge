@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.0.4
+
+### Corregido
+- Los subtítulos traducidos ya no fallan con "La traducción local devolvió texto defectuoso" cuando la persona repite palabras (por ejemplo "okay, okay, okay"). El control solo frena las repeticiones que no estaban en el audio original.
+
 ## 1.0.3
 
 ### Corregido
