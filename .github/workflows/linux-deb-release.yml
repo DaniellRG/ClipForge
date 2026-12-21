@@ -23,9 +23,14 @@ jobs:
           set -euo pipefail
           package="$(find dist -maxdepth 1 -name 'ClipForgeStudio_*_amd64.deb' -print -quit)"
           test -n "$package"
+          size="$(stat -c '%s' "$package")"
+          if [ "$size" -gt 1073741824 ]; then
+            echo "Package is larger than 1 GiB: $size bytes" >&2
+            exit 1
+          fi
           dpkg-deb --info "$package"
           dpkg-deb --contents "$package" | grep -E 'usr/bin/clipforge-studio|usr/share/applications/clipforge-studio.desktop|opt/clipforge-studio/ClipForgeStudio$'
-          sudo apt-get install -y "$package"
+          sudo apt-get install -y "./$package"
           test -x /usr/bin/clipforge-studio
           test -x /opt/clipforge-studio/ClipForgeStudio
           dpkg-query -W clipforge-studio
@@ -40,5 +45,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --prerelease \
-            --title "ClipForge Studio Linux 1.0.2" \
-            --notes "Linux desktop package for Ubuntu/Debian amd64. Download and install with: curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2/ClipForgeStudio_1.0.2_amd64.deb && sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb"
+            --title "ClipForge Studio Linux 1.0.2 (build 2)" \
+            --notes "Linux desktop package for Ubuntu/Debian amd64. Download and install with: curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb && sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb"

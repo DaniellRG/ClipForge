@@ -16,7 +16,7 @@ Descarga e instala el paquete de la prerelease Linux 1.0.2 desde una terminal:
 
 ```bash
 curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb \
-  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2/ClipForgeStudio_1.0.2_amd64.deb
+  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb
 sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb
 ```
 

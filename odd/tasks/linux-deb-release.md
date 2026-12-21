@@ -12,9 +12,9 @@ The user asked: “súbelo a GitHub para instalarlo desde la terminal”. Publis
 
 ## Tasks
 
-- T1 — S1; inline; in progress; fixed the workflow and source fallback to invoke shell scripts through `bash`; build verification remains pending.
-- T2 — S1-S2; inline; in progress; package build/install smoke check and independent blocker recheck remain pending.
-- T3 — S2; inline; pending; push the feature branch, trigger the Linux prerelease build, verify its result and asset, and confirm `main` is unchanged.
+- T1 — S1; inline; in progress; added CPU-only Torch preinstallation and a 1 GiB package-size guard after the first CI artifact included CUDA runtimes.
+- T2 — S1-S2; inline; in progress; fixed local `.deb` install syntax; a new Linux build and install smoke check remain pending.
+- T3 — S2; inline; in progress; first prerelease attempt failed before publication; retry uses `linux-v1.0.2-build2` and preserves `main`.
 
 ## Log
 
@@ -32,3 +32,6 @@ After native review approval, the independent verifier could not create scratch 
 
 ### L5 — User platform clarification and correction
 The user said: “ojo yo quiero que sea compatible con las 2 plataforma tanto windows como linux”. Verified the existing Windows Inno Setup configuration and the platform-specific WebView2/GTK selection. The verifier confirmed the scripts are stored as non-executable Git files; changed the workflow to run `bash packaging/linux/build-deb.sh` and the README fallback to run `bash run-linux.sh`. The Windows mutex test was blocked because the installed ClipForge Studio process was already running and held its named mutex; the other seven desktop tests passed.
+
+### L6 — First CI build findings
+The Ubuntu runner successfully built a 2,666,119,254-byte `.deb`, but installation failed because `apt-get install` received `dist/file.deb` instead of `./dist/file.deb`. Build logs showed `requirements-ai.txt` resolved default PyTorch plus CUDA packages through Argos/Stanza. Preinstall the official CPU-only Torch wheel, reject packages larger than 1 GiB, and use a new prerelease tag `linux-v1.0.2-build2` because the first tag already exists remotely.
