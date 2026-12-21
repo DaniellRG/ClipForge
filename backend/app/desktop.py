@@ -1,4 +1,4 @@
-"""Windows desktop entry point for the existing local ClipForge web application."""
+"""Desktop entry point for the existing local ClipForge web application."""
 
 from __future__ import annotations
 
@@ -27,8 +27,12 @@ def _wait_until_ready(url: str, timeout: float = 60) -> bool:
 
 
 def _webview_storage() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    path = base / "ClipForgeStudio" / "WebView2"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        path = base / "ClipForgeStudio" / "WebView2"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+        path = base / "clipforge-studio" / "webview"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -78,7 +82,7 @@ def request_shutdown(delay: float = 0.6) -> bool:
 
 
 def run() -> int:
-    """Start a private loopback server and show it in the native WebView2 window."""
+    """Start a private loopback server and show it in a native desktop window."""
     lock = _acquire_single_instance()
     if lock is None:
         return 0
@@ -110,26 +114,28 @@ def run() -> int:
 
         main.startup_housekeeping()   # same sweeps as the browser run: jobs, caches, render dirs
 
-        icon = _resource_root() / "packaging" / "assets" / "clipforge.ico"
+        root = _resource_root()
+        icon = root / "packaging" / "assets" / ("clipforge.ico" if sys.platform == "win32" else "clipforge.png")
         webview.create_window(
             "ClipForge Studio",
             url,
             min_size=(1000, 650),
             background_color="#101319",
         )
-        webview.start(
-            gui="edgechromium",
-            icon=str(icon),
-            storage_path=str(_webview_storage()),
-            private_mode=False,
-        )
+        options = {"icon": str(icon), "storage_path": str(_webview_storage()), "private_mode": False}
+        if sys.platform == "win32":
+            options["gui"] = "edgechromium"
+        elif sys.platform.startswith("linux"):
+            options["gui"] = os.environ.get("CLIPFORGE_WEBVIEW", "gtk")
+        webview.start(**options)
         return 0
     finally:
         server.close()
         server_thread.join(timeout=5)
         _release_single_instance(lock)
         # The installer chosen in the update dialog needs the app's files released first.
-        try:
-            updates.run_pending_installer()
-        except Exception:
-            pass
+        if sys.platform == "win32":
+            try:
+                updates.run_pending_installer()
+            except Exception:
+                pass

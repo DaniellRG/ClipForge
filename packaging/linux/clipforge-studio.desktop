@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=ClipForge Studio
+Comment=Local video editing studio
+Exec=clipforge-studio
+Icon=clipforge-studio
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;AudioVideoEditing;

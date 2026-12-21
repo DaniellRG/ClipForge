@@ -195,6 +195,8 @@ def _latest_release(force=False):
 
 
 def _check(force=False):
+    if sys.platform.startswith("linux"):
+        return {"available": False, "reason": "platform", "current": __version__}, None
     if not getattr(sys, "frozen", False) and not _feed_override():
         return {"available": False, "reason": "dev", "current": __version__}, None
     release = _latest_release(force)

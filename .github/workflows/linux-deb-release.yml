@@ -1,0 +1,44 @@
+name: Build and publish Linux package
+
+on:
+  push:
+    tags:
+      - 'linux-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+
+      - name: Build Debian package
+        run: packaging/linux/build-deb.sh
+
+      - name: Inspect and install package
+        run: |
+          set -euo pipefail
+          package="$(find dist -maxdepth 1 -name 'ClipForgeStudio_*_amd64.deb' -print -quit)"
+          test -n "$package"
+          dpkg-deb --info "$package"
+          dpkg-deb --contents "$package" | grep -E 'usr/bin/clipforge-studio|usr/share/applications/clipforge-studio.desktop|opt/clipforge-studio/ClipForgeStudio$'
+          sudo apt-get install -y "$package"
+          test -x /usr/bin/clipforge-studio
+          test -x /opt/clipforge-studio/ClipForgeStudio
+          dpkg-query -W clipforge-studio
+
+      - name: Publish Linux prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package="$(find dist -maxdepth 1 -name 'ClipForgeStudio_*_amd64.deb' -print -quit)"
+          gh release create "$GITHUB_REF_NAME" "$package" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --title "ClipForge Studio Linux 1.0.2" \
+            --notes "Linux desktop package for Ubuntu/Debian amd64. Download and install with: curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2/ClipForgeStudio_1.0.2_amd64.deb && sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb"
