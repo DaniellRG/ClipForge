@@ -16,7 +16,7 @@ Full license texts are in each project's repository and inside the installed `_i
 | CTranslate2 | MIT |
 | ONNX Runtime | MIT |
 | Hugging Face Hub, Tokenizers | Apache-2.0 |
-| SentencePiece, Stanza | Apache-2.0 |
+| SentencePiece | Apache-2.0 |
 | yt-dlp | Unlicense (public domain) |
 | Argos Translate | MIT |
 | pywebview | BSD-3-Clause |
@@ -34,6 +34,8 @@ Full license texts are in each project's repository and inside the installed `_i
   already on the PC or installs `Gyan.FFmpeg` through WinGet. ClipForge Studio runs `ffmpeg` and `ffprobe` as separate programs.
 - **PyAV** is NOT included. Its wheel bundles GPL FFmpeg libraries (x264/x265). Audio for transcription is decoded
   by the system FFmpeg; a minimal stand-in module (`app/av_stub`) only satisfies faster-whisper's `import av`.
+- **Stanza** (needs PyTorch) and **MiniSBD** (AGPL-3.0) are NOT included. Argos Translate imports them only to split
+  sentences; a stand-in (`app/argos_compat.py`) satisfies those imports and splits caption phrases on punctuation.
 - **Piper** (GPL-3.0) voices and engine are optional, downloaded on demand and run as a separate process.
 - **AI models** (Whisper, translation packages) are downloaded when first used and keep their own licenses.
 

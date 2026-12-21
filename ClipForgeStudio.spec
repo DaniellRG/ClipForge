@@ -10,7 +10,7 @@ datas = [
     (str(root / "THIRD-PARTY-NOTICES.md"), "."),
 ]
 binaries = []
-hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "waitress", "webview", "webview.platforms.edgechromium"]
+hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "app.argos_compat", "waitress", "webview", "webview.platforms.edgechromium"]
 for package in (
     "flask", "waitress", "numpy", "cv2", "faster_whisper", "ctranslate2",
     "yt_dlp", "argostranslate", "webview", "clr_loader", "pythonnet",
@@ -31,7 +31,9 @@ a = Analysis(
     runtime_hooks=[],
     # PyAV's wheel bundles GPL FFmpeg libraries (x264/x265): it is never shipped. app.av_stub stands in for the
 # `import av` inside faster-whisper; audio is decoded by the system FFmpeg (see app/ai.py decode_audio).
-excludes=["av", "piper_tts", "torch", "torchaudio", "tensorflow"],
+# Argos Translate imports Stanza (needs PyTorch) and MiniSBD (AGPL-3.0) at import time; neither ships.
+    # app.argos_compat stands in for both imports and splits caption phrases on punctuation instead.
+    excludes=["av", "stanza", "minisbd", "piper_tts", "torch", "torchaudio", "tensorflow"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

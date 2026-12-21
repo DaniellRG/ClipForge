@@ -1,5 +1,5 @@
 """IA local: transcripción (faster-whisper), subtítulos, selección y puntuación de clips, armado de proyectos."""
-import json, math, re, uuid
+import json, math, re, sys, uuid
 from .config import TEMP, WHISPER_MODEL
 from .db import ex, one, q, replace_transcription
 from .ffmpeg_utils import run_ffmpeg, silences
@@ -116,18 +116,35 @@ def detect_language(aid, upd, model=None):
     return {"language": detected_language}
 
 
+def load_argos():
+    """Import Argos Translate's translate module with caption-friendly sentence splitting.
+
+    Argos imports Stanza (needs PyTorch) and MiniSBD (AGPL-3.0) at import time; the packaged app ships
+    neither, so `argos_compat` registers stand-ins first and replaces the sentencizer with a punctuation
+    split. Raises RuntimeError with a message that fits how the app was installed."""
+    import os
+    os.environ["ARGOS_CHUNK_TYPE"] = "MINISBD"   # before argostranslate.settings is first imported
+    from . import argos_compat
+    argos_compat.ensure_stubs()
+    try:
+        import argostranslate.sbd as sbd
+        import argostranslate.translate as translate
+        argos_compat.patch(translate, sbd)
+    except ImportError as e:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("El traductor de subtítulos no se pudo cargar en esta instalación. "
+                               "Reinstalá ClipForge Studio con la última versión.") from e
+        raise RuntimeError("Falta Argos Translate. Ejecutá install.bat para actualizar los componentes de IA.") from e
+    return translate
+
+
 def translate_lines(texts, source, target, upd):
     """Translate caption phrases locally, downloading the language package on first use."""
     if source == target:
         return list(texts)
-    import os
-    os.environ.setdefault("ARGOS_CHUNK_TYPE", "MINISBD")
     upd(1, "Cargando el motor de traducción local…")
-    try:
-        import argostranslate.package as package
-        import argostranslate.translate as translate
-    except ImportError as e:
-        raise RuntimeError("Falta Argos Translate. Ejecutá install.bat para actualizar los componentes de IA.") from e
+    translate = load_argos()
+    import argostranslate.package as package
 
     # Argos currently publishes a broken es→en 1.9 package that repeats
     # "mainstream" indefinitely. Use Argos' archived official 1.0 package,
@@ -156,6 +173,8 @@ def translate_lines(texts, source, target, upd):
         # server that was already running stops using the removed 1.9 model.
         import importlib
         translate = importlib.reload(translate)
+        from . import argos_compat
+        argos_compat.patch(translate)   # the reload re-imports the original sentencizers
 
     def route_for():
         src = translate.get_language_from_code(source)
