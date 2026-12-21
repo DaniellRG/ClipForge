@@ -2,7 +2,7 @@ import { S, on, emit, openProject, newProject, loadAssets, saveNow, flushOnLeave
 import { api } from './api.js';
 import { $, h, hydrate, toast, icon } from './util.js';
 import { fit, seek, toggle, play, pause } from './preview.js';
-import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, setZoom, fitZoom } from './timeline.js';
+import { buildToolbar, renderTimeline, splitAtPlayhead, deleteSel, selectAll, setZoom, fitZoom } from './timeline.js';
 import { renderInspector } from './inspector.js';
 import './meter.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
@@ -87,6 +87,7 @@ function bind() {
     if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button,a,summary,[role=button],[role=switch]')) return;
     if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    else if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); }
     else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); S.sel && duplicateClip(S.sel); }
     else if (ctrl && !e.shiftKey && !e.altKey && CLIP_SHORTCUTS[e.key.toLowerCase()] && ['c', 'v', 'b'].includes(e.key.toLowerCase())) {
       const name = CLIP_SHORTCUTS[e.key.toLowerCase()], c = selClip();

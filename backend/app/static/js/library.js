@@ -1,4 +1,4 @@
-import { S, on, emit, change, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
@@ -26,9 +26,14 @@ const sec = (t, ...k) => h('div', { class: 'sec' }, h('h4', {}, t), ...k);
 // State of the Medios panel that survives its re-renders (the typed search; filter and sort persist in settings).
 const mediaUi = { query: '' };
 const peaksCache = new Map();   // asset id -> Promise of the 0..99 peak list (empty when there is no waveform)
+const scenesCache = new Map();
 function loadPeaks(id) {
   if (!peaksCache.has(id)) peaksCache.set(id, api(`/api/assets/${id}/peaks`).then(d => (d && Array.isArray(d.peaks) ? d.peaks : [])).catch(() => { peaksCache.delete(id); return []; }));
   return peaksCache.get(id);
+}
+function loadSceneTimes(id) {
+  if (!scenesCache.has(id)) scenesCache.set(id, runJob('Detectando escenas para revisar sugerencias…', `/api/assets/${id}/scenes`, { threshold: .32 }, { silent: true }).then(r => Array.isArray(r.times) ? r.times : []).catch(() => []));
+  return scenesCache.get(id);
 }
 // Green bars with warmer (amber) tips, mirrored around the centre line.
 function drawWave(canvas, peaks) {
@@ -193,7 +198,7 @@ function subsAuto() {
     h('button', { class: 'btn pri block', onClick: () => autoCaptions({ only }) }, icon('sparkle'), 'Subtítulos automáticos'),
     h('p', { class: 'hint' }, only ? 'Se generan para el clip seleccionado.' : 'Se generan para todos los videos con voz de la línea de tiempo. La primera vez descarga el modelo de IA.'),
     h('div', { class: 'seg mt' }, h('button', { class: 'btn sm', onClick: toSrt }, 'Exportar .SRT'), h('button', { class: 'btn sm', title: 'Importar subtítulos de un archivo .srt o .vtt', onClick: () => file.click() }, 'Importar .SRT'), file,
-      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { p.clips = p.clips.filter(x => x.type !== 'caption'); }); } }, 'Borrar todos')));
+      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { const had = tracksWithClips(p); p.clips = p.clips.filter(x => x.type !== 'caption'); dropEmptiedTracks(had, p); }); } }, 'Borrar todos')));
   if (a && a.transcribed) {
     const list = h('div', {}, h('p', { class: 'hint' }, 'Cargando…'));
     wrap.append(sec('Transcripción · tocá para ir · 🗑 corta ese tramo del video', list));
@@ -255,17 +260,30 @@ async function pAI() {
       aiState.clips = await api(`/api/assets/${aiState.asset}/ai-clips`);
       aiState.loadedFor = aiState.asset;
     }
+    const evidence = await Promise.all([loadPeaks(aiState.asset).catch(() => []), loadSceneTimes(aiState.asset)]);
+    if (aiState.asset !== asset.id) return;
+    const peaks = evidence[0], scenes = evidence[1];
     res.replaceChildren(...(aiState.clips.length ? aiState.clips.map(c => {
       const col = c.total >= 75 ? 'var(--ok)' : c.total >= 55 ? 'var(--accent)' : '#888';
+      const duration = Math.max(1, (asset.duration_ms || 1) / 1000);
+      const left = Math.max(0, Math.min(100, c.start_ms / 10 / duration));
+      const width = Math.max(.5, Math.min(100 - left, (c.end_ms - c.start_ms) / 10 / duration));
       return h('div', { class: 'it' }, h('input', { type: 'checkbox', checked: aiState.picked.has(c.id), onChange: e => { e.target.checked ? aiState.picked.add(c.id) : aiState.picked.delete(c.id); updBtn(); } }),
         h('div', { class: 'score', style: { '--p': c.total, '--c': col } }, h('span', {}, c.total)),
         h('div', { class: 't' }, h('b', { title: c.title, ondblclick: async () => { const n = prompt('Título', c.title); if (n) { await api('/api/ai-clips/' + c.id, { method: 'PATCH', body: { title: n } }); load(); } } }, c.title),
           h('span', { class: 'small muted' }, `${Math.round((c.end_ms - c.start_ms) / 1000)}s · ${c.label}`),
+          h('div', { class: 'ai-evidence-track', title: 'Forma de onda, cambios de escena y rango sugerido dentro del video' },
+            peaks.map(v => h('i', { class: 'ai-evidence-peak', style: { height: `${Math.max(3, Number(v) * .28)}px` }, title: 'Nivel de audio' })),
+            scenes.map(t => h('i', { class: 'ai-evidence-scene', style: { left: `${t / duration * 100}%` }, title: `Cambio de escena · ${fmtDur(t)}` })),
+            h('span', { class: 'ai-evidence-range', style: { left: `${left}%`, width: `${width}%` } }),
+            h('span', { class: 'ai-evidence-label' }, `${fmtDur(c.start_ms / 1000)} — ${fmtDur(c.end_ms / 1000)} · transcripción · ${scenes.filter(t => t * 1000 >= c.start_ms && t * 1000 <= c.end_ms).length} escenas`)),
           h('div', { class: 'row mt', style: { gap: '6px', flexWrap: 'nowrap' } },
             h('label', { class: 'small muted' }, 'Inicio', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.start_ms / 1000).toFixed(1), 'aria-label': `Inicio de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, e.target.value, null); } } })),
             h('label', { class: 'small muted' }, 'Final', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.end_ms / 1000).toFixed(1), 'aria-label': `Final de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, null, e.target.value); } } }))),
           h('span', { class: 'small muted', style: { display: 'block', whiteSpace: 'normal' } }, (c.reasons || []).slice(0, 2).join(' · '))),
-        h('div', { class: 'col', style: { gap: '4px' } }, h('button', { class: 'btn sm', onClick: () => preview(c) }, '▶'),
+          h('div', { class: 'col', style: { gap: '4px' } }, h('button', { class: 'btn sm', onClick: () => preview(c) }, '▶'),
+          h('button', { class: 'btn sm', title: aiState.picked.has(c.id) ? 'Quitar de la selección para exportar' : 'Aceptar para exportar', onClick: () => { aiState.picked.has(c.id) ? aiState.picked.delete(c.id) : aiState.picked.add(c.id); load(false); } }, aiState.picked.has(c.id) ? '✓ Aceptado' : 'Aceptar'),
+          h('button', { class: 'btn sm danger', title: 'Descartar esta sugerencia', onClick: async () => { if (await confirmBox('Descartar sugerencia', 'Se quitará esta sugerencia de la lista.', 'Descartar')) { await api('/api/ai-clips/' + c.id, { method: 'DELETE' }); aiState.picked.delete(c.id); await load(); } } }, 'Descartar'),
           h('button', { class: 'btn sm', title: 'Abrir el editor para corregir el clip y sus subtítulos', onClick: () => editClip(c) }, 'Editar clip'),
           h('button', { class: 'btn sm', title: 'Agregar a este proyecto', onClick: () => addToTimeline(c) }, '＋')));
     }) : [h('p', { class: 'hint ai-empty' }, icon('sparkle'), 'Todavía no hay resultados para este video. Tocá “Buscar mejores clips” y van a aparecer acá, ordenados por puntaje.')]));

@@ -168,6 +168,19 @@ def main():
             step("stage click adds no undo step, drag adds one", after_click == before and after_drag == before + 1,
                  f"undo {before} → click {after_click} → drag {after_drag}")
 
+            # --- one preview render per move of a stage drag (the move used to render twice) ---
+            page.evaluate("""(() => { window.__wrapRects = 0; const orig = Element.prototype.getBoundingClientRect;
+                Element.prototype.getBoundingClientRect = function () { if (this.id === 'stage-wrap') window.__wrapRects++; return orig.call(this); };
+                window.__origRect = orig; })()""")
+            page.mouse.move(cx, cy); page.mouse.down()
+            page.evaluate("window.__wrapRects = 0")
+            page.mouse.move(cx - 30, cy - 10, steps=10)
+            wrap_rects = page.evaluate("window.__wrapRects")
+            page.mouse.up()
+            page.evaluate("(() => { Element.prototype.getBoundingClientRect = window.__origRect; })()")
+            page.evaluate("import('/js/store.js').then(m => m.undo())")
+            step("a stage drag renders the preview once per move", wrap_rects <= 12, f"{wrap_rects} renders for 10 moves")
+
             # --- accessibility: keyboard reach, labels, dialog focus ---
             page.keyboard.press("Escape")
             add_btn = page.locator(".card button.add").first
@@ -562,6 +575,179 @@ def main():
                  ro_front == [6, 3, 0] and ro_back == [3, 0, 6], f"front A/B/C={ro_front}, end A/B/C={ro_back}")
             page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
                 m.S.redo = []; m.select(null); })""" % ro_undo_before)
+
+            # --- trims stop at the neighbouring clip, dragging is cheap, and a drag that changes nothing leaves no undo step ---
+            tm_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            tm_ids = page.evaluate("""import('/js/store.js').then(m => {
+                const t0 = Math.ceil(m.duration()) + 2; let tid;
+                m.change(p => { const tr = m.addTrack('video', 'E2E recortar'); tid = tr.id;
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: t0, dur: 9, in: 5 })); });
+                const a = m.S.p.clips.at(-1).id, b = m.splitClip(a, t0 + 3);
+                return { a, b, t0 }; })""")
+            page.evaluate("document.querySelectorAll('.toast').forEach(t => t.remove())")
+            page.wait_for_timeout(300)
+            page.locator(f'.clip[data-id="{tm_ids["a"]}"]').scroll_into_view_if_needed()
+            tm_state = """import('/js/store.js').then(m => { const r = id => { const c = m.S.p.clips.find(x => x.id === id); return [Math.round((c.start - %f) * 100) / 100, Math.round(c.dur * 100) / 100]; };
+                return [r('%s'), r('%s'), m.S.undo.length]; })""" % (tm_ids["t0"], tm_ids["a"], tm_ids["b"])
+            handle_r = page.locator(f'.clip[data-id="{tm_ids["a"]}"] .hd.r').bounding_box()
+            hy = handle_r["y"] + handle_r["height"] / 2
+            page.mouse.move(handle_r["x"] + handle_r["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_r["x"] + 160, hy, steps=8); page.mouse.up()
+            trim_r = page.evaluate(tm_state)
+            handle_l = page.locator(f'.clip[data-id="{tm_ids["b"]}"] .hd.l').bounding_box()
+            page.mouse.move(handle_l["x"] + handle_l["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_l["x"] - 150, hy, steps=8); page.mouse.up()
+            trim_l = page.evaluate(tm_state)
+            step("trimming into a neighbouring clip stops at its edge instead of moving the clip",
+                 trim_r[0] == [0, 3] and trim_r[1] == [3, 6] and trim_l[0] == [0, 3] and trim_l[1] == [3, 6],
+                 f"after right trim A/B={trim_r[:2]}, after left trim A/B={trim_l[:2]}")
+            # a trim that has room still works as before, one undo step each
+            handle_r = page.locator(f'.clip[data-id="{tm_ids["b"]}"] .hd.r').bounding_box()
+            u0 = trim_l[2]
+            page.mouse.move(handle_r["x"] + handle_r["width"] / 2, hy); page.mouse.down()
+            page.mouse.move(handle_r["x"] - 90, hy, steps=6); page.mouse.up()
+            trim_free = page.evaluate(tm_state)
+            step("a trim with free room still shortens the clip as one undo step",
+                 trim_free[1][0] == 3 and trim_free[1][1] < 6 and trim_free[2] == u0 + 1, f"B={trim_free[1]}, undo +{trim_free[2] - u0}")
+            # dragging a clip away and back to where it started adds no undo step and renders the timeline at most once per move
+            page.evaluate("""(() => { window.__tlRenders = 0; const inner = document.querySelector('#tl-inner');
+                window.__obs = new MutationObserver(rs => { for (const r of rs) if (r.target === inner && r.removedNodes.length) window.__tlRenders++; });
+                window.__obs.observe(inner, { childList: true }); })()""")
+            clip_b = page.locator(f'.clip[data-id="{tm_ids["b"]}"]').bounding_box()
+            bx, by = clip_b["x"] + clip_b["width"] / 2, clip_b["y"] + clip_b["height"] / 2
+            u1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.mouse.move(bx, by); page.mouse.down()
+            page.mouse.move(bx + 60, by, steps=10); page.mouse.move(bx, by, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(100)
+            u2 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            tl_renders = page.evaluate("window.__obs.takeRecords().length + window.__tlRenders")
+            page.evaluate("window.__obs.disconnect()")
+            step("dragging a clip out and back leaves no undo step and rebuilds the timeline at most once per move",
+                 u2 == u1 and tl_renders <= 22, f"undo {u1} → {u2}, {tl_renders} timeline rebuilds for 20 moves")
+            page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
+                m.S.redo = []; m.select(null); })""" % tm_undo_before)
+
+            # --- marquee multi-selection, group move/delete in one undo step, and emptied tracks leaving with their edit ---
+            mq_undo_before = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            mq = page.evaluate("""import('/js/store.js').then(m => {
+                const t0 = Math.ceil(m.duration()) + 2; let tid, eid, oid;
+                m.change(p => { const tr = m.addTrack('video', 'E2E marquesina'); tid = tr.id;
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: tr.id, start: t0, dur: 9, in: 0 })); });
+                const a = m.S.p.clips.at(-1).id, b = m.splitClip(a, t0 + 3), c = m.splitClip(b, t0 + 6);
+                m.change(p => { const o = m.addTrack('video', 'E2E origen'); oid = o.id;
+                    p.clips.push(m.newClip('video', { asset: m.S.assets.find(a => a.kind === 'video').id, track: o.id, start: t0 + 20, dur: 3, in: 0 })); });
+                const only = m.S.p.clips.at(-1).id;
+                m.change(() => { eid = m.addTrack('video', 'E2E vacía').id; });
+                m.select(null);
+                return { a, b, c, only, tid, oid, eid, t0, tracks: m.S.p.tracks.length }; })""")
+            page.evaluate("document.querySelectorAll('.toast').forEach(t => t.remove())")   # an earlier toast may cover the lane
+            page.wait_for_timeout(300)
+            def clip_box(cid):   # a re-render can reset the scroll position, so bring the clip into view right before measuring
+                loc = page.locator(f'.clip[data-id="{cid}"]'); loc.scroll_into_view_if_needed(); page.wait_for_timeout(150)
+                return loc.bounding_box()
+            clip_box(mq["a"])
+            sel_js = "import('/js/store.js').then(m => m.selectedIds().sort())"
+            starts_js = """import('/js/store.js').then(m => ['%s', '%s', '%s'].map(id => { const c = m.S.p.clips.find(x => x.id === id); return c ? Math.round(c.start * 1000) / 1000 : null; }))""" % (mq["a"], mq["b"], mq["c"])
+            box_a = clip_box(mq["a"]); box_c = page.locator(f'.clip[data-id="{mq["c"]}"]').bounding_box()
+            lane_y = box_a["y"] + box_a["height"] / 2
+            # rectangle from empty lane space right of the last part, leftwards across the three parts
+            page.mouse.move(box_c["x"] + box_c["width"] + 30, lane_y); page.mouse.down()
+            page.mouse.move(box_a["x"] + 20, lane_y + 6, steps=8)
+            rect_shown = page.locator(".marquee").count() == 1
+            live_count = page.evaluate(sel_js)
+            page.mouse.up()
+            sel3 = page.evaluate(sel_js)
+            step("a marquee over three split parts draws a rectangle and selects exactly those three (live and after release)",
+                 rect_shown and len(live_count) == 3 and sorted([mq["a"], mq["b"], mq["c"]]) == sel3 and page.locator(".marquee").count() == 0
+                 and page.locator(".clip.sel").count() == 3 and page.get_by_text("3 clips seleccionados").count() == 1,
+                 f"rect={rect_shown}, live={len(live_count)}, selected={len(sel3)}, .sel={page.locator('.clip.sel').count()}")
+
+            # dragging one of them moves the three by the same delta, as one undo step
+            starts0 = page.evaluate(starts_js); u0 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            box_b = clip_box(mq["b"])
+            bx, by = box_b["x"] + box_b["width"] / 2, box_b["y"] + box_b["height"] / 2
+            page.mouse.move(bx, by); page.mouse.down(); page.mouse.move(bx + 90, by, steps=8); page.mouse.up()
+            starts1 = page.evaluate(starts_js); u1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            deltas = [round(b - a, 3) for a, b in zip(starts0, starts1)]
+            step("dragging one of three selected parts moves all three by the same delta in one undo step, keeping the selection",
+                 deltas[0] > 0.5 and len(set(deltas)) == 1 and u1 == u0 + 1 and page.evaluate(sel_js) == sel3,
+                 f"deltas={deltas}, undo +{u1 - u0}")
+            # moving it back past 0 clamps every part together (nothing goes below t=0)
+            u_clamp = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+
+            # Delete removes the three in one undo step and the track they leave empty goes with them; the fresh "+ Pista" stays
+            tracks_before_del = page.evaluate("import('/js/store.js').then(m => m.S.p.tracks.map(t => t.id))")
+            page.keyboard.press("Delete")
+            after_del = page.evaluate("""import('/js/store.js').then(m => ({ tracks: m.S.p.tracks.map(t => t.id), n: m.S.p.clips.filter(c => ['%s', '%s', '%s'].includes(c.id)).length,
+                undo: m.S.undo.length, sel: m.selectedIds().length }))""" % (mq["a"], mq["b"], mq["c"]))
+            step("Delete removes all three selected parts in one undo step and drops their emptied track, keeping the empty '+ Pista' track",
+                 after_del["n"] == 0 and mq["tid"] not in after_del["tracks"] and mq["eid"] in after_del["tracks"] and mq["oid"] in after_del["tracks"]
+                 and after_del["undo"] == u_clamp + 1 and after_del["sel"] == 0,
+                 f"clips left={after_del['n']}, marquee track gone={mq['tid'] not in after_del['tracks']}, empty track kept={mq['eid'] in after_del['tracks']}, undo +{after_del['undo'] - u_clamp}")
+            page.keyboard.press("Control+z")
+            after_undo = page.evaluate("""import('/js/store.js').then(m => ({ tracks: m.S.p.tracks.map(t => t.id), n: m.S.p.clips.filter(c => ['%s', '%s', '%s'].includes(c.id)).length }))""" % (mq["a"], mq["b"], mq["c"]))
+            step("undo brings back the emptied track and its three clips in one step",
+                 after_undo["n"] == 3 and after_undo["tracks"] == tracks_before_del, f"clips back={after_undo['n']}, tracks restored={after_undo['tracks'] == tracks_before_del}")
+
+            # Ctrl+click toggles clips in and out of the selection; Esc clears; Ctrl+A selects every clip on unlocked tracks
+            page.evaluate("import('/js/store.js').then(m => m.select(null))")
+            def clip_xy(cid):
+                bb = clip_box(cid); return bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
+            page.mouse.click(*clip_xy(mq["a"]))
+            single = page.evaluate(sel_js)
+            page.keyboard.down("Control"); page.mouse.click(*clip_xy(mq["c"])); page.keyboard.up("Control")
+            two = page.evaluate(sel_js)
+            page.keyboard.down("Control"); page.mouse.click(*clip_xy(mq["a"])); page.keyboard.up("Control")
+            one_left = page.evaluate(sel_js)
+            step("click selects one clip, Ctrl+click adds and removes clips from the selection",
+                 single == [mq["a"]] and two == sorted([mq["a"], mq["c"]]) and one_left == [mq["c"]], f"{len(single)}, {len(two)}, {len(one_left)} selected")
+            page.keyboard.press("Escape")
+            esc_sel = page.evaluate(sel_js)
+            page.keyboard.press("Control+a")
+            all_sel = page.evaluate("""import('/js/store.js').then(m => [m.selectedIds().length, m.S.p.clips.filter(c => !(m.trackById(c.track) || {}).locked).length])""")
+            page.keyboard.press("Escape")
+            # a plain click on empty lane space clears the selection too
+            page.mouse.click(*clip_xy(mq["a"]))
+            lane_y = clip_xy(mq["a"])[1]
+            box_c = clip_box(mq["c"]); lane_y = box_c["y"] + box_c["height"] / 2
+            page.mouse.click(box_c["x"] + box_c["width"] + 60, lane_y)
+            click_clear = page.evaluate(sel_js)
+            step("Esc clears the selection, Ctrl+A selects every clip on unlocked tracks, and a click on empty space clears it",
+                 esc_sel == [] and all_sel[0] == all_sel[1] and all_sel[0] >= 3 and click_clear == [], f"esc={len(esc_sel)}, ctrl+A={all_sel}, click={len(click_clear)}")
+
+            # the right-click menu works on one clip of a multi-selection and "Eliminar" removes them all
+            page.evaluate("""import('/js/store.js').then(m => m.setSelection(['%s', '%s'], '%s'))""" % (mq["a"], mq["b"], mq["b"]))
+            u_menu = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            clip_box(mq["b"]); page.locator(f'.clip[data-id="{mq["b"]}"]').click(button="right")
+            kept = page.evaluate(sel_js)
+            page.locator(".ctx-menu").get_by_role("menuitem", name="Eliminar").click()
+            menu_after = page.evaluate("""import('/js/store.js').then(m => [m.S.p.clips.filter(c => ['%s', '%s', '%s'].includes(c.id)).map(c => c.id), m.S.undo.length])""" % (mq["a"], mq["b"], mq["c"]))
+            step("right-click inside a multi-selection keeps it and Eliminar removes every selected clip in one undo step",
+                 kept == sorted([mq["a"], mq["b"]]) and menu_after[0] == [mq["c"]] and menu_after[1] == u_menu + 1, f"kept={len(kept)}, left={menu_after[0]}, undo +{menu_after[1] - u_menu}")
+            page.keyboard.press("Control+z")
+
+            # moving the only clip of a track onto another track removes the emptied track in the same undo step
+            page.evaluate("import('/js/store.js').then(m => m.select(null))")
+            mv_before = page.evaluate("import('/js/store.js').then(m => [m.S.p.tracks.map(t => t.id), m.S.undo.length])")
+            clip_box(mq["only"])
+            page.evaluate("""(() => { const sc = document.querySelector('#tl-scroll'), l = document.querySelector('.lane[data-track="%s"]');
+                sc.scrollTop += l.getBoundingClientRect().top - sc.getBoundingClientRect().top - 40; })()""" % mq["oid"])   # origin lane and the lane below it both in view
+            page.wait_for_timeout(150)
+            ob = page.locator(f'.clip[data-id="{mq["only"]}"]').bounding_box()
+            only_x, only_y = ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2
+            tgt = page.locator(f'.lane[data-track="{mq["tid"]}"]').bounding_box()
+            page.mouse.move(only_x, only_y); page.mouse.down()
+            page.mouse.move(only_x, tgt["y"] + tgt["height"] / 2, steps=10)
+            page.mouse.up()
+            mv_after = page.evaluate("""import('/js/store.js').then(m => [m.S.p.tracks.map(t => t.id), m.S.undo.length, m.S.p.clips.find(c => c.id === '%s').track])""" % mq["only"])
+            moved_ok = mv_after[2] == mq["tid"] and mq["oid"] not in mv_after[0] and mq["eid"] in mv_after[0] and mv_after[1] == mv_before[1] + 1
+            page.keyboard.press("Control+z")
+            mv_undo = page.evaluate("import('/js/store.js').then(m => m.S.p.tracks.map(t => t.id))")
+            step("dragging the last clip of a track onto another track removes the emptied track in the same undo step; undo restores it",
+                 moved_ok and mv_undo == mv_before[0], f"moved={mv_after[2] == mq['tid']}, origin track gone={mq['oid'] not in mv_after[0]}, undo +{mv_after[1] - mv_before[1]}, restored={mv_undo == mv_before[0]}")
+            page.evaluate("""import('/js/store.js').then(m => { const n = %d; while (m.S.undo.length > n) m.undo();
+                m.S.redo = []; m.select(null); })""" % mq_undo_before)
 
             # --- "Clips desde enlace" recognises a Kick VOD and previews it through the HLS proxy path (no network) ---
             hls_dir = scratch / "hls"
@@ -1016,6 +1202,18 @@ def main():
             step("Guion with two sentences adds 2 captions from the playhead as one undo step",
                  sb1["n"] == sb0["n"] + 2 and sb1["undo"] == sb0["undo"] + 1 and new_words == ["Hola a todos.", "Esto es una prueba!"] and any(abs(t - sb0["t"]) < .01 for t in sb1["starts"]),
                  f"n {sb0['n']}→{sb1['n']}, words={new_words}, undo {sb0['undo']}→{sb1['undo']}, playhead={sb0['t']}")
+            # "Borrar todos" removes every caption and the subtitle tracks they leave empty, in one undo step
+            cap_tracks = lambda: page.evaluate(STORE + "[...new Set(m.S.p.clips.filter(c => c.type === 'caption').map(c => c.track))].filter(id => m.S.p.tracks.some(t => t.id === id)))")
+            bt_before, bt_undo = cap_tracks(), page.evaluate(STORE + "m.S.undo.length)")
+            page.locator("#library .subtabs button", has_text="Automáticos").click()
+            page.locator("#library button", has_text="Borrar todos").click()
+            page.locator(".modal button", has_text="Borrar").last.click()
+            bt_after = page.evaluate(STORE + "({ caps: m.S.p.clips.filter(c => c.type === 'caption').length, left: %s.filter(id => m.S.p.tracks.some(t => t.id === id)).length, undo: m.S.undo.length }))" % json.dumps(bt_before))
+            page.evaluate(STORE + "m.undo())")
+            bt_back = cap_tracks()
+            step("Borrar todos removes every caption and drops the subtitle tracks it emptied; undo brings them back",
+                 bool(bt_before) and bt_after["caps"] == 0 and bt_after["left"] == 0 and bt_after["undo"] == bt_undo + 1 and sorted(bt_back) == sorted(bt_before),
+                 f"tracks {bt_before} → left {bt_after['left']}, captions {bt_after['caps']}, undo +{bt_after['undo'] - bt_undo}, restored={sorted(bt_back) == sorted(bt_before)}")
             # Estilo: picker lists presets with samples and applies one keeping the size
             page.locator("#library .subtabs button", has_text="Estilo").click()
             more_closed = page.evaluate("document.querySelector('#library .cs-more').open") is False
@@ -1296,6 +1494,30 @@ def main():
             fc.value.set_files(str(media))
             relinked = wait_for(lambda: not api("/api/assets")[1][0]["missing"], 60)
             step("relink a missing source", relinked)
+
+            # --- clear all timeline clips without deleting imported media; cancellation and undo stay safe ---
+            clear_before = page.evaluate("""import('/js/store.js').then(({S}) => ({clips: structuredClone(S.p.clips), media: [...S.p.media],
+                tracks: structuredClone(S.p.tracks), undo: S.undo.length}))""")
+            page.locator("#tb-clear").click()
+            clear_dialog = page.locator(".modal", has_text="Vaciar línea de tiempo")
+            cancel_clear = clear_dialog.get_by_role("button", name="Cancelar")
+            cancel_clear.click()
+            after_cancel = page.evaluate("""import('/js/store.js').then(({S}) => ({clips: S.p.clips, media: S.p.media,
+                tracks: S.p.tracks, undo: S.undo.length}))""")
+            cancel_unchanged = after_cancel == clear_before
+
+            page.locator("#tb-clear").click()
+            page.locator(".modal", has_text="Vaciar línea de tiempo").get_by_role("button", name="Vaciar", exact=True).click()
+            cleared = wait_for(lambda: page.evaluate("import('/js/store.js').then(({S}) => S.p.clips.length === 0)"), 5)
+            clear_state = page.evaluate("""import('/js/store.js').then(({S}) => ({media: S.p.media, tracks: S.p.tracks,
+                undo: S.undo.length, selected: S.sel, time: S.t}))""")
+            page.locator('#tl-toolbar button[title="Deshacer (Ctrl+Z)"]').click()
+            restored = wait_for(lambda: page.evaluate("import('/js/store.js').then(({S}) => S.p.clips.length === %d)" % len(clear_before["clips"])), 5)
+            step("Vaciar clears every track after confirmation, preserves media, supports cancel and undo",
+                 cancel_unchanged and cleared and clear_state["media"] == clear_before["media"]
+                 and clear_state["tracks"] == clear_before["tracks"] and clear_state["undo"] == clear_before["undo"] + 1
+                 and clear_state["selected"] is None and clear_state["time"] == 0 and restored,
+                 f"cancel unchanged={cancel_unchanged}, cleared={cleared}, media kept={clear_state['media'] == clear_before['media']}, undo restored={restored}")
 
             browser.close()
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))

@@ -1,4 +1,4 @@
-import { S, on, emit, change, snapshot, touch, selClip, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, saveSettings, fps } from './store.js';
+import { S, on, emit, change, snapshot, touch, selClip, selectedIds, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, saveSettings, fps } from './store.js';
 import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
 import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
@@ -538,6 +538,8 @@ export function renderInspector() {
   const body = h('div', { class: 'pb' });
   const fn = { video: tabVideo, speed: tabSpeed, look: tabLook, audio: tabAudio, text: tabText, pos: x => h('div', {}, ...positionRows(x), ...keyframeRows(x)), cap: tabCaption, style: () => captionControls(renderInspector), shape: tabShape }[cur];
   body.append(fn(c));
+  const many = selectedIds().length;
+  if (many > 1) root.append(h('div', { class: 'multi-note' }, `${many} clips seleccionados`));
   root.append(h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: k === cur ? 'on' : '', onClick: () => { tab[c.type] = k; renderInspector(); } }, l))), body);
   hydrate(root);
 }

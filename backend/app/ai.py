@@ -1,5 +1,5 @@
 """IA local: transcripción (faster-whisper), subtítulos, selección y puntuación de clips, armado de proyectos."""
-import json, math, re, uuid
+import json, math, re, sys, uuid
 from .config import TEMP, WHISPER_MODEL
 from .db import ex, one, q, replace_transcription
 from .ffmpeg_utils import run_ffmpeg, silences
@@ -32,91 +32,119 @@ def uid():
 
 
 # ---------- Transcripción ----------
-def _load_wav(path):
-    """Carga el wav 16 kHz mono como array (evita el decodificador 'av' de faster-whisper)."""
-    import wave
+def decode_audio(path, start=None, seconds=None):
+    """Decode any media file to 16 kHz mono float32 samples with the system FFmpeg.
+
+    faster-whisper accepts a ready array, so its own PyAV decoder (which bundles GPL FFmpeg libraries)
+    is never used and is left out of the packaged app."""
+    import os
     import numpy as np
-    with wave.open(str(path), "rb") as w:
-        raw = w.readframes(w.getnframes())
-    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    TEMP.mkdir(parents=True, exist_ok=True)
+    raw = TEMP / f"pcm_{uuid.uuid4().hex}.f32"
+    args = []
+    if start is not None:
+        args += ["-ss", f"{start:.2f}"]
+    if seconds is not None:
+        args += ["-t", f"{seconds:.2f}"]
+    try:
+        run_ffmpeg(args + ["-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-c:a", "pcm_f32le", str(raw)])
+        return np.fromfile(raw, dtype=np.float32)
+    finally:
+        try:
+            os.unlink(raw)
+        except OSError:
+            pass
+
+
+def _whisper_model_class():
+    """WhisperModel, importable even where PyAV is absent (the stand-in only satisfies faster-whisper's import)."""
+    from . import av_stub
+    av_stub.ensure()
+    from faster_whisper import WhisperModel
+    return WhisperModel
 
 
 def transcribe(aid, upd, language=None, model=None):
     try:
-        from faster_whisper import WhisperModel
+        WhisperModel = _whisper_model_class()
     except ImportError:
         raise RuntimeError("Falta faster-whisper. Ejecutá install.bat de nuevo o: pip install faster-whisper")
     a = one("SELECT * FROM assets WHERE id=?", (aid,))
-    audio = TEMP / f"audio_{aid}.wav"
-    try:
-        upd(2, "Extrayendo audio…")
-        run_ffmpeg(["-i", a["path"], "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(audio)])
-        upd(8, "Cargando modelo de IA (la primera vez se descarga)…")
-        m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
-        segs, info = m.transcribe(_load_wav(audio), language=language or None, vad_filter=True, beam_size=1, word_timestamps=True)
-        dur = max(1, a["duration_ms"] / 1000)
-        n = 0
-        segment_rows, word_rows = [], []
-        for s in segs:
-            text = s.text.strip()
-            if not text:
-                continue
-            conf = max(0.0, min(1.0, math.exp(s.avg_logprob))) if s.avg_logprob is not None else 0.7
-            segment_rows.append((aid, int(s.start * 1000), int(s.end * 1000), text, conf))
-            for w in (s.words or []):
-                wt = w.word.strip()
-                if wt:
-                    word_rows.append((aid, int(w.start * 1000), int(w.end * 1000), wt, float(w.probability or 0)))
-            n += 1
-            upd(10 + 90 * min(1, s.end / dur), f"Transcribiendo… {n} frases")
-        detected_language = getattr(info, "language", None)
-        replace_transcription(aid, segment_rows, word_rows, detected_language)
-        return {"segments": n, "language": detected_language}
-    finally:
-        try:
-            audio.unlink(missing_ok=True)
-        except OSError:
-            pass
+    upd(2, "Extrayendo audio…")
+    audio = decode_audio(a["path"])
+    upd(8, "Cargando modelo de IA (la primera vez se descarga)…")
+    m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
+    segs, info = m.transcribe(audio, language=language or None, vad_filter=True, beam_size=1, word_timestamps=True)
+    dur = max(1, a["duration_ms"] / 1000)
+    n = 0
+    segment_rows, word_rows = [], []
+    for s in segs:
+        text = s.text.strip()
+        if not text:
+            continue
+        conf = max(0.0, min(1.0, math.exp(s.avg_logprob))) if s.avg_logprob is not None else 0.7
+        segment_rows.append((aid, int(s.start * 1000), int(s.end * 1000), text, conf))
+        for w in (s.words or []):
+            wt = w.word.strip()
+            if wt:
+                word_rows.append((aid, int(w.start * 1000), int(w.end * 1000), wt, float(w.probability or 0)))
+        n += 1
+        upd(10 + 90 * min(1, s.end / dur), f"Transcribiendo… {n} frases")
+    detected_language = getattr(info, "language", None)
+    replace_transcription(aid, segment_rows, word_rows, detected_language)
+    return {"segments": n, "language": detected_language}
 
 
 def detect_language(aid, upd, model=None):
     """Detect the language of an existing transcript without replacing its text."""
     try:
-        from faster_whisper import WhisperModel
+        WhisperModel = _whisper_model_class()
     except ImportError as e:
         raise RuntimeError("Falta faster-whisper. Ejecutá install.bat de nuevo.") from e
     a = one("SELECT * FROM assets WHERE id=?", (aid,))
     first = one("SELECT start_ms FROM segments WHERE asset_id=? ORDER BY start_ms LIMIT 1", (aid,))
     start = max(0, (first["start_ms"] / 1000 - 2) if first else 0)
-    audio = TEMP / f"detect_language_{aid}.wav"
     upd(5, "Preparando una muestra para detectar el idioma…")
+    audio = decode_audio(a["path"], start=start, seconds=30)
+    upd(20, "Detectando el idioma del audio…")
+    m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
+    _, info = m.transcribe(audio, language=None, vad_filter=True, beam_size=1)
+    detected_language = getattr(info, "language", None)
+    if not detected_language:
+        raise RuntimeError("No pude detectar el idioma. Elegilo en Ajustes > Idioma del audio.")
+    ex("UPDATE assets SET detected_language=? WHERE id=?", (detected_language, aid))
+    return {"language": detected_language}
+
+
+def load_argos():
+    """Import Argos Translate's translate module with caption-friendly sentence splitting.
+
+    Argos imports Stanza (needs PyTorch) and MiniSBD (AGPL-3.0) at import time; the packaged app ships
+    neither, so `argos_compat` registers stand-ins first and replaces the sentencizer with a punctuation
+    split. Raises RuntimeError with a message that fits how the app was installed."""
+    import os
+    os.environ["ARGOS_CHUNK_TYPE"] = "MINISBD"   # before argostranslate.settings is first imported
+    from . import argos_compat
+    argos_compat.ensure_stubs()
     try:
-        run_ffmpeg(["-ss", f"{start:.2f}", "-t", "30", "-i", a["path"], "-vn", "-ac", "1", "-ar", "16000",
-                    "-c:a", "pcm_s16le", str(audio)])
-        upd(20, "Detectando el idioma del audio…")
-        m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
-        _, info = m.transcribe(_load_wav(audio), language=None, vad_filter=True, beam_size=1)
-        detected_language = getattr(info, "language", None)
-        if not detected_language:
-            raise RuntimeError("No pude detectar el idioma. Elegilo en Ajustes > Idioma del audio.")
-        ex("UPDATE assets SET detected_language=? WHERE id=?", (detected_language, aid))
-        return {"language": detected_language}
-    finally:
-        audio.unlink(missing_ok=True)
+        import argostranslate.sbd as sbd
+        import argostranslate.translate as translate
+        argos_compat.patch(translate, sbd)
+    except ImportError as e:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("El traductor de subtítulos no se pudo cargar en esta instalación. "
+                               "Reinstalá ClipForge Studio con la última versión.") from e
+        raise RuntimeError("Falta Argos Translate. Ejecutá install.bat para actualizar los componentes de IA.") from e
+    return translate
 
 
 def translate_lines(texts, source, target, upd):
     """Translate caption phrases locally, downloading the language package on first use."""
     if source == target:
         return list(texts)
-    import os
-    os.environ.setdefault("ARGOS_CHUNK_TYPE", "MINISBD")
     upd(1, "Cargando el motor de traducción local…")
-    try:
-        import argostranslate.package as package
-        import argostranslate.translate as translate
-    except ImportError as e:
-        raise RuntimeError("Falta Argos Translate. Ejecutá install.bat para actualizar los componentes de IA.") from e
+    translate = load_argos()
+    import argostranslate.package as package
 
     # Argos currently publishes a broken es→en 1.9 package that repeats
     # "mainstream" indefinitely. Use Argos' archived official 1.0 package,
@@ -145,6 +173,8 @@ def translate_lines(texts, source, target, upd):
         # server that was already running stops using the removed 1.9 model.
         import importlib
         translate = importlib.reload(translate)
+        from . import argos_compat
+        argos_compat.patch(translate)   # the reload re-imports the original sentencizers
 
     def route_for():
         src = translate.get_language_from_code(source)

@@ -585,8 +585,13 @@ def _blend_layer(fc, cur, layer, tag, mode, xe, ye, W, H, fps, D, lo, hi, out):
     fc.append(f"[{tag}b][{tag}y]overlay=eof_action=pass:format=auto:enable='between(t,{lo:.3f},{hi:.3f})'[{out}]")
 
 
-def build_command(proj, assets, W, H, fps):
-    """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración)."""
+PREVIEW_MARGIN = 2.0   # seconds around a preview window in which clips are still rendered (audio ducking release, transition tails)
+
+
+def build_command(proj, assets, W, H, fps, window=None):
+    """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración).
+    window=[start, length] (previews only): clips that cannot show inside the window are left out. Every layer is placed
+    by absolute timeline time, so the frames inside the window do not change, and the project duration stays the full one."""
     D = project_duration(proj)
     tracks = proj.get("tracks", [])
     by_track = {t["id"]: t for t in tracks}
@@ -618,6 +623,10 @@ def build_command(proj, assets, W, H, fps):
                 continue
             if typ not in ("video", "image", "audio"):
                 continue
+            if window:
+                held = (t_out.get(c.get("id")) or (None, 0.0))[1]
+                if e0 + held + PREVIEW_MARGIN < float(window[0]) or s0 - PREVIEW_MARGIN > float(window[0]) + float(window[1]):
+                    continue
             a = assets.get(c.get("asset"))
             if not a:
                 raise ValueError(f"El medio #{c.get('asset')} de la línea de tiempo ya no está en la biblioteca. Relocalizalo o quitá ese clip antes de exportar.")
@@ -878,6 +887,12 @@ def window_args(window, D):
     return ["-ss", f"{start:.3f}", "-t", f"{length:.3f}"], length
 
 
+def cleanup_render_dirs():
+    """Remove render folders left by a run that was killed mid-render; called once at startup, before any job."""
+    for d in TEMP.glob("render_*"):
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def render_project(proj, assets, opts, upd, out_path):
     """assets: dict id -> fila de assets. opts: resolution, fps, quality."""
     res = opts.get("resolution", "1080")
@@ -885,7 +900,7 @@ def render_project(proj, assets, opts, upd, out_path):
     fps = int(opts.get("fps") or proj.get("fps") or 30)
     quality = opts.get("quality", "alta")
     video_args = encoders.video_args(opts.get("codec") or "h264", quality, bool(opts.get("hardware")))
-    inputs, maps, graph, warns, D, has_ass = build_command(proj, assets, W, H, fps)
+    inputs, maps, graph, warns, D, has_ass = build_command(proj, assets, W, H, fps, opts.get("window"))
     work = TEMP / f"render_{abs(hash(str(out_path))) % 10**8}"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)

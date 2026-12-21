@@ -1,14 +1,34 @@
 """Utilidades de medios: miniaturas, sprite de la línea de tiempo, ondas de audio, escenas."""
-import re, subprocess, math, uuid
+import re, subprocess, math, threading, time, uuid
+from pathlib import Path
 from .config import CACHE, THUMBS
 from .ffmpeg_utils import run_capture, run_ffmpeg, check_ffmpeg_result, require_tool
+
+MAX_MEDIA_JOBS = 3  # thumbnails, sprites and waveforms run in request threads: never more than this many FFmpeg processes at once
+_MEDIA_SLOTS = threading.BoundedSemaphore(MAX_MEDIA_JOBS)
+
+
+class MissingSource(FileNotFoundError):
+    """The asset's file is no longer on disk (moved or deleted by the user)."""
+
+
+def with_source(asset, fn, proxy=False):
+    """Run a media builder; if it fails and the asset's source file is gone, report that instead of FFmpeg's error."""
+    src = (asset.get("proxy_path") if proxy else None) or asset.get("path")
+    try:
+        return fn()
+    except Exception:
+        if not src or not Path(src).is_file():
+            raise MissingSource("El archivo ya no existe en disco")
+        raise
 
 
 def _render_cached(out, args):
     """Render to a temporary name and publish atomically, so a failed FFmpeg run never leaves a cached broken image."""
     tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:8]}.tmp{out.suffix}")
     try:
-        run_ffmpeg(args + [str(tmp)])
+        with _MEDIA_SLOTS:
+            run_ffmpeg(args + [str(tmp)])
         tmp.replace(out)
     finally:
         tmp.unlink(missing_ok=True)
@@ -59,7 +79,8 @@ def peaks(asset, per_sec=20):
     import json
     import numpy as np
     src = asset["path"]
-    p = run_capture([require_tool("ffmpeg"), "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], text=False)
+    with _MEDIA_SLOTS:
+        p = run_capture([require_tool("ffmpeg"), "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], text=False)
     check_ffmpeg_result(p, "generar la forma de onda")
     a = np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768.0
     bucket = 8000 // per_sec
@@ -83,3 +104,37 @@ def scenes(path, threshold=0.32):
                      f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-f", "null", "-"])
     check_ffmpeg_result(p, "detectar escenas")
     return [round(float(x), 2) for x in re.findall(r"pts_time:([\d.]+)", p.stderr)]
+
+
+SWEEP_MAX_AGE_DAYS = 30
+SWEEP_MAX_SPRITE_BYTES = 1024 ** 3
+
+
+def sweep_caches(max_age_days=SWEEP_MAX_AGE_DAYS, max_bytes=SWEEP_MAX_SPRITE_BYTES):
+    """Drop sprite and beats cache files nobody asked for in a while, then trim the sprites to a size cap (oldest first).
+    A removed file is simply rebuilt on demand. Called once at startup."""
+    cutoff = time.time() - max_age_days * 86400
+    kept = []
+    for pattern, folder in (("sprite_v4_*.jpg", CACHE), ("*.json", CACHE / "beats")):
+        try:
+            files = list(folder.glob(pattern))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                st = f.stat()
+                if st.st_mtime < cutoff:
+                    f.unlink()
+                elif folder is CACHE:
+                    kept.append((st.st_mtime, st.st_size, f))
+            except OSError:
+                pass
+    total = sum(size for _, size, _ in kept)
+    for _, size, f in sorted(kept):
+        if total <= max_bytes:
+            break
+        try:
+            f.unlink()
+            total -= size
+        except OSError:
+            pass

@@ -1,6 +1,24 @@
-# Instalación de ClipForge Studio en Linux
+﻿# ClipForge Studio
 
-Para Ubuntu o Debian de 64 bits, descargá e instalá el paquete desde una terminal:
+Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Incluye línea de tiempo, sugerencias con IA, subtítulos, reencuadre, herramientas de audio y exportación con FFmpeg. Los proyectos y videos se procesan en tu PC. Internet se necesita para funciones conectadas y para descargar modelos o componentes la primera vez.
+
+## Instalación en Windows
+
+1. Descarga el instalador: [ClipForgeStudio-Setup.exe](https://github.com/DaniellRG/ClipForge/releases/latest/download/ClipForgeStudio-Setup.exe) (última versión, también en [Releases](https://github.com/DaniellRG/ClipForge/releases/latest)).
+2. Ábrelo y sigue los pasos. Crea el acceso directo en el menú Inicio (y en el escritorio si lo eliges) y se desinstala desde *Configuración > Aplicaciones*.
+3. Abre **ClipForge Studio**: se abre en su propia ventana, sin navegador. Si falta FFmpeg, el instalador lo instala con WinGet.
+
+Cuando hay una versión nueva, el programa muestra una ventana con las novedades y los botones **Cerrar** y **Actualizar**. Tus proyectos y medios quedan en `C:\Users\TU_USUARIO\ClipForgeStudioData`.
+
+### Desde el código fuente (desarrollo)
+
+1. Instala Python 3.10 o superior desde [python.org](https://www.python.org/downloads/) y activa **Add Python to PATH**.
+2. Ejecuta `install.bat` y espera el mensaje de finalización.
+3. Ejecuta `run.bat`. ClipForge abrirá el editor en el navegador local.
+
+## Instalación en Linux (Ubuntu/Debian, amd64)
+
+Descarga e instala el paquete de la prerelease Linux 1.0.2 desde una terminal:
 
 ```bash
 curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb \
@@ -8,10 +26,21 @@ curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb \
 sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb
 ```
 
-Después, abrí ClipForge Studio desde el menú de aplicaciones o ejecutá `clipforge-studio`.
+Después, abre **ClipForge Studio** desde el menú de aplicaciones o ejecuta `clipforge-studio`. El paquete instala FFmpeg y las bibliotecas de GTK/WebKit que necesita. Para desinstalarlo: `sudo apt remove clipforge-studio`.
 
-Para desinstalarlo:
+Si el paquete aún no está disponible en Releases, puedes ejecutar la versión desde el código fuente con `bash run-linux.sh`; consulta los pasos y dependencias en `packaging/linux/`.
 
-```bash
-sudo apt remove clipforge-studio
-```
+## Qué puedes hacer
+
+- Editar videos, imágenes, audio, textos y subtítulos en varias pistas. Las pistas que se quedan sin clips al editar se quitan solas (Deshacer las recupera).
+- Seleccionar varios clips en la línea de tiempo arrastrando un rectángulo, con Ctrl o Shift+clic o con Ctrl+A, y moverlos o eliminarlos juntos en un solo paso.
+- Generar transcripciones y sugerencias de clips con IA local.
+- Detectar silencios, tomas repetidas, escenas y momentos destacados.
+- Aplicar efectos, transiciones, reencuadre y ajustes de audio.
+- Exportar el proyecto con FFmpeg.
+
+## Archivos y datos
+
+Los proyectos, medios importados y exportaciones se guardan localmente en `ClipForgeStudioData` dentro de tu carpeta de usuario. Puedes cambiar esa ubicación con `CLIPFORGE_STORAGE`. Los modelos de IA pueden descargarse la primera vez que uses una función que los necesite.
+
+Para más detalles de una herramienta, consulta la interfaz de ClipForge y sus mensajes de ayuda.

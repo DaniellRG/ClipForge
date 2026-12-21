@@ -198,6 +198,8 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 #playhead{position:absolute;top:0;bottom:0;width:0;z-index:20;pointer-events:none}
 #playhead:before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:2px;background:var(--accent)}
 .rph{position:absolute;top:0;width:0;height:100%;pointer-events:none;z-index:3}.rph:after{content:"";position:absolute;left:-7px;top:0;width:14px;height:15px;background:var(--accent);clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%)}
+.marquee{position:absolute;z-index:26;pointer-events:none;border:1px solid var(--accent);background:var(--accent-soft)}
+.multi-note{padding:6px 12px;font-size:12px;color:var(--accent);border-bottom:1px solid #202020}
 .snapline{position:absolute;top:0;bottom:0;width:1px;background:#7cf;z-index:25;display:none;pointer-events:none}
 .snapline.insert{width:3px;margin-left:-1px;background:#ff9f1c;box-shadow:0 0 6px #ff9f1c}
 .tl-empty{position:absolute;left:176px;right:0;top:80px;text-align:center;color:var(--muted);pointer-events:none}
@@ -360,6 +362,11 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .ai-note{margin:0 0 8px;padding:8px 10px;background:var(--panel3);border-radius:8px}
 .ai-card .is-off{opacity:.55}
 .ai-card .is-off select{cursor:not-allowed}
+.ai-evidence-track{height:32px;position:relative;display:flex;align-items:center;gap:2px;margin:7px 0 3px;padding:3px 5px;border-radius:6px;background:var(--panel3);overflow:hidden}
+.ai-evidence-peak{z-index:0;display:block;flex:1;min-width:1px;max-height:24px;border-radius:2px;background:color-mix(in srgb,var(--ok) 72%,transparent)}
+.ai-evidence-range{position:absolute;z-index:1;top:3px;bottom:3px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:3px;pointer-events:none}
+.ai-evidence-scene{position:absolute;z-index:2;top:2px;bottom:2px;width:2px;background:#ffd166;pointer-events:auto}
+.ai-evidence-label{position:absolute;z-index:3;right:5px;bottom:2px;padding:1px 4px;border-radius:3px;background:color-mix(in srgb,var(--panel3) 88%,transparent);font-size:9px;color:var(--muted);pointer-events:none}
 .ai-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .btn.ai-tool{height:34px;padding:0 8px;gap:6px;justify-content:flex-start;font-size:12px;white-space:nowrap;min-width:0}
 .btn.ai-tool span{overflow:hidden;text-overflow:ellipsis;min-width:0}

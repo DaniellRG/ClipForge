@@ -1,5 +1,5 @@
 import json, threading, traceback
-from .db import ex, ex_count, one
+from .db import ex, ex_count, one, q
 
 _LOCK = threading.Lock()  # un trabajo pesado a la vez (cola simple)
 _CANCEL = {}  # job id -> threading.Event, only while the job is queued or running
@@ -26,7 +26,9 @@ def check_cancelled():
         raise JobCancelled("Cancelado por el usuario")
 
 
-def start_job(type_, fn, retry_data=None, cleanup=None):
+def start_job(type_, fn, retry_data=None, cleanup=None, lock=None):
+    """lock: serialises this job on a lock of its own instead of the shared heavy-job lock (e.g. a download)."""
+    run_lock = lock or _LOCK
     jid = ex("INSERT INTO jobs(type,status,message,retry_data) VALUES(?,?,?,?)",
              (type_, "queued", "En cola", json.dumps(retry_data) if retry_data is not None else None))
     event = threading.Event()
@@ -47,7 +49,7 @@ def start_job(type_, fn, retry_data=None, cleanup=None):
                 traceback.print_exc()
 
     def run():
-        with _LOCK:
+        with run_lock:
             try:
                 # Compare-and-set: a job cancelled while queued is never started.
                 if event.is_set() or not ex_count("UPDATE jobs SET status='running', message='Trabajando…' WHERE id=? AND status='queued'", (jid,)):
@@ -83,6 +85,15 @@ def cancel_job(jid):
                 "WHERE id=? AND status='queued'", (jid,)):
         return "cancelled"
     return "cancelling"
+
+
+def cancel_jobs_of_type(type_):
+    """Cancel every queued or running job of a type (e.g. the auto preview when an export starts). Returns how many."""
+    n = 0
+    for row in q("SELECT id FROM jobs WHERE type=? AND status IN ('queued','running')", (type_,)):
+        if cancel_job(row["id"]) in ("cancelled", "cancelling"):
+            n += 1
+    return n
 
 
 def claim_retry(jid):

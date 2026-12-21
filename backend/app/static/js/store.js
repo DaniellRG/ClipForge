@@ -7,7 +7,9 @@ import { writeDraft, readOwnDraft, newestDraft, removeDrafts, pruneDrafts, sameP
 
 export { volumeAt };
 export const bus = new EventTarget();
-export const emit = (n, d) => bus.dispatchEvent(new CustomEvent(n, { detail: d || {} }));
+let projVer = 0;  // bumped before 'project' listeners run: render caches key on it
+export const emit = (n, d) => { if (n === 'project') projVer++; bus.dispatchEvent(new CustomEvent(n, { detail: d || {} })); };
+export const projectVersion = () => projVer;
 export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
 
 const DEF_SETTINGS = { whisper: 'base', lang: '', captionLang: 'same', res: '1080', fps: '30', quality: 'alta', snap: true };
@@ -17,7 +19,7 @@ function loadSettings() {
 export function saveSettings() { localStorage.setItem('cfs.settings', JSON.stringify(S.settings)); }
 
 export const S = {
-  pid: null, p: null, assets: [], sel: null, t: 0, playing: false, pps: 70, snap: true, ripple: false,
+  pid: null, p: null, assets: [], sel: null, selIds: [], t: 0, playing: false, pps: 70, snap: true, ripple: false,
   tab: 'media', undo: [], redo: [], health: null, presets: null, settings: loadSettings(), jobs: 0,
 };
 S.snap = S.settings.snap;
@@ -43,14 +45,22 @@ export const mainVideoTrack = () => [...S.p.tracks].reverse().find(t => t.kind =
 export const fps = () => (S.p && S.p.fps) || 30;
 
 // ---------- guardado ----------
-let timer, lastDraftAt = 0, recoveryWarned = false, dirty = false, saving = Promise.resolve(true);
+let timer, draftTimer, lastDraftAt = 0, recoveryWarned = false, dirty = false, saving = Promise.resolve(true);
+const DRAFT_EVERY_MS = 400;   // a burst of edits (a drag) writes the recovery draft at most this often
+const LEAVE_KEY = 'cfs.leave-save';
+export const leaveWait = { tries: 10, ms: 150 };   // how long a fresh load waits for the keepalive save of the page it replaces
 const TAB = uid();  // per page load: a duplicated or second tab never shares this tab's draft
 function writeRecoveryDraft() {
   if (!S.pid || !S.p) return;
   try { lastDraftAt = writeDraft(localStorage, S.pid, TAB, S.p, Math.max(Date.now(), lastDraftAt + 1)); }
   catch (e) { if (!recoveryWarned) { toast('No pude guardar la copia de recuperación local; revisá el espacio del navegador.', 'err', 6000); recoveryWarned = true; } }
 }
-export function scheduleSave() { dirty = true; clearTimeout(timer); writeRecoveryDraft(); emit('saving'); timer = setTimeout(saveNow, 900); }
+// Writes the draft now (release, leave) and drops the pending trailing write.
+export function flushRecoveryDraft() { clearTimeout(draftTimer); draftTimer = undefined; writeRecoveryDraft(); }
+export function scheduleSave() {
+  dirty = true; clearTimeout(timer); emit('saving'); timer = setTimeout(saveNow, 900);
+  if (draftTimer === undefined) draftTimer = setTimeout(flushRecoveryDraft, DRAFT_EVERY_MS);   // throttled: writing the whole project on every pointermove froze drags
+}
 // Saves run one at a time and only when something changed, so an idle tab never overwrites newer work.
 // Resolves true when the server has the current project.
 export function saveNow() {
@@ -64,6 +74,7 @@ async function doSave() {
   if (!dirty) return true;
   const id = S.pid, data = clone(S.p);
   dirty = false;
+  clearTimeout(draftTimer); draftTimer = undefined;   // this save supersedes a pending draft write (a late one would resurrect a stale draft)
   const draftAt = readOwnDraft(localStorage, id, TAB)?.savedAt ?? null;
   try {
     const r = await api(`/api/projects/${id}`, { method: 'PUT', body: { data, revision: S.rev } });
@@ -73,7 +84,7 @@ async function doSave() {
     emit('saved');
     return true;
   } catch (e) {
-    if (S.pid === id) dirty = true;
+    if (S.pid === id) { dirty = true; flushRecoveryDraft(); }   // the server does not have it: keep the local copy current
     if (e.status === 409 && S.pid === id) {
       S.conflict = true;
       confirmBox('Proyecto modificado en otra ventana', e.message + ' Tus cambios de esta pestaña quedan en la copia de recuperación local.', 'Recargar')
@@ -87,8 +98,10 @@ async function doSave() {
 export function flushOnLeave() {
   if (!dirty || S.conflict || !S.pid || !S.p) return;
   clearTimeout(timer);
-  writeRecoveryDraft();
+  flushRecoveryDraft();
   dirty = false;
+  // The page that replaces this one may load before this request lands; it reads the marker and waits for the new revision.
+  try { localStorage.setItem(LEAVE_KEY, JSON.stringify({ pid: S.pid, rev: S.rev, at: Date.now() })); } catch (e) { /* storage unavailable */ }
   try {
     fetch(`/api/projects/${S.pid}`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ data: S.p, revision: S.rev }) }).catch(() => {});
@@ -97,12 +110,41 @@ export function flushOnLeave() {
 
 // ---------- cambios con deshacer ----------
 export function snapshot() { S.undo.push(JSON.stringify(S.p)); if (S.undo.length > 120) S.undo.shift(); S.redo = []; }
+// A drag that ended where it started leaves no undo step behind.
+export function dropUnchangedSnapshot() {
+  if (!S.undo.length || S.undo[S.undo.length - 1] !== JSON.stringify(S.p)) return false;
+  S.undo.pop();
+  return true;
+}
 export function touch(src) { scheduleSave(); emit('project', { src }); }
 export function change(fn, opts = {}) { if (opts.snap !== false) snapshot(); fn(S.p); touch(opts.src); }
-function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; emit('select'); } }
+export function clearTimeline() {
+  if (!S.p || !Array.isArray(S.p.clips) || S.p.clips.length === 0) return false;
+  change(p => { p.clips = []; });
+  select(null);
+  if (S.t !== 0) { S.t = 0; emit('time'); }
+  return true;
+}
+function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; S.selIds = []; emit('select'); } }
 export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.undo.pop())); fixSel(); touch(); }
 export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.redo.pop())); fixSel(); touch(); }
-export function select(id) { if (S.sel === id) return; S.sel = id; emit('select'); }
+// S.sel is the primary selected clip (inspector, single-clip features); S.selIds is the whole selection, primary last; it counts only while that holds, so code that assigns S.sel directly never sees a stale set.
+export function selectedIds() {
+  if (!S.sel) return [];
+  return S.selIds[S.selIds.length - 1] === S.sel ? S.selIds.filter(id => clipById(id)) : [S.sel];
+}
+export function setSelection(ids, primary = ids[ids.length - 1] ?? null) {
+  const cur = selectedIds();
+  S.selIds = primary ? [...ids.filter(id => id !== primary), primary] : []; S.sel = primary;
+  if (cur.length === selectedIds().length && cur.every(id => S.selIds.includes(id)) && cur.includes(S.sel)) return;
+  emit('select');
+}
+export function select(id) {
+  const same = S.sel === id && selectedIds().length <= 1;
+  S.selIds = id ? [id] : [];
+  if (same) return;
+  S.sel = id; emit('select');
+}
 
 // ---------- proyecto ----------
 export function migrate(p) {
@@ -112,9 +154,22 @@ export function migrate(p) {
   addMedia(p, projectAssetIds(p));   // media used by clips stays in the project's library even after its clips are deleted
   return p;
 }
+// The previous page sent a keepalive save as it closed. If this load beat it to the server, read again until it landed,
+// otherwise the first save from this page would be refused as a conflict with the user's own last edit.
+async function waitForLeaveSave(id, r) {
+  let mark = null;
+  try { mark = JSON.parse(localStorage.getItem(LEAVE_KEY) || 'null'); localStorage.removeItem(LEAVE_KEY); } catch (e) { /* unreadable marker: ignore */ }
+  if (!mark || mark.pid !== id || !(Date.now() - mark.at < 15000)) return r;
+  for (let i = 0; i < leaveWait.tries && r.revision <= mark.rev; i++) {
+    await new Promise(res => setTimeout(res, leaveWait.ms));
+    r = await api('/api/projects/' + id);
+  }
+  return r;
+}
 export async function openProject(id) {
   if (S.p && !S.conflict) await saveNow();
-  const r = await api('/api/projects/' + id);
+  let r = await api('/api/projects/' + id);
+  r = await waitForLeaveSave(id, r);
   S.conflict = false; S.rev = r.revision; dirty = false;
   let data = r.data, recovered = false;
   try {
@@ -165,6 +220,15 @@ export function ensureTrack(kind, name) {
   if (!t) { t = addTrack(kind, name); }
   return t;
 }
+// Ids of the tracks that hold at least one clip: take it before an edit, hand it to dropEmptiedTracks after.
+export const tracksWithClips = p => new Set(p.clips.map(c => c.track));
+// Removes the tracks that had clips `before` the edit and have none now, so one undo step covers the edit and the tracks.
+// A track created empty (+ Pista) never had clips and stays. Returns how many tracks went away.
+export function dropEmptiedTracks(before, p) {
+  const now = tracksWithClips(p), n = p.tracks.length;
+  p.tracks = p.tracks.filter(t => !before.has(t.id) || now.has(t.id));
+  return n - p.tracks.length;
+}
 export function removeTrackIfEmpty(id) {
   const t = trackById(id);
   if (t && !S.p.clips.some(c => c.track === id) && S.p.tracks.filter(x => x.kind === t.kind).length > 1) S.p.tracks = S.p.tracks.filter(x => x.id !== id);
@@ -186,6 +250,16 @@ export function freeStart(trackId, start, dur, ignoreId) {
   const cands = [0, ...others.map(endOf), ...others.map(o => o.start - dur)].filter(s => s >= 0 && ok(s));
   cands.sort((a, b) => Math.abs(a - start) - Math.abs(b - start));
   return cands.length ? cands[0] : endOf(others[others.length - 1]);
+}
+// Room a trim has on its track: it may grow left down to `lo` (end of the previous clip) and right up to `hi` (start of the next one).
+export function trimBounds(c) {
+  let lo = 0, hi = Infinity;
+  for (const o of S.p.clips) {
+    if (o.id === c.id || o.track !== c.track) continue;
+    if (endOf(o) <= c.start + 1e-4) lo = Math.max(lo, endOf(o));
+    else if (o.start >= endOf(c) - 1e-4) hi = Math.min(hi, o.start);
+  }
+  return { lo, hi };
 }
 export function trackEnd(trackId) { return Math.max(0, ...S.p.clips.filter(c => c.track === trackId).map(endOf)); }
 
@@ -221,13 +295,24 @@ export function addClip(c, trackKind) {
   });
   emit('time'); emit('select');
 }
-export function removeClip(id, ripple = false) {
-  const c = clipById(id); if (!c) return;
+export function removeClips(ids, ripple = false) {
+  const set = new Set(ids), gone = S.p.clips.filter(c => set.has(c.id));
+  if (!gone.length) return;
   change(p => {
-    p.clips = p.clips.filter(x => x.id !== id);
-    if (ripple) for (const o of p.clips) if (o.track === c.track && o.start >= endOf(c) - 1e-4) o.start = Math.max(0, o.start - c.dur);
+    const before = tracksWithClips(p);
+    p.clips = p.clips.filter(x => !set.has(x.id));
+    if (ripple) for (const c of [...gone].sort((a, b) => b.start - a.start)) for (const o of p.clips) if (o.track === c.track && o.start >= endOf(c) - 1e-4) o.start = Math.max(0, o.start - c.dur);
+    dropEmptiedTracks(before, p);
   });
-  if (S.sel === id) { S.sel = null; emit('select'); }
+  if (S.sel && set.has(S.sel)) { S.sel = null; S.selIds = []; emit('select'); }
+  else if (S.selIds.some(id => set.has(id))) { S.selIds = S.selIds.filter(id => !set.has(id)); emit('select'); }
+}
+export function removeClip(id, ripple = false) { removeClips([id], ripple); }
+// Delete / "Eliminar": the whole multi-selection when `anchor` is part of it (clips on locked tracks stay), else just `anchor`.
+export function removeSelection(anchor, ripple = false) {
+  const ids = selectedIds();
+  if (ids.length > 1 && ids.includes(anchor)) removeClips(ids.filter(id => !(trackById(clipById(id).track) || {}).locked), ripple);
+  else removeClip(anchor, ripple);
 }
 export function splitClip(id, t, quiet = false) {
   const c = clipById(id);
@@ -275,7 +360,7 @@ function sliceVolumeKeys(c, from, to) {
 export function cutRange(a, b, opts = {}) {
   const len = b - a; if (len <= 0.01) return;
   const op = p => {
-    const out = [];
+    const out = [], before = tracksWithClips(p);
     for (const c of p.clips) {
       const s = c.start, e = endOf(c);
       if (e <= a + 1e-4) { out.push(c); continue; }
@@ -298,6 +383,7 @@ export function cutRange(a, b, opts = {}) {
       }
     }
     p.clips = out;
+    dropEmptiedTracks(before, p);
   };
   opts.quiet ? op(S.p) : change(op);
 }
