@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.0.3
+
+### Corregido
+- Los subtítulos traducidos (por ejemplo, un video en inglés con subtítulos en español) ya funcionan en el programa instalado; antes daban el error "Falta Argos Translate".
+
+### Mejorado
+- Selección múltiple en la línea de tiempo: arrastrá un recuadro sobre el espacio vacío, o usá Ctrl/Shift+clic y Ctrl+A. Los clips seleccionados se mueven o se borran juntos, en un solo paso de deshacer.
+- Cuando una pista se queda sin clips (al borrar, cortar, mover el último clip o con "Borrar todos" los subtítulos), la pista se quita sola. Las pistas nuevas creadas con "+ Pista" se conservan.
+
 ## 1.0.2
 
 ### Mejorado
