@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build Debian package
-        run: packaging/linux/build-deb.sh
+        run: bash packaging/linux/build-deb.sh
 
       - name: Inspect and install package
         run: |
