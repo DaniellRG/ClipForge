@@ -26,7 +26,8 @@ Si el paquete aún no está disponible en Releases, puedes ejecutar la versión 
 
 ## Qué puedes hacer
 
-- Editar videos, imágenes, audio, textos y subtítulos en varias pistas.
+- Editar videos, imágenes, audio, textos y subtítulos en varias pistas. Las pistas que se quedan sin clips al editar se quitan solas (Deshacer las recupera).
+- Seleccionar varios clips en la línea de tiempo arrastrando un rectángulo, con Ctrl o Shift+clic o con Ctrl+A, y moverlos o eliminarlos juntos en un solo paso.
 - Generar transcripciones y sugerencias de clips con IA local.
 - Detectar silencios, tomas repetidas, escenas y momentos destacados.
 - Aplicar efectos, transiciones, reencuadre y ajustes de audio.

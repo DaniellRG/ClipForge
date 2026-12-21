@@ -19,7 +19,7 @@ function loadSettings() {
 export function saveSettings() { localStorage.setItem('cfs.settings', JSON.stringify(S.settings)); }
 
 export const S = {
-  pid: null, p: null, assets: [], sel: null, t: 0, playing: false, pps: 70, snap: true, ripple: false,
+  pid: null, p: null, assets: [], sel: null, selIds: [], t: 0, playing: false, pps: 70, snap: true, ripple: false,
   tab: 'media', undo: [], redo: [], health: null, presets: null, settings: loadSettings(), jobs: 0,
 };
 S.snap = S.settings.snap;
@@ -125,10 +125,26 @@ export function clearTimeline() {
   if (S.t !== 0) { S.t = 0; emit('time'); }
   return true;
 }
-function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; emit('select'); } }
+function fixSel() { if (S.sel && !clipById(S.sel)) { S.sel = null; S.selIds = []; emit('select'); } }
 export function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.undo.pop())); fixSel(); touch(); }
 export function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.p)); S.p = keepMedia(S.p, JSON.parse(S.redo.pop())); fixSel(); touch(); }
-export function select(id) { if (S.sel === id) return; S.sel = id; emit('select'); }
+// S.sel is the primary selected clip (inspector, single-clip features); S.selIds is the whole selection, primary last; it counts only while that holds, so code that assigns S.sel directly never sees a stale set.
+export function selectedIds() {
+  if (!S.sel) return [];
+  return S.selIds[S.selIds.length - 1] === S.sel ? S.selIds.filter(id => clipById(id)) : [S.sel];
+}
+export function setSelection(ids, primary = ids[ids.length - 1] ?? null) {
+  const cur = selectedIds();
+  S.selIds = primary ? [...ids.filter(id => id !== primary), primary] : []; S.sel = primary;
+  if (cur.length === selectedIds().length && cur.every(id => S.selIds.includes(id)) && cur.includes(S.sel)) return;
+  emit('select');
+}
+export function select(id) {
+  const same = S.sel === id && selectedIds().length <= 1;
+  S.selIds = id ? [id] : [];
+  if (same) return;
+  S.sel = id; emit('select');
+}
 
 // ---------- proyecto ----------
 export function migrate(p) {
@@ -204,6 +220,15 @@ export function ensureTrack(kind, name) {
   if (!t) { t = addTrack(kind, name); }
   return t;
 }
+// Ids of the tracks that hold at least one clip: take it before an edit, hand it to dropEmptiedTracks after.
+export const tracksWithClips = p => new Set(p.clips.map(c => c.track));
+// Removes the tracks that had clips `before` the edit and have none now, so one undo step covers the edit and the tracks.
+// A track created empty (+ Pista) never had clips and stays. Returns how many tracks went away.
+export function dropEmptiedTracks(before, p) {
+  const now = tracksWithClips(p), n = p.tracks.length;
+  p.tracks = p.tracks.filter(t => !before.has(t.id) || now.has(t.id));
+  return n - p.tracks.length;
+}
 export function removeTrackIfEmpty(id) {
   const t = trackById(id);
   if (t && !S.p.clips.some(c => c.track === id) && S.p.tracks.filter(x => x.kind === t.kind).length > 1) S.p.tracks = S.p.tracks.filter(x => x.id !== id);
@@ -270,13 +295,24 @@ export function addClip(c, trackKind) {
   });
   emit('time'); emit('select');
 }
-export function removeClip(id, ripple = false) {
-  const c = clipById(id); if (!c) return;
+export function removeClips(ids, ripple = false) {
+  const set = new Set(ids), gone = S.p.clips.filter(c => set.has(c.id));
+  if (!gone.length) return;
   change(p => {
-    p.clips = p.clips.filter(x => x.id !== id);
-    if (ripple) for (const o of p.clips) if (o.track === c.track && o.start >= endOf(c) - 1e-4) o.start = Math.max(0, o.start - c.dur);
+    const before = tracksWithClips(p);
+    p.clips = p.clips.filter(x => !set.has(x.id));
+    if (ripple) for (const c of [...gone].sort((a, b) => b.start - a.start)) for (const o of p.clips) if (o.track === c.track && o.start >= endOf(c) - 1e-4) o.start = Math.max(0, o.start - c.dur);
+    dropEmptiedTracks(before, p);
   });
-  if (S.sel === id) { S.sel = null; emit('select'); }
+  if (S.sel && set.has(S.sel)) { S.sel = null; S.selIds = []; emit('select'); }
+  else if (S.selIds.some(id => set.has(id))) { S.selIds = S.selIds.filter(id => !set.has(id)); emit('select'); }
+}
+export function removeClip(id, ripple = false) { removeClips([id], ripple); }
+// Delete / "Eliminar": the whole multi-selection when `anchor` is part of it (clips on locked tracks stay), else just `anchor`.
+export function removeSelection(anchor, ripple = false) {
+  const ids = selectedIds();
+  if (ids.length > 1 && ids.includes(anchor)) removeClips(ids.filter(id => !(trackById(clipById(id).track) || {}).locked), ripple);
+  else removeClip(anchor, ripple);
 }
 export function splitClip(id, t, quiet = false) {
   const c = clipById(id);
@@ -324,7 +360,7 @@ function sliceVolumeKeys(c, from, to) {
 export function cutRange(a, b, opts = {}) {
   const len = b - a; if (len <= 0.01) return;
   const op = p => {
-    const out = [];
+    const out = [], before = tracksWithClips(p);
     for (const c of p.clips) {
       const s = c.start, e = endOf(c);
       if (e <= a + 1e-4) { out.push(c); continue; }
@@ -347,6 +383,7 @@ export function cutRange(a, b, opts = {}) {
       }
     }
     p.clips = out;
+    dropEmptiedTracks(before, p);
   };
   opts.quiet ? op(S.p) : change(op);
 }

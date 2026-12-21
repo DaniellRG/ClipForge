@@ -1,4 +1,4 @@
-import { S, on, emit, change, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
@@ -198,7 +198,7 @@ function subsAuto() {
     h('button', { class: 'btn pri block', onClick: () => autoCaptions({ only }) }, icon('sparkle'), 'Subtítulos automáticos'),
     h('p', { class: 'hint' }, only ? 'Se generan para el clip seleccionado.' : 'Se generan para todos los videos con voz de la línea de tiempo. La primera vez descarga el modelo de IA.'),
     h('div', { class: 'seg mt' }, h('button', { class: 'btn sm', onClick: toSrt }, 'Exportar .SRT'), h('button', { class: 'btn sm', title: 'Importar subtítulos de un archivo .srt o .vtt', onClick: () => file.click() }, 'Importar .SRT'), file,
-      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { p.clips = p.clips.filter(x => x.type !== 'caption'); }); } }, 'Borrar todos')));
+      h('button', { class: 'btn sm danger', onClick: async () => { if (await confirmBox('Borrar subtítulos', 'Se eliminan todos los subtítulos del proyecto.', 'Borrar')) change(p => { const had = tracksWithClips(p); p.clips = p.clips.filter(x => x.type !== 'caption'); dropEmptiedTracks(had, p); }); } }, 'Borrar todos')));
   if (a && a.transcribed) {
     const list = h('div', {}, h('p', { class: 'hint' }, 'Cargando…'));
     wrap.append(sec('Transcripción · tocá para ir · 🗑 corta ese tramo del video', list));

@@ -1,4 +1,4 @@
-import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip, select, freeStart, kindOf, fps, removeClip, duplicateClip } from './store.js';
+import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip, select, freeStart, kindOf, fps, removeSelection, duplicateClip } from './store.js';
 import { insideClip, sourceTimeAt, trimLeft, trimRight, joinBlocker, join, pasteClip, freezePlan, detachAudioClip, derivePatch, restorePatch, derivedKind } from './clipops.js';
 import { api, runJob } from './api.js';
 import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
@@ -642,7 +642,7 @@ export const CLIP_COMMANDS = {
   captions: { label: 'Generar subtítulos', key: '', why: c => c.type === 'video' && hasAudio(c) ? null : 'Solo para videos con audio.', run: () => autoCaptions() },
   mute: { label: c => c && c.mute ? 'Activar sonido' : 'Silenciar', key: 'M', why: c => !hasAudio(c) ? 'Este clip no tiene audio.' : trackLockedWhy(c.track), run: c => patchClip(c.id, { mute: !c.mute }) },
   lock: { label: c => (trackById(c.track) || {}).locked ? 'Desbloquear pista' : 'Bloquear pista', key: '', why: () => null, run: c => toggleTrackFlag(c.track, 'locked') },
-  remove: { label: 'Eliminar', key: 'Supr', why: c => trackLockedWhy(c.track), run: c => removeClip(c.id, S.ripple) },
+  remove: { label: 'Eliminar', key: 'Supr', why: c => trackLockedWhy(c.track), run: c => removeSelection(c.id, S.ripple) },
   silences: { label: 'Quitar silencios', key: '', why: c => c.type === 'video' && hasAudio(c) ? trackLockedWhy(c.track) : 'Solo para videos con audio.', run: c => removeSilences(c) },
   retakes: { label: 'Quitar tomas repetidas', key: '', why: c => c.type === 'video' && hasAudio(c) ? trackLockedWhy(c.track) : 'Solo para videos con audio.', run: c => removeRetakes(c) },
   pace: { label: 'Auto-ritmo', key: '', why: c => c.type === 'video' ? trackLockedWhy(c.track) : 'Solo para clips de video.', run: c => autoPace(c) },
