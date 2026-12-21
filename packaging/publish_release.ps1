@@ -80,7 +80,11 @@ if (-not $DryRun) {
     if (-not $RemoteTagLine) { throw "Remote tag $TagName is missing from $Repo; push it before publishing." }
     $RemoteTagCommit = ($RemoteTagLine -split '\s+', 2)[0]
     if ($RemoteTagCommit -ne $HeadCommit) { throw "Remote tag $TagName does not point to HEAD; refusing to publish an installer for a different commit." }
-    gh release view $TagName --repo $Repo *> $null
+    # "release not found" on stderr is the expected answer here; Windows PowerShell 5.1 turns native stderr
+    # into a terminating error under 'Stop', so relax it only for this probe and judge by the exit code.
+    $Previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { gh release view $TagName --repo $Repo *> $null } finally { $ErrorActionPreference = $Previous }
     if ($LASTEXITCODE -eq 0) { throw "Release $TagName already exists in $Repo." }
 }
 
