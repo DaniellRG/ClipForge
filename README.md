@@ -4,11 +4,17 @@ Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Inc
 
 ## Instalación en Windows
 
+1. Descarga el instalador: [ClipForgeStudio-Setup.exe](https://github.com/DaniellRG/ClipForge/releases/latest/download/ClipForgeStudio-Setup.exe) (última versión, también en [Releases](https://github.com/DaniellRG/ClipForge/releases/latest)).
+2. Ábrelo y sigue los pasos. Crea el acceso directo en el menú Inicio (y en el escritorio si lo eliges) y se desinstala desde *Configuración > Aplicaciones*.
+3. Abre **ClipForge Studio**: se abre en su propia ventana, sin navegador. Si falta FFmpeg, el instalador lo instala con WinGet.
+
+Cuando hay una versión nueva, el programa muestra una ventana con las novedades y los botones **Cerrar** y **Actualizar**. Tus proyectos y medios quedan en `C:\Users\TU_USUARIO\ClipForgeStudioData`.
+
+### Desde el código fuente (desarrollo)
+
 1. Instala Python 3.10 o superior desde [python.org](https://www.python.org/downloads/) y activa **Add Python to PATH**.
 2. Ejecuta `install.bat` y espera el mensaje de finalización.
 3. Ejecuta `run.bat`. ClipForge abrirá el editor en el navegador local.
-
-Si ya tienes el instalador de escritorio de ClipForge, puedes instalarlo y abrirlo como una aplicación de Windows; estos pasos son para ejecutar el proyecto desde sus archivos.
 
 ## Instalación en Linux (Ubuntu/Debian, amd64)
 
