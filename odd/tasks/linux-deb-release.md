@@ -12,9 +12,9 @@ The user asked: “súbelo a GitHub para instalarlo desde la terminal”. Publis
 
 ## Tasks
 
-- T1 — S1; inline; in progress; added CPU-only Torch preinstallation and a 1 GiB package-size guard after the first CI artifact included CUDA runtimes.
-- T2 — S1-S2; inline; in progress; fixed local `.deb` install syntax; a new Linux build and install smoke check remain pending.
-- T3 — S2; inline; in progress; first prerelease attempt failed before publication; retry uses `linux-v1.0.2-build2` and preserves `main`.
+- T1 — S1; inline; complete; CPU-only Torch `2.14.0` is pinned before AI requirements in both Linux setup paths; the package size guard is active; commits `146ae0b`, `e8960ac`.
+- T2 — S1-S2; inline; complete; GitHub Actions built a 355,966,360-byte `.deb`, installed it on Ubuntu 24.04, and passed the launcher/package smoke checks; commits `e4adb34`, `e8960ac`.
+- T3 — S2; inline; complete; prerelease `linux-v1.0.2-build2` published the matching package asset; `main` remains unchanged; commit `e8960ac`.
 
 ## Log
 
@@ -35,3 +35,6 @@ The user said: “ojo yo quiero que sea compatible con las 2 plataforma tanto wi
 
 ### L6 — First CI build findings
 The Ubuntu runner successfully built a 2,666,119,254-byte `.deb`, but installation failed because `apt-get install` received `dist/file.deb` instead of `./dist/file.deb`. Build logs showed `requirements-ai.txt` resolved default PyTorch plus CUDA packages through Argos/Stanza. Preinstall the official CPU-only Torch wheel, reject packages larger than 1 GiB, and use a new prerelease tag `linux-v1.0.2-build2` because the first tag already exists remotely.
+
+### L7 — Retry published
+Pinned the available CPU-only `torch==2.14.0` wheel in both Linux setup paths. Independent structural verification confirmed the package workflow, local apt path, size guard, release tag, and preserved Windows installer/platform startup. GitHub Actions run `50882993446` passed all steps, including Ubuntu package installation. Published `ClipForgeStudio_1.0.2_amd64.deb` (355,966,360 bytes; SHA-256 `e77cf0d1206cb425a93bda5b6bd1645eb97b61e665f12744d7dc881cd7dfb7aa`) at `https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb`. Branch `feat/desktop-release` is pushed; `main` and `origin/main` remain at `31b11b910703548f351924f7b6dcd6fd4ab423ae`.
