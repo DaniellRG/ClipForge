@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from app import argos_compat
+from app import ai, argos_compat
 
 BACKEND = Path(__file__).resolve().parents[1]
 BLOCK = "import sys\nfor m in ('torch', 'stanza', 'minisbd', 'av'): sys.modules[m] = None\n"
@@ -63,3 +63,22 @@ def test_development_message_still_points_at_install_bat():
 def test_split_sentences(text, expected):
     assert argos_compat.split_sentences(text) == expected
     assert argos_compat.PunctuationSentencizer().split_sentences(text) == expected
+
+
+@pytest.mark.parametrize("source, translated", [
+    ("$1,500, okay, okay, okay, okay, okay, okay.", "1.500 dólares, vale, vale, vale, vale, vale."),   # the speaker repeats
+    ("We're doing it again, we're doing it again.", "Lo estamos haciendo de nuevo, lo estamos haciendo de nuevo."),
+    ("No, no, no, no, no!", "¡No, no, no, no, no!"),
+    ("We finally hit $16,000.", "Finalmente ganamos $16.000."),
+])
+def test_repetition_that_the_speaker_said_is_kept(source, translated):
+    assert not ai.translation_looks_broken(source, translated)
+
+
+@pytest.mark.parametrize("source, translated", [
+    ("Vamos a instalar Windows hoy.", "mainstream mainstream mainstream mainstream mainstream"),   # the known Argos loop
+    ("Hola a todos.", "Hello everyone everyoneeveryoneeveryoneeveryoneeveryone"),
+    ("Sí.", "Yes " + "and then " * 20),
+])
+def test_model_loops_and_runaway_output_are_rejected(source, translated):
+    assert ai.translation_looks_broken(source, translated)

@@ -138,6 +138,23 @@ def load_argos():
     return translate
 
 
+def _repetitive(text):
+    """A short word set repeated many times, or one fragment repeated 4+ times back to back."""
+    compact = re.sub(r"[^a-záéíóúüñ]", "", text.lower())
+    words = re.findall(r"[\w']+", text.lower())
+    return (len(words) >= 5 and len(set(words)) <= 2) or bool(re.search(r"(.{4,})\1{3,}", compact))
+
+
+def translation_looks_broken(source, translated):
+    """True for model failures: runaway length, or repetition the original phrase does not have.
+
+    Speakers do repeat themselves ("okay, okay, okay, okay"), so repetition only counts as a failure when the
+    source is not repetitive itself."""
+    if len(translated) > max(80, len(source) * 5):
+        return True
+    return _repetitive(translated) and not _repetitive(source)
+
+
 def translate_lines(texts, source, target, upd):
     """Translate caption phrases locally, downloading the language package on first use."""
     if source == target:
@@ -207,12 +224,7 @@ def translate_lines(texts, source, target, upd):
         # The currently published Argos es→en package is known to emit an
         # infinite-looking "mainstream" token loop. Never let corrupt model
         # output turn into persisted caption clips.
-        compact = re.sub(r"[^a-záéíóúüñ]", "", translated.lower())
-        words = re.findall(r"[\w']+", translated.lower())
-        repeated_word = (len(words) >= 5 and len(set(words)) <= 2)
-        repeated_fragment = bool(re.search(r"(.{4,})\1{3,}", compact))
-        excessive = len(translated) > max(80, len(text) * 5)
-        if repeated_word or repeated_fragment or excessive:
+        if translation_looks_broken(text, translated):
             raise RuntimeError(
                 "La traducción local devolvió texto defectuoso (el modelo de Argos está fallando). "
                 "No guardé los subtítulos nuevos. Usa ‘Igual al audio’ por ahora; puedes borrar los subtítulos "
