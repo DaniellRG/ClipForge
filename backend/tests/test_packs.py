@@ -275,3 +275,9 @@ def test_import_refuses_fonts_unknown_items_and_traversal(client, pack_env):
     assert client.post("/api/packs/stk/items/zzz.png/import").status_code == 404
     assert client.post("/api/packs/stk/items/..%2Fa.png/import").status_code in (404, 405)
     assert client.post("/api/packs/nope/items/a.png/import").status_code == 404
+
+
+def test_dotted_reserved_device_name_is_rejected(client, pack_env):
+    pack_env("p", "stickers", {"con.tar.png": png_bytes()})
+    row = wait_job(client.post("/api/packs/p/download").get_json()["job_id"])
+    assert row["status"] == "failed"

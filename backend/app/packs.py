@@ -211,7 +211,7 @@ def _safe_name(name):
         return False
     if name != name.strip() or name.startswith(".") or name.endswith("."):
         return False
-    return Path(name).stem.upper() not in WINDOWS_RESERVED
+    return name.split(".")[0].upper() not in WINDOWS_RESERVED
 
 
 def _extract(zip_path, kind, dest):
