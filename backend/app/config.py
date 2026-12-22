@@ -12,7 +12,7 @@ TEMP = STORAGE / "temp"
 THUMBS = STORAGE / "thumbs"
 CACHE = STORAGE / "cache"
 ALLOWED_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac",
-               ".png", ".jpg", ".jpeg", ".webp"}
+               ".png", ".jpg", ".jpeg", ".webp", ".gif"}
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")  # tiny, base, small, medium

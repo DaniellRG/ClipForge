@@ -3,7 +3,8 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urljoin
 from .config import CACHE, IMPORTS, PROXIES, THUMBS, TEMP, AUDIO_EXT, IMAGE_EXT
 from .db import ex, one, q
-from .ffmpeg_utils import probe, run_ffmpeg, ffbin, ensure_path
+import subprocess
+from .ffmpeg_utils import NOWIN, probe, require_tool, run_ffmpeg, ffbin, ensure_path
 from .jobs import check_cancelled
 
 
@@ -52,10 +53,65 @@ def clean_err(e):
     return re.sub(r"\x1b\[[0-9;]*m", "", str(e)).strip()
 
 
+def is_animated_webp_bytes(head):
+    """True when the WebP header (RIFF + VP8X extended chunk) has the animation flag set."""
+    return len(head) >= 21 and head[:4] == b"RIFF" and head[8:16] == b"WEBPVP8X" and bool(head[20] & 0x02)
+
+
+def _is_animated_webp(path):
+    try:
+        with open(path, "rb") as f:
+            return is_animated_webp_bytes(f.read(32))
+    except OSError:
+        return False
+
+
+def _packet_count(path):
+    """Number of video packets (frames) of a GIF/WebP, or None when ffprobe cannot read it."""
+    try:
+        p = subprocess.run([require_tool("ffprobe"), "-v", "error", "-count_packets", "-select_streams", "v:0",
+                            "-show_entries", "stream=nb_read_packets", "-of", "default=nw=1:nk=1", str(path)],
+                           capture_output=True, text=True, creationflags=NOWIN, timeout=60)
+        return int(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip().isdigit() else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _normalize_animated(src, upd):
+    """Animated GIF/WebP -> (new path, True): a silent VP9 .webm with alpha, which the editor treats as a looping
+    video. A single-frame GIF becomes a PNG still. Anything else (static WebP, unreadable animated WebP) is
+    returned unchanged as (src, False) so the existing image path handles it."""
+    suffix = src.suffix.lower()
+    if suffix not in (".gif", ".webp") or (suffix == ".webp" and not _is_animated_webp(src)):
+        return src, False
+    frames = _packet_count(src)
+    if frames and frames > 1:
+        upd(None, "Convirtiendo la animación…")
+        out = IMPORTS / f"{src.stem}_anim_{uuid.uuid4().hex[:8]}.webm"
+        try:
+            run_ffmpeg(["-i", str(src), "-an", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuva420p",
+                        "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "30", "-auto-alt-ref", "0",
+                        "-deadline", "good", "-cpu-used", "5", "-row-mt", "1", str(out)])
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
+        return out, True
+    if suffix == ".gif":
+        out = IMPORTS / f"{src.stem}_still_{uuid.uuid4().hex[:8]}.png"
+        try:
+            run_ffmpeg(["-i", str(src), "-frames:v", "1", str(out)])
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
+        return out, False
+    return src, False
+
+
 def register_asset(name, src, source_type, url, upd):
     """Lee metadatos, crea proxy liviano si hace falta y guarda el medio en la biblioteca."""
     src = Path(src)
     original_src, fixed, proxy_path, aid = src, None, None, None
+    animated = False
 
     def remove_owned(path, roots):
         if not path:
@@ -68,6 +124,9 @@ def register_asset(name, src, source_type, url, upd):
             pass
 
     try:
+        converted, animated = _normalize_animated(src, upd)
+        if converted != src:
+            src = fixed = converted    # owned by this import: removed again if anything below fails
         upd(None, "Leyendo metadatos…")
         info = probe(src)
         kind = "audio" if (info.get("kind") == "audio" or src.suffix.lower() in AUDIO_EXT) else "video"
@@ -88,7 +147,9 @@ def register_asset(name, src, source_type, url, upd):
         if kind == "video":
             simple = (info["vcodec"] == "h264" and info["pix_fmt"] == "yuv420p" and src.suffix.lower() in (".mp4", ".m4v", ".mov")
                       and info["height"] <= 1080)
-            if simple:
+            if animated:    # the converted .webm is already light and keeps its alpha for the preview
+                proxy = str(src)
+            elif simple:
                 proxy = str(src)
             else:
                 proxy_path = PROXIES / f"{aid}.mp4"

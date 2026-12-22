@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "openmoji-stickers",
+      "kind": "stickers",
+      "label": "Stickers OpenMoji",
+      "size_bytes": "pending",
+      "sha256": "pending",
+      "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/openmoji-stickers.zip",
+      "license": "CC BY-SA 4.0",
+      "attribution": "OpenMoji",
+      "items_preview": ["Caras", "Gestos", "Corazones", "Fuego", "Estrellas"]
+    },
+    {
+      "id": "google-fonts-display",
+      "kind": "fonts",
+      "label": "Tipografías para títulos",
+      "size_bytes": "pending",
+      "sha256": "pending",
+      "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/google-fonts-display.zip",
+      "license": "SIL OFL 1.1",
+      "attribution": "Google Fonts",
+      "items_preview": ["Anton", "Bebas Neue", "Montserrat ExtraBold", "Poppins Black", "Bangers", "Permanent Marker", "Pacifico", "Luckiest Guy"]
+    },
+    {
+      "id": "shapes-arrows",
+      "kind": "stickers",
+      "label": "Formas y flechas",
+      "size_bytes": "pending",
+      "sha256": "pending",
+      "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/shapes-arrows.zip",
+      "license": "CC0 1.0",
+      "attribution": "ClipForge",
+      "items_preview": ["Flechas", "Círculos", "Subrayados", "Marcos", "Destellos"]
+    }
+  ]
+}

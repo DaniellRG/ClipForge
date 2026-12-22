@@ -1,1 +1,17 @@
-/* stickers */
+/* stickers: packs + GIPHY panel (js/stickers.js) */
+.stk { display: flex; flex-direction: column; gap: 16px; }
+.stk-sec { display: flex; flex-direction: column; gap: 8px; }
+.stk-title { font-weight: 600; font-size: 13px; letter-spacing: .02em; }
+.stk-packs, .stk-search, .stk-key { display: flex; flex-direction: column; gap: 8px; }
+.stk-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line, rgba(255, 255, 255, .12)); border-radius: 10px; }
+.stk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stk-name { font-weight: 600; }
+.stk-row { display: flex; gap: 6px; align-items: center; }
+.stk-row .inp { flex: 1; min-width: 0; }
+.stk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.stk-item { padding: 4px; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  background: rgba(255, 255, 255, .04); border: 1px solid transparent; border-radius: 8px; }
+.stk-item:hover, .stk-item:focus-visible { border-color: var(--accent, #7c5cff); outline: none; }
+.stk-item img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.stk-foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.stk .linkbtn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }

@@ -1669,6 +1669,11 @@ def startup_housekeeping():
 from . import updates  # noqa: E402
 updates.register(app)
 
+# Downloadable content packs and the GIPHY search proxy (same local-origin guard).
+from . import giphy, packs  # noqa: E402
+packs.register(app)
+giphy.register(app)
+
 
 def run(host="127.0.0.1", port=None, open_browser=False):
     port = int(port or os.getenv("CLIPFORGE_PORT") or 8000)
