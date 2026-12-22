@@ -154,11 +154,13 @@ def test_heatmap_bonus_is_bounded_and_ignores_cold_or_bad_data():
 
 
 # ---------------- A5: one extraction per job ----------------
-def test_ai_job_extracts_once_and_reuses_it(fake, monkeypatch, tmp_path):
+def test_ai_job_reuses_info_for_audio_and_refreshes_it_before_sections(fake, monkeypatch, tmp_path):
+    """Signed media URLs expire: the sections, downloaded after a transcription that can take hours, get fresh ones."""
     monkeypatch.setattr(main, "TEMP", tmp_path)
     monkeypatch.setattr(ingest, "register_temporary_asset", lambda name, src, url: (1, {}))
     monkeypatch.setattr(ingest, "delete_temporary_asset", lambda aid: None)
-    monkeypatch.setattr(ai, "transcribe", lambda *a, **k: None)
+    calls_before_transcribe = []
+    monkeypatch.setattr(ai, "transcribe", lambda *a, **k: calls_before_transcribe.append(len(fake.calls)))
     seen = {}
 
     def score(aid, count, tmin, tmax, upd, replace=True, heatmap=None):
@@ -167,10 +169,10 @@ def test_ai_job_extracts_once_and_reuses_it(fake, monkeypatch, tmp_path):
     monkeypatch.setattr(main, "q", lambda *a, **k: [{"start_ms": 0, "end_ms": 1500, "title": "t", "total": 80, "text": "x",
                                                      "parts_json": "{}", "reasons_json": "[]"}])
     main._youtube_ai_job(YOUTUBE, 1, 30, None, None, lambda *a, **k: None, browser="firefox", platform="youtube")
-    extractions = [c for c in fake.calls if c["kind"] == "extract"]
-    assert len(extractions) == 1 and extractions[0]["download"] is False
-    assert extractions[0]["opts"]["cookiesfrombrowser"] == ("firefox",)
-    assert [c["kind"] for c in fake.calls] == ["extract", "process", "process"]
+    extractions = [i for i, c in enumerate(fake.calls) if c["kind"] == "extract"]
+    assert all(fake.calls[i]["download"] is False for i in extractions)
+    assert [c["kind"] for c in fake.calls] == ["extract", "process", "extract", "process"]   # was 3 extractions before
+    assert extractions[1] >= calls_before_transcribe[0]          # the second one happens after the transcription
     assert all(c["opts"]["cookiesfrombrowser"] == ("firefox",) for c in fake.calls)
     assert seen["heatmap"] == [{"start_time": 0.0, "end_time": 30.0, "value": 1.0}]
 
@@ -208,3 +210,26 @@ def test_manual_failure_raises_the_first_error_in_order(fake, tmp_path, monkeypa
     ranges = [{"start_ms": i * 2000, "end_ms": i * 2000 + 1500} for i in range(3)]
     with pytest.raises(RuntimeError, match="boom 2"):
         ingest.yt_download_ranges(YOUTUBE, ranges, tmp_path, lambda *a: None, info={"webpage_url": YOUTUBE})
+
+
+def test_manual_ranges_cancel_reaches_the_worker_threads(fake, monkeypatch, tmp_path):
+    """Cancelling the job stops sections running on the pool threads (cancellation is per thread)."""
+    from app import jobs
+    started, real = threading.Event(), FakeYDL.process_ie_result
+
+    def cancel_inside(self, info, download=True):
+        started.set()
+        for _ in range(200):                      # what yt-dlp's FFmpeg run does: it polls the job's cancel event
+            jobs.check_cancelled()
+            threading.Event().wait(.02)
+        return real(self, info, download)
+    monkeypatch.setattr(FakeYDL, "process_ie_result", cancel_inside)
+    out_dir = tmp_path / "ranges"
+    ranges = [{"start_ms": i * 1000, "end_ms": i * 1000 + 900} for i in range(3)]
+    info = ingest.yt_extract_info(YOUTUBE, "youtube")
+    jid = jobs.start_job("test-ranges", lambda upd: len(ingest.yt_download_ranges(YOUTUBE, ranges, out_dir, upd, info=info)))
+    assert started.wait(5)
+    jobs.cancel_job(jid)
+    job = wait_job(jid, 10)
+    assert job["status"] == "cancelled", job
+    # Partial range files stay in the caller-owned work dir, which the callers remove (TemporaryDirectory).

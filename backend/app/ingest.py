@@ -1,3 +1,4 @@
+import copy
 import json, re, secrets, shutil, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urljoin
@@ -261,7 +262,7 @@ def _run_download(y, url, info):
     """Download through an open YoutubeDL: reuse an already extracted info dict when given, else extract."""
     if info is None:
         return y.extract_info(url, download=True)
-    return y.process_ie_result(dict(info), download=True)  # shallow copy: the caller's dict is reused for each call
+    return y.process_ie_result(copy.deepcopy(info), download=True)  # own copy: parallel sections share the caller's dict
 
 
 def yt_clip_info(url, platform, browser=None):

@@ -1079,7 +1079,7 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
     temp_asset_id = None
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
         try:
-            # One extraction for the whole job: the audio download and the section batch both reuse it.
+            # The audio download reuses this extraction; the sections get a fresh one below (see there).
             full_info = ingest.yt_extract_info(url, platform, browser=browser)
             source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform,
                                                                     info=full_info)
@@ -1098,8 +1098,11 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
             ranges = [{"start_ms": c["start_ms"], "end_ms": c["end_ms"], "title": c["title"],
                        "total": c["total"], "text": c["text"]} for c in suggestions]
             upd(81, "Descargando solo los mejores tramos de video…")
+            # Signed media URLs and stream tokens expire (YouTube after ~6 h, Twitch/Kick sooner) and the transcription
+            # above can take that long on a long VOD, so the sections are downloaded from a fresh extraction.
+            fresh_info = ingest.yt_extract_info(url, platform, browser=browser)
             return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 81, 17,
-                                               browser=browser, batch_extract=True, platform=platform, info=full_info)
+                                               browser=browser, batch_extract=True, platform=platform, info=fresh_info)
         finally:
             if temp_asset_id:
                 ingest.delete_temporary_asset(temp_asset_id)
