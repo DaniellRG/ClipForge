@@ -1,5 +1,19 @@
 # Cambios
 
+## 1.0.5
+
+### Nuevo
+- **Clips desde un enlace más fáciles:** debajo del video hay una barra con una manija en cada punta. Arrastralas (o usá las flechas del teclado) para elegir el tramo y tocá **Agregar clip**. Los botones "Marcar inicio" y "Marcar final" ya no existen.
+- **Filtros:** la pestaña que antes se llamaba "Efectos" ahora se llama **Filtros** y trae 46 filtros en 10 categorías, con buscador.
+- **Efectos de video:** pestaña **Efectos** nueva con 21 efectos de movimiento, distorsión, luz y retro (temblor, latido, glitch, VHS, destello, pixelado y más), con intensidad ajustable.
+- **Transiciones:** 19 transiciones en 8 categorías, con buscador.
+- **Estilos de texto y subtítulos:** 46 estilos de texto y 37 plantillas de subtítulos agrupados por categoría, con buscador.
+- **Stickers:** pestaña **Stickers** nueva con packs descargables (stickers OpenMoji, formas y flechas, tipografías para títulos) y búsqueda de GIFs y stickers de GIPHY con tu propia clave gratuita, que queda guardada solo en tu PC.
+- **GIFs animados:** se pueden importar, se mueven, conservan la transparencia y se repiten en bucle aunque estires el clip.
+
+### Corregido
+- La vista previa de YouTube en "Clips desde un enlace" ahora usa el navegador que elegís para la sesión. Antes fallaba con "Sign in to confirm you're not a bot" aunque eligieras un navegador.
+
 ## 1.0.4
 
 ### Corregido

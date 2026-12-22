@@ -36,7 +36,8 @@ Si el paquete aún no está disponible en Releases, puedes ejecutar la versión 
 - Seleccionar varios clips en la línea de tiempo arrastrando un rectángulo, con Ctrl o Shift+clic o con Ctrl+A, y moverlos o eliminarlos juntos en un solo paso.
 - Generar transcripciones y sugerencias de clips con IA local.
 - Detectar silencios, tomas repetidas, escenas y momentos destacados.
-- Aplicar efectos, transiciones, reencuadre y ajustes de audio.
+- Aplicar filtros, efectos de video, transiciones, reencuadre y ajustes de audio.
+- Descargar packs de stickers y tipografías desde la app, y buscar GIFs en GIPHY con tu propia clave.
 - Exportar el proyecto con FFmpeg.
 
 ## Archivos y datos
