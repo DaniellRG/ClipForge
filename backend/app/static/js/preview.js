@@ -3,7 +3,8 @@ import { rampOf, clipOffset, clipSpeedAt } from './speedramp.js';
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt, projectVersion } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
-import { transitionMap, transitionState } from './transitions.js';
+import { transitionMap, transitionState, clipCss } from './transitions.js';
+import { vfxSpec, vfxState } from './effects.js';
 import { cssBlend } from './blendmodes.js';
 import { visualState, baseValue, setMotionProp, hasMotion } from './clipanim.js';
 
@@ -41,6 +42,13 @@ export function cssFilter(fx = {}) {
   if (fx.warm > 0) f.push(`sepia(${(fx.warm * .45).toFixed(2)}) saturate(1.1)`);
   if (fx.warm < 0) f.push(`hue-rotate(${(fx.warm * 25).toFixed(0)}deg)`);
   if (fx.blur) f.push(`blur(${(fx.blur / 100 * SH).toFixed(1)}px)`);
+  // Optional keys of the extra filters (hue, sepia, invert...); gamma, sharpen and grain only exist in the export, so they are approximated or skipped.
+  if (fx.sepia) f.push(`sepia(${Math.min(1, fx.sepia)})`);
+  if (fx.hue) f.push(`hue-rotate(${fx.hue}deg)`);
+  if (fx.tint) f.push(`hue-rotate(${(fx.tint * 20).toFixed(0)}deg)`);
+  if (fx.gamma && fx.gamma !== 1) f.push(`brightness(${(1 + (fx.gamma - 1) * .5).toFixed(3)})`);
+  if (fx.sharpen) f.push(`contrast(${(1 + .05 * fx.sharpen).toFixed(3)})`);
+  if (fx.invert) f.push('invert(1)');
   return f.join(' ') || 'none';
 }
 function keyAt(keys, t) {
@@ -181,9 +189,12 @@ function syncMedia(n, c, tr, t, active, ext = 0) {
 // Visual state from the transitions around this clip: the incoming effect for its first seconds,
 // the outgoing one (the clip is held past its end) for the seconds after it.
 function transitionVisual(c, t, tin, tout) {
-  const v = { opacity: 1, dx: 0, scale: 1, reveal: 1 };
+  const v = { opacity: 1, dx: 0, dy: 0, scale: 1, reveal: 1, rot: 0, blur: 0, pixel: 0, white: 0, glitch: false, clip: null };
   if (tin && t < c.start + tin.dur) Object.assign(v, transitionState(tin.type, tin.dur, t - c.start).incoming);
-  if (tout && t >= endOf(c)) v.opacity *= transitionState(tout.type, tout.dur, t - endOf(c)).outgoing.opacity;
+  if (tout && t >= endOf(c)) {
+    const o = transitionState(tout.type, tout.dur, t - endOf(c)).outgoing;
+    v.opacity *= o.opacity; v.dx += o.dx; v.dy += o.dy; v.blur += o.blur; v.pixel += o.pixel; v.white = Math.max(v.white, o.white); v.glitch = v.glitch || o.glitch;
+  }
   return v;
 }
 
@@ -195,14 +206,24 @@ function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
   el.style.zIndex = tin ? z + 1 : z;                    // the incoming clip is drawn over the held outgoing one
   el.style.width = bw + 'px'; el.style.height = bh + 'px';
   const mv = visualState(c, t - c.start);             // keyframes and clip animations; the static fields when the clip has none
-  el.style.left = (mv.x * SW - bw / 2 + tv.dx * SW) + 'px'; el.style.top = (mv.y * SH - bh / 2) + 'px';
-  const sc = mv.scale * tv.scale;
+  const vs = vfxSpec(c), ve = vs ? vfxState(vs.type, vs.amount, Math.max(0, t - c.start), c.dur) : null;
+  el.style.left = (mv.x * SW - bw / 2 + (tv.dx + (ve ? ve.tx : 0)) * SW) + 'px'; el.style.top = (mv.y * SH - bh / 2 + (tv.dy + (ve ? ve.ty : 0)) * SH) + 'px';
+  const sc = mv.scale * tv.scale * (ve ? ve.scale : 1);
   // Flip is a negative scale applied before the rotation (right-most transform acts first), as the export does hflip/vflip before rotate.
-  el.style.transform = c.flipH === true || c.flipV === true ? `rotate(${mv.rot}deg) scale(${c.flipH === true ? -sc : sc}, ${c.flipV === true ? -sc : sc})` : `rotate(${mv.rot}deg) scale(${sc})`;
+  el.style.transform = c.flipH === true || c.flipV === true ? `rotate(${mv.rot + tv.rot}deg) scale(${c.flipH === true ? -sc : sc}, ${c.flipV === true ? -sc : sc})` : `rotate(${mv.rot + tv.rot}deg) scale(${sc})`;
   el.style.mixBlendMode = cssBlend(c.blend);
-  el.style.clipPath = tv.reveal < 1 ? `inset(0 ${((1 - tv.reveal) * 100).toFixed(2)}% 0 0)` : 'none';
+  el.style.clipPath = tv.clip ? clipCss(tv.clip) : tv.reveal < 1 ? `inset(0 ${((1 - tv.reveal) * 100).toFixed(2)}% 0 0)` : 'none';
   el.style.opacity = mv.opacity * fadeGain(c, t, !!tout) * tv.opacity;
-  el.style.filter = cssFilter(c.fx);
+  const extra = [];
+  if (tv.white) extra.push(`brightness(${(1 + 4 * tv.white).toFixed(2)}) saturate(${(1 - tv.white).toFixed(2)})`);
+  const blurPx = (tv.blur + tv.pixel * .5 + (ve ? ve.blur : 0)) * SH;           // pixelize is approximated by a blur here
+  if (blurPx > .3) extra.push(`blur(${blurPx.toFixed(1)}px)`);
+  if (tv.glitch) extra.push('hue-rotate(70deg) saturate(2) contrast(1.2)');
+  if (ve && ve.filter) extra.push(ve.filter);
+  const base = cssFilter(c.fx);
+  el.style.filter = extra.length ? (base === 'none' ? '' : base + ' ') + extra.join(' ') : base;
+  // effects.css draws the overlays of the effects that are not a CSS filter (scanlines, grain, vignette, mirror line) from these attributes.
+  if (vs) { el.dataset.vfx = vs.type; el.style.setProperty('--vfx-k', ve.k.toFixed(3)); } else if (el.dataset.vfx) { delete el.dataset.vfx; el.style.removeProperty('--vfx-k'); }
   const a = assetById(c.asset);
   const video = n.media && c.type === 'video' ? n.media : null;
   const wantChroma = c.type === 'video' && !!c.chroma?.enabled;

@@ -1,1 +1,29 @@
-/* effects */
+/* effects: filter/effect pickers and the editor-preview overlays of the video effects (drawn from preview.js via data-vfx and --vfx-k) */
+.search-mini { width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line, #444); background: transparent; color: inherit; font: inherit; font-size: 12px; }
+.grp-h { margin: 12px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+.grp-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.fxgrid .grp-items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tp-list .grp-h:first-child { margin-top: 8px; }
+.fxgrid .preset.on { outline: 2px solid var(--accent, #7c5cff); outline-offset: 1px; }
+.vfx-tile { aspect-ratio: 1; }
+.vfx-shake, .vfx-sway { animation: vfx-tile-shake .5s linear infinite; }
+.vfx-pulse, .vfx-zoomin, .vfx-zoomout { animation: vfx-tile-pulse 1.2s ease-in-out infinite; }
+.vfx-flash, .vfx-strobe, .vfx-leak, .vfx-breathe { animation: vfx-tile-light 1.4s ease-in-out infinite; }
+.vfx-glitch, .vfx-chroma, .vfx-pixelate, .vfx-mirror, .vfx-blurpulse, .vfx-invert, .vfx-dream { animation: vfx-tile-distort 1.6s steps(8) infinite; }
+.vfx-vhs, .vfx-grain, .vfx-oldfilm, .vfx-vpulse, .vfx-bwflicker { animation: vfx-tile-retro 1.6s steps(6) infinite; }
+@keyframes vfx-tile-shake { 0%,100% { translate: 0 0; } 25% { translate: 2px -1px; } 75% { translate: -2px 1px; } }
+@keyframes vfx-tile-pulse { 0%,100% { scale: 1; } 50% { scale: 1.08; } }
+@keyframes vfx-tile-light { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.5); } }
+@keyframes vfx-tile-distort { 0%,100% { filter: none; } 50% { filter: hue-rotate(80deg) saturate(1.6); } }
+@keyframes vfx-tile-retro { 0%,100% { filter: sepia(0); } 50% { filter: sepia(.8) contrast(1.1); } }
+@media (prefers-reduced-motion: reduce) { .vfx-tile { animation: none; } }
+
+/* preview overlays: the clip element is position:absolute, so ::after covers exactly the clip */
+[data-vfx="vhs"]::after, [data-vfx="grain"]::after, [data-vfx="oldfilm"]::after, [data-vfx="vpulse"]::after, [data-vfx="mirror"]::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+[data-vfx="vhs"]::after { background: repeating-linear-gradient(0deg, rgba(0,0,0,calc(var(--vfx-k, .2))) 0 1px, transparent 1px 4px); }
+[data-vfx="grain"]::after, [data-vfx="oldfilm"]::after { opacity: var(--vfx-k, .5); mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='120' height='120' filter='url(%23n)'/></svg>");
+  animation: vfx-grain-move .4s steps(4) infinite; }
+[data-vfx="vpulse"]::after { background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.85) 100%); opacity: var(--vfx-k, .5); }
+[data-vfx="mirror"]::after { left: 50%; right: auto; width: 2px; background: rgba(255,255,255,.55); }
+@keyframes vfx-grain-move { 0% { background-position: 0 0; } 25% { background-position: -30px 20px; } 50% { background-position: 25px -35px; } 75% { background-position: -15px -10px; } 100% { background-position: 0 0; } }

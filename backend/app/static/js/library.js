@@ -2,16 +2,17 @@ import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, asset
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
-import { seek } from './preview.js';
+import { seek, cssFilter } from './preview.js';
+import { FILTERS as LOOK_FILTERS, FILTER_CATEGORIES, VFX, VFX_CATEGORIES, VFX_DEFAULT_AMOUNT, vfxSpec } from './effects.js';
 import { clearBeats } from './beats.js';
-import { LOOKS, captionPicker, captionPlacement, captionFineControls } from './inspector.js';
+import { captionPicker, captionPlacement, captionFineControls, searchBox, groupedItems } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
-export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Efectos', 'fx'], ['tpl', 'Plantillas', 'layers']];
+export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
 export function buildRail() {
   const rail = $('#rail');
   rail.replaceChildren(...TABS.map(([k, l, i]) => h('button', { 'data-tab': k, class: S.tab === k ? 'on' : '', onClick: () => setTab(k) }, icon(i), l)));
@@ -428,12 +429,36 @@ function pScenes() {
     h('button', { class: 'btn block', disabled: !a, onClick: detect }, icon('scenes'), a ? 'Detectar escenas' : 'Seleccioná un clip de video'), h('div', { style: { height: '12px' } }), list)];
 }
 
-// ---------- Efectos ----------
+// ---------- Filtros y Efectos ----------
+// Filtros are colour looks stored in clip.fx; Efectos are animated video effects stored in clip.vfx = {type, amount}.
+let fxQuery = '', vfxQuery = '';
+const visualClip = () => { const x = selClip(); return x && ['video', 'image'].includes(x.type) ? x : null; };
+const TILE_BG = 'linear-gradient(135deg,#355c7d,#c06c84,#f8b195)';
 function pFx() {
   const c = selClip();
-  return [head('Efectos'), body(h('p', { class: 'hint mb' }, c && (c.type === 'video' || c.type === 'image') ? 'Tocá un look para aplicarlo al clip seleccionado.' : 'Seleccioná un clip de video o imagen.'),
-    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, Object.entries(LOOKS).map(([k, l]) => h('div', {}, h('div', { class: 'preset', style: { background: 'linear-gradient(135deg,#355c7d,#c06c84,#f8b195)', filter: 'none' }, onClick: () => { const x = selClip(); if (!x || !['video', 'image'].includes(x.type)) return toast('Seleccioná un clip de video.'); change(() => { x.fx = { ...l.fx }; }); } }, h('span', { style: { background: 'rgba(0,0,0,.45)', padding: '2px 6px', borderRadius: '4px', fontSize: '11px' } }, l.n)), h('div', { class: 'plabel' }, l.n)))),
+  const grid = h('div', { class: 'fxgrid' });
+  const draw = q => { fxQuery = q; grid.replaceChildren(...groupedItems(LOOK_FILTERS, FILTER_CATEGORIES, q, f => h('div', {},
+    h('div', { class: 'preset', style: { background: TILE_BG, filter: cssFilter(f.fx) }, onClick: () => { const x = visualClip(); if (!x) return toast('Seleccioná un clip de video o imagen.'); change(() => { x.fx = { ...f.fx }; }); } }),
+    h('div', { class: 'plabel' }, f.label)))); };
+  draw(fxQuery);
+  const search = searchBox('Buscar filtro', draw); search.value = fxQuery;
+  return [head('Filtros'), body(h('p', { class: 'hint mb' }, c && (c.type === 'video' || c.type === 'image') ? 'Tocá un filtro para aplicarlo al clip seleccionado.' : 'Seleccioná un clip de video o imagen.'),
+    search, grid,
     sec('Fundidos', h('div', { class: 'seg' }, h('button', { class: 'btn sm', onClick: () => { const x = selClip(); if (x) change(() => { x.fadeIn = .5; x.fadeOut = .5; }); else toast('Seleccioná un clip.'); } }, 'Entrada y salida 0.5 s'), h('button', { class: 'btn sm', onClick: () => { const x = selClip(); if (x) change(() => { x.fadeIn = 0; x.fadeOut = 0; }); } }, 'Quitar'))))];
+}
+function pVfx() {
+  const c = visualClip(), cur = c && vfxSpec(c);
+  const grid = h('div', { class: 'fxgrid' });
+  const draw = q => { vfxQuery = q; grid.replaceChildren(...groupedItems(VFX, VFX_CATEGORIES, q, v => h('div', {},
+    h('div', { class: 'preset vfx-tile ' + v.css + (cur && cur.type === v.id ? ' on' : ''), style: { background: TILE_BG }, onClick: () => {
+      const x = visualClip(); if (!x) return toast('Seleccioná un clip de video o imagen.');
+      change(() => { x.vfx = { type: v.id, amount: x.vfx && x.vfx.type === v.id ? x.vfx.amount : VFX_DEFAULT_AMOUNT }; }); renderLibrary();
+    } }), h('div', { class: 'plabel' }, v.label)))); };
+  draw(vfxQuery);
+  const search = searchBox('Buscar efecto', draw); search.value = vfxQuery;
+  return [head('Efectos'), body(h('p', { class: 'hint mb' }, c ? 'Tocá un efecto para aplicarlo al clip seleccionado (uno por clip). La intensidad se ajusta en el panel de la derecha.' : 'Seleccioná un clip de video o imagen.'),
+    cur ? h('button', { class: 'btn sm mb', onClick: () => { const x = visualClip(); if (x) { change(() => { delete x.vfx; }); renderLibrary(); } } }, 'Quitar efecto') : null,
+    search, grid, h('p', { class: 'hint mt' }, 'La vista previa aproxima cada efecto; la exportación lo aplica con FFmpeg.'))];
 }
 
 // ---------- Plantillas ----------
@@ -447,7 +472,7 @@ function pTpl() {
     h('p', { class: 'hint mt' }, '“Cámara + juego” y “Dos personas” te piden marcar con un recuadro qué parte del video va en cada mitad.'))];
 }
 
-const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, scenes: pScenes, fx: pFx, tpl: pTpl };
+const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
 export async function renderLibrary() {
   if (!S.p) return;
   const keepScroll = root.querySelector('.pb') ? root.querySelector('.pb').scrollTop : 0;
@@ -456,6 +481,6 @@ export async function renderLibrary() {
   const pb = root.querySelector('.pb'); if (pb) pb.scrollTop = keepScroll;
 }
 on('assets', () => { if (['media', 'ai', 'subs'].includes(S.tab)) renderLibrary(); });
-on('select', () => { if (['ai', 'scenes', 'fx', 'subs'].includes(S.tab)) renderLibrary(); });
+on('select', () => { if (['ai', 'scenes', 'fx', 'vfx', 'subs'].includes(S.tab)) renderLibrary(); });
 on('goto-tab', d => setTab(d.tab));
 on('project', d => { if (d.src === 'load') renderLibrary(); });

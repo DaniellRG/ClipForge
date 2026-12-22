@@ -532,7 +532,11 @@ def _treatment_chain(opts):
     return chain
 
 
-TRANSITION_TYPES = ("fade", "black", "slide", "wipe", "zoom")
+TRANSITION_TYPES = ("fade", "black", "slide", "wipe", "zoom",
+                    "slideright", "slideup", "slidedown", "push", "flash", "zoomout", "twirl", "blur", "pixelize", "glitch",
+                    "wipev", "wipel", "wipediag", "iris")
+# These run per-frame filters (geq alpha masks, zoom, rotation) on the first T seconds of the incoming clip only.
+SPECIAL_TRANSITIONS = ("wipe", "zoom", "wipev", "wipel", "wipediag", "iris", "zoomout", "twirl")
 TRANSITION_DEFAULT, TRANSITION_MIN, TRANSITION_MAX = 0.5, 0.2, 2.0
 
 
@@ -561,6 +565,151 @@ def _track_transitions(clips, fps):
         incoming[cur["id"]] = (spec["type"], dur)
         outgoing[prev["id"]] = (spec["type"], dur)
     return incoming, outgoing
+
+
+def _stepped(fmt, values, t0, t1, hold_end=False):
+    """One filter per value, each enabled in its own equal slice of [t0, t1); the last one stays on after t1 when hold_end."""
+    n = len(values)
+    out = []
+    for i, v in enumerate(values):
+        a, b = t0 + (t1 - t0) * i / n, t0 + (t1 - t0) * (i + 1) / n
+        en = f"gte(t,{a:.3f})" if hold_end and i == n - 1 else f"gte(t,{a:.3f})*lt(t,{b:.3f})"
+        out.append(f"{fmt(v)}:enable='{en}'")
+    return out
+
+
+def _transition_out_filters(typ, dur, T, W, H):
+    """Extra filters for the outgoing clip (clip-local time; its transition starts at `dur`). Only the types that are not overlay moves."""
+    if typ == "flash":
+        return [f"fade=t=out:st={dur:.3f}:d={T / 2:.3f}:color=white"]
+    if typ == "blur":
+        return _stepped(lambda v: f"gblur=sigma={v * H:.2f}:steps=2", (.008, .02, .04), dur, dur + T, True)
+    if typ == "pixelize":
+        return _stepped(lambda v: f"pixelize=w={v}:h={v}", [max(2, int(W * f)) for f in (.012, .03, .07)], dur, dur + T / 2, True)
+    if typ == "glitch":
+        s = max(4, int(W * .05))
+        return [f"rgbashift=rh=-{s}:bh={s}:enable='between(t,{dur:.3f},{dur + T / 2:.3f})*gt(sin(t*70),-0.3)'", "format=yuva420p"]
+    return []
+
+
+def _transition_in_filters(typ, T, W, H):
+    """Extra filters for the incoming clip (clip-local time, the transition covers [0, T])."""
+    half = f"fade=t=in:st={T / 2:.3f}:d=0.001:alpha=1"      # hard alpha step at the middle
+    if typ == "flash":
+        return [half, f"fade=t=in:st={T / 2:.3f}:d={T / 2:.3f}:color=white"]
+    if typ == "blur":
+        return _stepped(lambda v: f"gblur=sigma={v * H:.2f}:steps=2", (.04, .02, .008), 0.0, T) + [f"fade=t=in:st=0:d={T:.3f}:alpha=1"]
+    if typ == "pixelize":
+        return [half] + _stepped(lambda v: f"pixelize=w={v}:h={v}", [max(2, int(W * f)) for f in (.07, .03, .012)], T / 2, T)
+    if typ == "glitch":
+        s = max(4, int(W * .05))
+        return [half, f"rgbashift=rh={s}:bh=-{s}:enable='between(t,{T / 2:.3f},{T:.3f})*gt(sin(t*70),-0.3)'", "format=yuva420p"]
+    return []
+
+
+def _special_head(typ, T):
+    """The per-frame filter chain that shapes the first T seconds of an incoming clip for the SPECIAL_TRANSITIONS."""
+    geq = "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='%s'"
+    if typ == "wipe":
+        return geq % f"if(lt(X/W,T/{T:.3f}),alpha(X,Y),0)"
+    if typ == "wipev":
+        return geq % f"if(lt(Y/H,T/{T:.3f}),alpha(X,Y),0)"
+    if typ == "wipel":
+        return geq % f"if(gt(X/W,1-T/{T:.3f}),alpha(X,Y),0)"
+    if typ == "wipediag":
+        return geq % f"if(lt((X/W+Y/H)/2,T/{T:.3f}),alpha(X,Y),0)"
+    if typ == "iris":
+        return geq % f"if(lt(hypot(X-W/2,Y-H/2),T/{T:.3f}*hypot(W/2,H/2)),alpha(X,Y),0)"
+    if typ == "zoomout":
+        zs = f"(.7+.3*min(1,t/{T:.3f}))"
+        return f"fade=t=in:st=0:d={T:.3f}:alpha=1,scale=w='trunc(iw*{zs}/2)*2':h='trunc(ih*{zs}/2)*2':eval=frame"
+    if typ == "twirl":
+        side = "'ceil(hypot(iw,ih)/2)*2'"
+        return f"fade=t=in:st=0:d={T:.3f}:alpha=1,rotate=a='(PI/2)*(1-min(1,t/{T:.3f}))':c=none:ow={side}:oh={side}"
+    zs = f"(1+.3*(1-min(1,t/{T:.3f})))"                                    # zoom
+    return f"fade=t=in:st=0:d={T:.3f}:alpha=1,scale=w='trunc(iw*{zs}/2)*2':h='trunc(ih*{zs}/2)*2':eval=frame"
+
+
+# ---- clip effects (clip["vfx"] = {type, amount}) ----
+VFX_TYPES = ("shake", "pulse", "zoomin", "zoomout", "sway", "glitch", "pixelate", "mirror", "blurpulse", "chroma", "invert",
+             "flash", "leak", "breathe", "dream", "strobe", "vhs", "grain", "oldfilm", "vpulse", "bwflicker")
+VFX_DEFAULT_AMOUNT = 0.5
+SEPIA = (.393, .769, .189, .349, .686, .168, .272, .534, .131)
+
+
+def _fnum(v, default):
+    """A finite number or `default`; project data comes from the client."""
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else default
+
+
+def _sepia_mixer(s):
+    ident = (1, 0, 0, 0, 1, 0, 0, 0, 1)
+    names = ("rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb")
+    return "colorchannelmixer=" + ":".join(f"{n}={i * (1 - s) + m * s:.3f}" for n, i, m in zip(names, ident, SEPIA))
+
+
+def _vfx_spec(c):
+    """(type, amount 0-1) of the clip's effect, or None when it has none or it is invalid."""
+    spec = c.get("vfx")
+    if not isinstance(spec, dict) or not isinstance(spec.get("type"), str) or spec["type"] not in VFX_TYPES:
+        return None
+    return spec["type"], min(1.0, max(0.0, _fnum(spec.get("amount"), VFX_DEFAULT_AMOUNT)))
+
+
+def _vfx_parts(typ, a, dur, H):
+    """Render recipe of an effect: {pix, zoom, dx, dy}. pix are pixel filters run in the clip chain (clip-local `t`); zoom is a layer
+    scale expression and dx/dy an overlay offset in canvas fractions; the latter use @T@ for the clip-local time."""
+    pix, zoom, dx, dy = [], None, None, None
+    if typ == "shake":
+        zoom, dx, dy = f"{1 + .1 * a:.4f}", f"{.03 * a:.4f}*sin(37*@T@)", f"{.02 * a:.4f}*cos(43*@T@)"
+    elif typ == "pulse":
+        zoom = f"1+{.12 * a:.4f}*pow(sin(PI*1.2*@T@),2)"
+    elif typ == "zoomin":
+        zoom = f"1+{.3 * a:.4f}*min(1,@T@/{dur:.3f})"
+    elif typ == "zoomout":
+        zoom = f"1+{.3 * a:.4f}*(1-min(1,@T@/{dur:.3f}))"
+    elif typ == "sway":
+        zoom, dx = f"{1 + .08 * a:.4f}", f"{.035 * a:.4f}*sin(1.8*@T@)"
+    elif typ == "glitch":
+        n = int(2 + 18 * a)
+        pix = [f"rgbashift=rh=-{n}:bh={n}:enable='gt(sin(t*17)*sin(t*5.3),0.55)'"]
+    elif typ == "pixelate":
+        n = int(4 + 44 * a)
+        pix = [f"pixelize=w={n}:h={n}"]
+    elif typ == "mirror":
+        m = "if(gt(X,W/2),W-1-X,X)"
+        pix = [f"geq=lum='lum({m},Y)':cb='cb({m},Y)':cr='cr({m},Y)':a='alpha({m},Y)'"]
+    elif typ == "blurpulse":
+        pix = [f"gblur=sigma={H * (.002 + .014 * a):.2f}:enable='lt(mod(t,1.2),0.6)'"]
+    elif typ == "chroma":
+        n = int(1 + 9 * a)
+        pix = [f"rgbashift=rh=-{n}:bh={n}"]
+    elif typ == "invert":
+        pix = [f"negate=enable='gt(sin(t*9),{.95 - .4 * a:.4f})'"]
+    elif typ == "flash":
+        pix = [f"eq=brightness='{.9 * a:.4f}*pow(max(0,sin(PI*1.5*t)),16)':eval=frame"]
+    elif typ == "leak":
+        pix = [f"eq=brightness='{.12 * a:.4f}*(0.5+0.5*sin(2.1*t))':gamma_r='1+{.5 * a:.4f}*(0.5+0.5*sin(1.3*t))'"
+               f":gamma_b='1-{.25 * a:.4f}*(0.5+0.5*sin(1.3*t))':eval=frame"]
+    elif typ == "breathe":
+        pix = [f"eq=brightness='{.08 * a:.4f}*sin(2*t)':contrast='1+{.15 * a:.4f}*sin(2*t)':eval=frame"]
+    elif typ == "dream":
+        pix = [f"gblur=sigma={H * (.002 + .006 * a):.2f}", f"eq=brightness={.05 * a:.3f}:saturation={1 + .3 * a:.3f}"]
+    elif typ == "strobe":
+        pix = [f"eq=brightness='lt(mod(t,0.25),0.05)*{.7 * a:.4f}':eval=frame"]
+    elif typ == "vhs":
+        n = int(1 + 4 * a)
+        pix = [f"rgbashift=rh={n}:bh=-{n}", f"noise=alls={int(6 + 20 * a)}:allf=t", f"drawgrid=y=0:h=4:t=1:c=black@{.1 + .25 * a:.2f}",
+               "eq=saturation=1.250"]
+    elif typ == "grain":
+        pix = [f"noise=alls={int(8 + 40 * a)}:allf=t+u"]
+    elif typ == "oldfilm":
+        pix = [_sepia_mixer(1), f"eq=brightness='{.06 * a:.4f}*(random(1)-0.5)*2':eval=frame", f"noise=alls={int(10 + 20 * a)}:allf=t+u", "vignette=PI/4"]
+    elif typ == "vpulse":
+        pix = [f"vignette=angle='PI/4-PI/6*{a:.4f}*(0.5+0.5*sin(3*t))':eval=frame"]
+    elif typ == "bwflicker":
+        pix = [f"hue=s='1-{a:.4f}*lt(mod(t,0.6),0.3)'"]
+    return {"pix": pix, "zoom": zoom, "dx": dx, "dy": dy}
 
 
 def _blend_mode(c):
@@ -681,8 +830,11 @@ def build_command(proj, assets, W, H, fps, window=None):
                 ch.append("setsar=1")
                 s = float(c.get("scale", 1))
                 in_t = t_in.get(c.get("id")) if not tr.get("hidden") else None
+                special = bool(in_t and in_t[0] in SPECIAL_TRANSITIONS)
+                vs = _vfx_spec(c)
+                vp = _vfx_parts(vs[0], vs[1], dur, H) if vs else None
                 plan = _motion_plan(c, dur, extra, fps)       # keyframes / clip animations, sampled at the output frame rate
-                if plan and in_t and in_t[0] in ("wipe", "zoom"):
+                if plan and special:
                     plan.pop("scale", None)                   # those two transitions run per-frame filters that cannot take frames whose size changes
                 if abs(s - 1) > 0.001 and not (plan and "scale" in plan):
                     ch.append(f"scale=trunc(iw*{s:.4f}/2)*2:trunc(ih*{s:.4f}/2)*2:flags=bilinear")
@@ -712,7 +864,29 @@ def build_command(proj, assets, W, H, fps, window=None):
                     ch.append(f"gblur=sigma={max(.5, float(fx['blur']) / 100 * H):.2f}:steps=2")
                 if fx.get("vignette"):
                     ch.append("vignette=PI/4")
+                # optional keys of the extra filters: absent or neutral values add nothing, so older projects render as before
+                sepia = min(1.0, max(0.0, _fnum(fx.get("sepia"), 0.0)))
+                if sepia:
+                    ch.append(_sepia_mixer(sepia))
+                if _fnum(fx.get("hue"), 0.0):
+                    ch.append(f"hue=h={_fnum(fx.get('hue'), 0.0):.1f}")
+                gamma = _fnum(fx.get("gamma"), 1.0)
+                if gamma != 1.0 and gamma > 0:
+                    ch.append(f"eq=gamma={min(10.0, max(0.1, gamma)):.3f}")
+                tint = min(1.0, max(-1.0, _fnum(fx.get("tint"), 0.0)))
+                if tint:
+                    ch.append(f"colorbalance=gm={-tint * .3:.3f}:gh={-tint * .15:.3f}")
+                sharpen = min(3.0, max(0.0, _fnum(fx.get("sharpen"), 0.0)))
+                if sharpen:
+                    ch.append(f"unsharp=5:5:{sharpen:.3f}:5:5:0.000")
+                grain = int(min(80.0, max(0.0, _fnum(fx.get("grain"), 0.0))))
+                if grain:
+                    ch.append(f"noise=alls={grain}:allf=t")
+                if fx.get("invert"):
+                    ch.append("negate")
                 ch.append("format=yuva420p")
+                if vp and vp["pix"]:
+                    ch += vp["pix"] + ["format=yuva420p"]
                 if c.get("flipH") is True:          # flip the finished layer, then rotate: same order as the preview's CSS transform
                     ch.append("hflip")
                 if c.get("flipV") is True:
@@ -739,35 +913,48 @@ def build_command(proj, assets, W, H, fps, window=None):
                     ch.append(f"fade=t=in:st=0:d={in_t[1]:.3f}:alpha=1")
                 elif in_t and in_t[0] == "black":
                     ch.append(f"fade=t=in:st={in_t[1] / 2:.3f}:d={in_t[1] / 2:.3f}:alpha=1")
+                elif in_t:
+                    ch += _transition_in_filters(in_t[0], in_t[1], W, H)
+                if out_t:
+                    ch += _transition_out_filters(out_t[0], dur, out_t[1], W, H)
                 if plan and "opacity" in plan:
                     # overlay and colorchannelmixer take no time expression: step the alpha gain once per output frame with sendcmd
                     cmds, first = _opacity_commands(plan["opacity"], fps)
                     ch += [f"sendcmd=c='{cmds}'", f"colorchannelmixer@mo=aa={first:.3f}"]
                 elif float(c.get("opacity", 1)) < 0.995:
                     ch.append(f"colorchannelmixer=aa={float(c['opacity']):.3f}")
-                if plan and "scale" in plan:
+                e = _piecewise_expr(plan["scale"], 0) if plan and "scale" in plan else None
+                if vp and vp["zoom"] and not special:                      # an effect's zoom multiplies the clip's own scale animation
+                    vz = vp["zoom"].replace("@T@", "t")
+                    e = f"({e})*({vz})" if e else vz
+                if e:
                     # last in the chain: the frame size changes per frame, which only the overlay below accepts
-                    e = _piecewise_expr(plan["scale"], 0)
                     ch.append(f"scale=w='max(2,trunc(iw*({e})/2)*2)':h='max(2,trunc(ih*({e})/2)*2)':eval=frame:flags=bilinear")
                 xe, ye = f"main_w*{float(c.get('x', .5)):.4f}-overlay_w/2", f"main_h*{float(c.get('y', .5)):.4f}-overlay_h/2"
                 if plan and "x" in plan:
                     xe = f"main_w*({_piecewise_expr(plan['x'], s0)})-overlay_w/2"
                 if plan and "y" in plan:
                     ye = f"main_h*({_piecewise_expr(plan['y'], s0)})-overlay_h/2"
+                if vp and vp["dx"]:
+                    xe += f"+main_w*({vp['dx'].replace('@T@', f'(t-{s0:.3f})')})"
+                if vp and vp["dy"]:
+                    ye += f"+main_h*({vp['dy'].replace('@T@', f'(t-{s0:.3f})')})"
+                if out_t and out_t[0] == "push":
+                    xe += f"-main_w*min(1,max(0,(t-{e0:.3f})/{out_t[1]:.3f}))"       # the outgoing clip is pushed out to the left
                 seq += 1
                 blend = _blend_mode(c)
-                if in_t and in_t[0] in ("wipe", "zoom"):
+                if special:
                     # the effect needs per-frame expressions: run it on the first T seconds only, then overlay the rest untouched
                     T = in_t[1]
                     fc.append(f"[{k}:v]{','.join(ch)}[vp{seq}]")
                     fc.append(f"[vp{seq}]split=2[vh{seq}][vr{seq}]")
-                    if in_t[0] == "wipe":
-                        fx_head = f"geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X/W,T/{T:.3f}),alpha(X,Y),0)'"
-                    else:
-                        zs = f"(1+.3*(1-min(1,t/{T:.3f})))"
-                        fx_head = (f"fade=t=in:st=0:d={T:.3f}:alpha=1,scale=w='trunc(iw*{zs}/2)*2':h='trunc(ih*{zs}/2)*2':eval=frame")
-                    fc.append(f"[vh{seq}]trim=duration={T:.3f},setpts=PTS-STARTPTS,{fx_head},setpts=PTS-STARTPTS+{s0:.3f}/TB[vi{seq}]")
-                    fc.append(f"[vr{seq}]trim=start={T:.3f},setpts=PTS-STARTPTS+{s0 + T:.3f}/TB[vt{seq}]")
+                    fx_head = _special_head(in_t[0], T)
+                    vzs = ""
+                    if vp and vp["zoom"]:                       # the effect's zoom runs after the pieces are back on the timeline clock
+                        z = vp["zoom"].replace("@T@", f"(t-{s0:.3f})")
+                        vzs = f",scale=w='max(2,trunc(iw*({z})/2)*2)':h='max(2,trunc(ih*({z})/2)*2)':eval=frame:flags=bilinear"
+                    fc.append(f"[vh{seq}]trim=duration={T:.3f},setpts=PTS-STARTPTS,{fx_head},setpts=PTS-STARTPTS+{s0:.3f}/TB{vzs}[vi{seq}]")
+                    fc.append(f"[vr{seq}]trim=start={T:.3f},setpts=PTS-STARTPTS+{s0 + T:.3f}/TB{vzs}[vt{seq}]")
                     if blend:
                         _blend_layer(fc, cur, f"vi{seq}", f"bh{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0, s0 + T, f"oh{seq}")
                         _blend_layer(fc, f"oh{seq}", f"vt{seq}", f"bt{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0 + T, e0 + extra, f"o{seq}")
@@ -779,8 +966,14 @@ def build_command(proj, assets, W, H, fps, window=None):
                 else:
                     ch.append(f"setpts=PTS-STARTPTS+{s0:.3f}/TB")
                     fc.append(f"[{k}:v]{','.join(ch)}[v{seq}]")
-                    if in_t and in_t[0] == "slide":
+                    if in_t and in_t[0] in ("slide", "push"):
                         xe = f"{xe}+main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})"
+                    elif in_t and in_t[0] == "slideright":
+                        xe = f"{xe}-main_w*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})"
+                    elif in_t and in_t[0] == "slideup":
+                        ye = f"{ye}+main_h*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})"
+                    elif in_t and in_t[0] == "slidedown":
+                        ye = f"{ye}-main_h*max(0,1-(t-{s0:.3f})/{in_t[1]:.3f})"
                     if blend:
                         _blend_layer(fc, cur, f"v{seq}", f"bl{seq}", blend, _q(xe), _q(ye), W, H, fps, D, s0, e0 + extra, f"o{seq}")
                     else:

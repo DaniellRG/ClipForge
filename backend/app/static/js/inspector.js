@@ -1,5 +1,6 @@
 import { S, on, emit, change, snapshot, touch, selClip, selectedIds, assetById, srcSpan, canvasDims, isVertical, ASPECTS, saveNow, saveSettings, fps } from './store.js';
-import { TRANSITION_TYPES, TRANSITION_LABELS, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
+import { TRANSITION_TYPES, TRANSITIONS, TRANSITION_CATEGORIES, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
+import { FILTERS, VFX, vfxSpec, groupByCategory } from './effects.js';
 import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
 import { cropDialog, openHooks } from './dialogs.js';
 import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
@@ -17,11 +18,8 @@ import { MARKS, TREATMENTS, EFFECTS, formatDb, parseDb, dbToSlider, volToSlider,
 
 const root = $('#inspector');
 export const FONTS = ['Arial', 'Arial Black', 'Impact', 'Segoe UI', 'Segoe UI Black', 'Bahnschrift', 'Comic Sans MS', 'Georgia', 'Times New Roman', 'Verdana', 'Trebuchet MS', 'Tahoma', 'Courier New', 'Segoe Print'];
-export const LOOKS = {
-  none: { n: 'Original', fx: {} }, vivid: { n: 'Vivo', fx: { sat: 1.4, contrast: 1.1 } }, warm: { n: 'Cálido', fx: { warm: .6, sat: 1.1 } },
-  cool: { n: 'Frío', fx: { warm: -.6 } }, bw: { n: 'Blanco y negro', fx: { gray: 1, contrast: 1.15 } }, cine: { n: 'Cine', fx: { contrast: 1.2, sat: .85, bright: -.04, vignette: 1 } },
-  dark: { n: 'Oscuro', fx: { bright: -.15, contrast: 1.2 } }, soft: { n: 'Suave', fx: { blur: .25, bright: .04, sat: 1.1 } }, pop: { n: 'Pop', fx: { sat: 1.7, contrast: 1.15, bright: .03 } },
-};
+// Filter presets keyed by id (the catalogue lives in effects.js); applying one sets clip.fx.
+export const LOOKS = Object.fromEntries(FILTERS.map(f => [f.id, { n: f.label, fx: f.fx }]));
 let tab = {}, snapped = false;
 const reset = () => { snapped = false; };
 document.addEventListener('change', reset, true); document.addEventListener('pointerup', () => setTimeout(reset, 0), true);
@@ -47,6 +45,13 @@ export function select(label, opts, get, set) {
   return row(label, h('select', { onChange: e => set(e.target.value) }, opts.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: String(v) === String(get()) }, l); })));
 }
 const pct = v => Math.round(v * 100) + '%';
+// Small search box + category-grouped item list shared by the Filtros, Efectos and transition pickers (effects.js does the filtering).
+export const searchBox = (placeholder, onInput) => h('input', { type: 'search', class: 'search-mini', placeholder, 'aria-label': placeholder, onInput: e => onInput(e.target.value) });
+export function groupedItems(items, cats, query, renderItem) {
+  const groups = groupByCategory(items, cats, query);
+  if (!groups.length) return [h('p', { class: 'hint' }, 'Sin resultados.')];
+  return groups.flatMap(g => [h('div', { class: 'grp-h' }, g.label), h('div', { class: 'grp-items' }, g.items.map(renderItem))]);
+}
 const chips = (items, active, fn) => h('div', { class: 'seg', style: { marginBottom: '10px' } }, items.map(([v, l]) => h('button', { class: 'chip' + (String(active) === String(v) ? ' on' : ''), onClick: () => fn(v) }, l)));
 
 // ---------- estilo global de subtítulos (se reutiliza en la biblioteca) ----------
@@ -218,6 +223,14 @@ function stretchRows(c) {
 function fadeRows(c) {
   return [slider('Entrada', 0, 2, .05, () => c.fadeIn || 0, v => apply(k => { k.fadeIn = v; }), v => v.toFixed(1) + 's'), slider('Salida', 0, 2, .05, () => c.fadeOut || 0, v => apply(k => { k.fadeOut = v; }), v => v.toFixed(1) + 's')];
 }
+function transitionPicker(get, set) {
+  const list = h('div', { class: 'tp-list' });
+  const draw = q => list.replaceChildren(...groupedItems(TRANSITIONS, TRANSITION_CATEGORIES, q,
+    t => h('button', { class: 'chip' + (get() === t.id ? ' on' : ''), onClick: () => set(t.id) }, t.label)));
+  draw('');
+  return h('div', { class: 'f nov' }, searchBox('Buscar transición', draw),
+    h('button', { class: 'chip' + (get() ? '' : ' on'), onClick: () => set('') }, 'Ninguna'), list);
+}
 // "Transición de entrada": only on a video/image clip that starts where the previous clip of its track ends.
 function transitionRows(c) {
   const prev = previousClip(S.p.clips, c, fps());
@@ -225,8 +238,7 @@ function transitionRows(c) {
   const type = () => (c.transIn && TRANSITION_TYPES.includes(c.transIn.type) ? c.transIn.type : '');
   const dur = () => c.transIn?.dur ?? TRANSITION_DEFAULT;
   const rows = [h('div', { class: 'sec' }, h('h4', {}, 'Transición de entrada')),
-    select('Transición de entrada', [['', 'Ninguna'], ...TRANSITION_TYPES.map(k => [k, TRANSITION_LABELS[k]])], type,
-      v => { change(() => { if (v) c.transIn = { type: v, dur: dur() }; else delete c.transIn; }); })];
+    transitionPicker(type, v => { change(() => { if (v) c.transIn = { type: v, dur: dur() }; else delete c.transIn; }); })];
   if (type()) {
     const max = Math.max(.2, Math.min(2, prev.dur / 2, c.dur / 2));
     rows.push(slider('Duración', .2, +max.toFixed(2), .05, () => clampDuration(dur(), prev, c) ?? .2,
@@ -380,11 +392,19 @@ function tabSpeed(c) {
 function tabLook(c) {
   c.fx = c.fx || {};
   const f = c.fx, set = (k, v) => apply(x => { x.fx = { ...x.fx, [k]: v }; });
-  return h('div', {}, h('div', { class: 'seg', style: { marginBottom: '12px' } }, Object.entries(LOOKS).map(([k, l]) => h('button', { class: 'chip', onClick: () => change(() => { c.fx = { ...l.fx }; }) }, l.n))),
+  const vs = vfxSpec(c), vdef = vs && VFX.find(v => v.id === vs.type);
+  return h('div', {}, h('div', { class: 'seg', style: { marginBottom: '12px' } }, FILTERS.filter(f => f.cat === 'featured').map(l => h('button', { class: 'chip', onClick: () => change(() => { c.fx = { ...l.fx }; }) }, l.label))),
+    h('p', { class: 'hint' }, 'Más filtros en la pestaña Filtros de la biblioteca.'),
     slider('Brillo', -.5, .5, .01, () => f.bright || 0, v => set('bright', v), v => v.toFixed(2)), slider('Contraste', .4, 2, .01, () => f.contrast ?? 1, v => set('contrast', v)),
     slider('Saturación', 0, 2.5, .01, () => f.sat ?? 1, v => set('sat', v)), slider('Temperatura', -1, 1, .01, () => f.warm || 0, v => set('warm', v)),
     slider('Desenfoque', 0, 4, .05, () => f.blur || 0, v => set('blur', v)), toggle('Blanco y negro', () => !!f.gray, v => set('gray', v ? 1 : 0)),
-    toggle('Viñeta (solo al exportar)', () => !!f.vignette, v => set('vignette', v ? 1 : 0)));
+    toggle('Viñeta (solo al exportar)', () => !!f.vignette, v => set('vignette', v ? 1 : 0)),
+    slider('Matiz', -180, 180, 1, () => f.hue || 0, v => set('hue', v), v => v.toFixed(0) + '°'), slider('Sepia', 0, 1, .01, () => f.sepia || 0, v => set('sepia', v)),
+    slider('Nitidez (solo al exportar)', 0, 3, .05, () => f.sharpen || 0, v => set('sharpen', v)), slider('Grano (solo al exportar)', 0, 60, 1, () => f.grain || 0, v => set('grain', v), v => v.toFixed(0)),
+    h('div', { class: 'sec' }, h('h4', {}, 'Efecto')),
+    vdef ? h('p', { class: 'hint' }, `Efecto aplicado: ${vdef.label}`) : h('p', { class: 'hint' }, 'Sin efecto. Elegí uno en la pestaña Efectos de la biblioteca.'),
+    vdef && !vdef.noAmount ? slider('Intensidad', 0, 1, .01, () => vfxSpec(c)?.amount ?? .5, v => apply(x => { if (x.vfx) x.vfx = { ...x.vfx, amount: v }; }), pct) : null,
+    vdef ? h('button', { class: 'btn sm mt', onClick: () => change(() => { delete c.vfx; }) }, 'Quitar efecto') : null);
 }
 // ---------- audio ----------
 let audioSub = 'basic';
