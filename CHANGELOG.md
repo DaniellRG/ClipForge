@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.0.9
 
 ### Corregido
 - **Clips con IA desde un enlace:** ya no fallan al empezar con «HTTP Error 400: Bad Request». Cada descarga vuelve a pedirle el video a la plataforma justo antes de bajar, como en la 1.0.7; se mantienen los tramos en paralelo y la prioridad a los momentos más vistos.
