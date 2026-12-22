@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.0.8
 
 ### Nuevo
 - **Campanita de notificaciones:** avisa cuando termina (o falla) una exportación, los subtítulos con IA, los clips con IA u otro trabajo en segundo plano, con un sonido corto. También avisa de actualizaciones y muestra las novedades después de actualizar. Tiene **Borrar todas** y **Silenciar sonido**.
