@@ -13,8 +13,8 @@ Decision (assumption, told to the user): the 21 built-in effects are code (zero 
 
 ## Tasks
 
-- [ ] T1 S1 inline — drop placement
-- [ ] T2 S2,S3 delegated writer (parallel with T1; context backstop) — overlay effect generator, per-effect catalog entries, Effects tab tiles with previews and download icon, apply as a looping screen-blended overlay
+- [x] T1 S1 inline — drop placement — 90e1069 (RED 5 → GREEN; node 303)
+- [x] T2 S2,S3 delegated writer — 16 overlay effects (packaging/packs/build_overlays.py), catalog on packs-2, Superposiciones listed first; committed with the e2e step
 - [ ] T3 S2 — publish the overlay effects release (needs the user's decision)
 
 ## Log
@@ -22,3 +22,4 @@ Decision (assumption, told to the user): the 21 built-in effects are code (zero 
 - **L1** (2026-12-21, user, verbatim): "ok ok, espera falta algo por mejorar que cuando yo arraste un video nuevo a la liea de tiempo [Image #1] un audio o lo que sea que yo arraste automáticamente se coloque, pero no quiero que se coloque alfinal dfe un video principal en la linea de tiempo, si no que se coloque en la parte de arriba o abajo de la linea de tiempo si me entiendes 
 otra cosa a mejorar esos efectos [Image #2] hay que bsucar mas hay muchos mas efectos y mas interesantes esos son muy simples hay que buscar mas y dentro de las casillas [Image #3]  de los efectos colocale un icono de una descarga que la persona cuando quiera elegir le llamo la atencion ese efecto lo descarga para aplicarlo en su videos y asi no se hace tan pesado la palicaion en el momento de instalar la aplicacion si me entiendes hay que agregarle mas efectos y el icono de descarga dentro de casilla indicando que ese efecto se puede descargar."
 - **L2** Route: T1 (timeline drop: timeline.js/store.js) and T2 (effects/packs/render loop) have disjoint surfaces; T2 is several files of new behaviour → one writer, T1 inline.
+- **L3** Seam check: pytest 941 passed (mutex deselected), node 308, e2e 131/131 including the new step "the Efectos tab lists the downloadable overlays with a preview and a download badge inside each tile" (16/16). Screenshot reviewed; the overlays section moved above the built-in effects. /api/packs now hides overlay packs unless ?kind=overlay, so the Stickers tab stays clean. Built zips are in the writer's scratch dir (outside the repo) until publishing. Next: the user decides on publishing packs-2 and an app release (1.0.6) that ships this catalog.
