@@ -1,5 +1,6 @@
 import { S, change, saveSettings, openProject, newProject, projectAssets, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
+import { JOB_LABEL, observeJobs, soundEnabled, setSoundEnabled, playChime } from './notifications.js';
 import { exportCutList } from './actions.js';
 import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.js';
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
@@ -145,9 +146,6 @@ export async function openDownloads() {
 }
 
 // ---------- trabajos ----------
-const JOB_LABEL = { export: 'Exportación', import: 'Importación', relink: 'Relocalizar medio', youtube: 'Descarga de YouTube',
-  transcribe: 'Transcripción', translation: 'Traducción', language: 'Detección de idioma', scenes: 'Detección de escenas', silences: 'Detección de silencios', preview: 'Vista previa', tts: 'Voz en off', 'tts-voice': 'Descarga de voz',
-  reframe: 'Reencuadre IA', aiclips: 'Buscar clips con IA', aiproject: 'Proyecto desde clips IA', aibatch: 'Exportación de clips IA' };
 const JOB_STATUS = { queued: 'En cola', running: 'En curso', done: 'Terminado', failed: 'Falló', interrupted: 'Interrumpido',
   cancelled: 'Cancelado', retried: 'Reintentado' };
 const isActive = j => j.status === 'queued' || j.status === 'running';
@@ -157,7 +155,9 @@ export async function refreshJobsBadge() {
   const badge = document.querySelector('#btn-jobs .badge');
   if (!badge) return;
   try {
-    const n = (await api('/api/jobs?limit=50')).filter(isActive).length;
+    const all = await api('/api/jobs?limit=50');
+    observeJobs(all);   // jobs that finished while the user was elsewhere notify through the bell
+    const n = all.filter(isActive).length;
     badge.textContent = n ? String(n) : ''; badge.hidden = !n;
     document.querySelector('#btn-jobs').setAttribute('aria-label', n ? `Trabajos (${n} activos)` : 'Trabajos');
   } catch (e) { /* the badge is a hint; the panel reports errors */ }
@@ -179,6 +179,7 @@ export function openJobs() {
     if (!open) return;
     try {
       const jobs = await api('/api/jobs?limit=50');
+      observeJobs(jobs);
       list.replaceChildren(...(jobs.length ? jobs.map(row) : [h('p', { class: 'hint' }, 'Todavía no hay trabajos.')]));
       hydrate(list);
       refreshJobsBadge();
@@ -263,9 +264,23 @@ export async function openProjects() {
 export function openSettings() {
   const hl = S.health || {}, mods = hl.modules || {};
   const st = (ok, name, fix) => h('div', { class: 'row', style: { marginBottom: '4px' } }, h('span', { style: { color: ok ? 'var(--ok)' : 'var(--danger)' } }, ok ? '●' : '●'), h('span', {}, name), ok ? null : h('span', { class: 'small muted' }, fix));
+  const soundBox = h('input', { type: 'checkbox', id: 'set-notif-sound', checked: soundEnabled(), onChange: e => setSoundEnabled(e.target.checked) });
+  const verText = h('span', { class: 'small muted', id: 'set-version' }, 'Versión instalada: …');
+  const showVer = v => { verText.textContent = v ? `Versión instalada: ${v}` : 'Versión instalada: desconocida'; };
+  let lastVer = ''; try { lastVer = localStorage.getItem('cfs.lastVersion') || ''; } catch (e) { /* storage unavailable */ }
+  showVer(lastVer);
+  api('/api/update/check').then(i => showVer(i && i.current)).catch(() => {});
+  const noUpdater = !(window.clipforgeUpdater && window.clipforgeUpdater.check);
   modal({ title: 'Ajustes', body: h('div', {},
+    h('div', { class: 'sec' }, h('h4', {}, 'Transcripción')),
     field('Modelo de transcripción', sel([['tiny', 'tiny (muy rápido)'], ['base', 'base (recomendado)'], ['small', 'small (más preciso)'], ['medium', 'medium (lento)']], S.settings.whisper, v => { S.settings.whisper = v; saveSettings(); })),
     field('Idioma del audio', sel([['', 'Detectar automáticamente'], ['es', 'Español'], ['en', 'Inglés'], ['pt', 'Portugués'], ['fr', 'Francés'], ['it', 'Italiano'], ['de', 'Alemán']], S.settings.lang, v => { S.settings.lang = v; saveSettings(); })),
+    h('div', { class: 'sec' }, h('h4', {}, 'Notificaciones'),
+      h('div', { class: 'row' }, h('label', { for: 'set-notif-sound', class: 'row' }, soundBox, h('span', {}, 'Sonido al terminar un trabajo')),
+        h('button', { class: 'btn sm', type: 'button', onClick: () => playChime(true) }, 'Probar sonido'))),
+    h('div', { class: 'sec' }, h('h4', {}, 'Actualizaciones'),
+      h('div', { class: 'row' }, verText,
+        h('button', { class: 'btn sm', type: 'button', disabled: noUpdater, onClick: () => window.clipforgeUpdater.check() }, 'Buscar actualizaciones'))),
     h('div', { class: 'sec' }, h('h4', {}, 'Estado de la instalación'),
       st(hl.ffmpeg, 'FFmpeg', '— ejecutá install.bat'), st(mods.faster_whisper, 'Transcripción (faster-whisper)', '— pip install faster-whisper'),
       st(mods.cv2, 'Detección de rostros (OpenCV)', '— cerrá run.bat y ejecutá fix-opencv.bat (necesita OpenCV 4)'), st(mods.yt_dlp, 'YouTube (yt-dlp)', '— ejecutá update.bat')),

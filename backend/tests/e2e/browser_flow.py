@@ -116,6 +116,35 @@ def main():
             step("editor loads and opens a project", pid, f"project {pid}")
             shot(page, "01-empty")
 
+            # --- notification bell: panel, clear all, mute toggle persists ---
+            bell = page.locator("#btn-bell")
+            step("bell button exists with an aria-label", bell.count() == 1 and bool(bell.get_attribute("aria-label")))
+            page.evaluate("localStorage.setItem('cfs.notifs', JSON.stringify([{id:'e1',key:'e2e:1',kind:'ok',title:'Exportación terminada',text:'',ts:Date.now()-120000,read:false,action:null},{id:'e2',key:'e2e:2',kind:'err',title:'Transcripción falló',text:'boom',ts:Date.now()-5000,read:false,action:null}]))")
+            page.reload()
+            page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+            step("bell shows the unread count", "2" in (page.locator("#btn-bell .badge").inner_text() or ""))
+            bell.click()
+            panel = page.locator("#notif-panel")
+            step("opening the bell shows the panel with its entries",
+                 panel.is_visible() and bell.get_attribute("aria-expanded") == "true" and page.locator("#notif-panel .notif-item").count() == 2
+                 and "hace 2 min" in panel.inner_text())
+            step("opening marks them as read", page.locator("#btn-bell .badge").is_hidden())
+            shot(page, "01b-bell-panel")
+            page.keyboard.press("Escape")
+            step("Esc closes the panel and returns focus to the bell", panel.is_hidden() and page.evaluate("document.activeElement.id") == "btn-bell")
+            bell.click()
+            page.get_by_role("switch").click()
+            muted = page.evaluate("JSON.parse(localStorage.getItem('cfs.settings')||'{}').notifSound")
+            page.reload()
+            page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+            page.locator("#btn-bell").click()
+            step("mute toggle persists", muted is False and page.get_by_role("switch").get_attribute("aria-checked") == "true")
+            page.get_by_role("switch").click()   # back to sound on
+            page.get_by_role("button", name="Borrar todas").click()
+            step("Borrar todas empties the list",
+                 page.locator("#notif-panel .notif-item").count() == 0 and page.evaluate("JSON.parse(localStorage.getItem('cfs.notifs')||'[]').length") == 0)
+            page.keyboard.press("Escape")
+
             # --- import through the real file input ---
             page.set_input_files("#file-input", str(media))
             asset = wait_for(lambda: next(iter(api("/api/assets")[1]), None), 60)

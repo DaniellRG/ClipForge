@@ -50,6 +50,8 @@ const ICONS = {
   image: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9a1 1 0 1 0 0 .01', speed: 'M12 13l4-5 M4 18a9 9 0 1 1 16 0', bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
   crop: 'M7 3v14h14 M3 7h14v14', file: 'M6 3h8l4 4v14H6z M14 3v4h4', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   film2: 'M3 6h18v12H3z M7 6v12 M17 6v12',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20a2 2 0 0 0 4 0',
+  fullscreen: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5', 'fullscreen-exit': 'M9 4v5H4 M15 4v5h5 M9 20v-5H4 M15 20v-5h5',
 };
 export function icon(name) {
   const i = document.createElement('i');

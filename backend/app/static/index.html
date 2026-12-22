@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffa21f'/%3E%3Cpath d='M11 8l13 8-13 8z' fill='%23161616'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/updater.css">
+<link rel="stylesheet" href="css/notifications.css">
 <link rel="stylesheet" href="css/rangebar.css">
 <link rel="stylesheet" href="css/effects.css">
 <link rel="stylesheet" href="css/stickers.css">
@@ -21,6 +22,7 @@
     <div class="search" id="btn-search" role="button" tabindex="0" aria-label="Buscar o ejecutar comando (Ctrl+K)"><i data-i="search"></i><span>Buscar o ejecutar comando</span><kbd>Ctrl K</kbd></div>
     <div class="spacer"></div>
     <button id="btn-jobs" class="ghost" aria-label="Trabajos" title="Trabajos en segundo plano"><i data-i="jobs"></i><span class="lb">Trabajos</span><span class="badge" hidden></span></button>
+    <button id="btn-bell" class="ghost" aria-label="Notificaciones" title="Notificaciones" aria-haspopup="dialog" aria-expanded="false" aria-controls="notif-panel"><i data-i="bell"></i><span class="badge" hidden></span></button>
     <button id="btn-downloads" class="ghost" aria-label="Descargas"><i data-i="download"></i><span class="lb">Descargas</span></button>
     <button id="btn-settings" class="ghost" aria-label="Ajustes"><i data-i="gear"></i><span class="lb">Ajustes</span></button>
     <button id="btn-help" class="ghost" aria-label="Ayuda"><i data-i="help"></i><span class="lb">Ayuda</span></button>
@@ -63,5 +65,6 @@
 <input type="file" id="file-input" accept="video/*,audio/*,image/*,.mkv" multiple hidden>
 <script type="module" src="js/main.js"></script>
 <script type="module" src="js/updater.js"></script>
+<script type="module" src="js/notifications.js"></script>
 </body>
 </html>

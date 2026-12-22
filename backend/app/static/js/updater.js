@@ -258,6 +258,7 @@ function showRestart(info) {
 export async function checkForUpdates({ manual = false } = {}) {
   let info;
   try { info = await call('/api/update/check' + (manual ? '?force=1' : '')); } catch (e) { return null; }
+  if (info && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('clipforge:update-info', { detail: info }));   // the notification bell listens
   if (!info || !info.available) return info;
   if (!manual && isDismissed(info.version)) return info;
   showNotes(info);
@@ -265,7 +266,7 @@ export async function checkForUpdates({ manual = false } = {}) {
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window.__CLIPFORGE_NO_UPDATER__) {
-  window.clipforgeUpdater = { check: () => checkForUpdates({ manual: true }) };
+  window.clipforgeUpdater = { check: () => checkForUpdates({ manual: true }), notes: info => showNotes(info) };
   window.addEventListener('clipforge:check-updates', () => checkForUpdates({ manual: true }));
   setTimeout(() => checkForUpdates(), 2500);   // once per launch, after the editor has settled
 }

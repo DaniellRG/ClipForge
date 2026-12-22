@@ -12,7 +12,7 @@ export const emit = (n, d) => { if (n === 'project') projVer++; bus.dispatchEven
 export const projectVersion = () => projVer;
 export const on = (n, f) => bus.addEventListener(n, e => f(e.detail));
 
-const DEF_SETTINGS = { whisper: 'base', lang: '', captionLang: 'same', res: '1080', fps: '30', quality: 'alta', snap: true };
+const DEF_SETTINGS = { whisper: 'base', lang: '', captionLang: 'same', res: '1080', fps: '30', quality: 'alta', snap: true, notifSound: true };
 function loadSettings() {
   try { return { ...DEF_SETTINGS, ...JSON.parse(localStorage.getItem('cfs.settings') || '{}') }; } catch (e) { return { ...DEF_SETTINGS }; }
 }

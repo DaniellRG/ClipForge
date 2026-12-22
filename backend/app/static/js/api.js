@@ -1,4 +1,5 @@
 import { task, toast } from './util.js';
+import { notifyJob } from './notifications.js';
 
 export async function api(path, { method, body, form } = {}) {
   const opt = { method: method || (body || form ? 'POST' : 'GET'), headers: {} };
@@ -27,9 +28,9 @@ export function pollJob(id, onProg, t) {
         return setTimeout(tick, 700 * failures);
       }
       onProg && onProg(j);
-      if (j.status === 'done') return res(j.result);
+      if (j.status === 'done') { notifyJob(j); return res(j.result); }
       if (j.status === 'cancelled') { const e = new Error('Cancelado.'); e.cancelled = true; return rej(e); }
-      if (j.status === 'failed' || j.status === 'interrupted') return rej(new Error(j.error || 'Falló el trabajo'));
+      if (j.status === 'failed' || j.status === 'interrupted') { notifyJob(j); return rej(new Error(j.error || 'Falló el trabajo')); }
       setTimeout(tick, 700);
     };
     tick();
