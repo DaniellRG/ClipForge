@@ -523,7 +523,7 @@ export function openYoutubeClips() {
       setMarking(false);
       status.textContent = text;
     };
-    video.addEventListener('loadedmetadata', ready);
+    for (const ev of ['loadedmetadata', 'durationchange', 'canplay']) video.addEventListener(ev, ready);   // HLS may report the duration late
     video.addEventListener('error', () => fail('El navegador no pudo reproducir la vista previa de ' + PLATFORM_NAMES[platform] + '.'));
     status.textContent = 'Cargando la vista previa de ' + PLATFORM_NAMES[platform] + '…';
     if (Hls && Hls.isSupported()) {

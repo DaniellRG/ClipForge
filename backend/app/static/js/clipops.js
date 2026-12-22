@@ -66,7 +66,7 @@ export function trimRight(c, t) {
   return patch;
 }
 
-const LOOK = ['x', 'y', 'scale', 'rot', 'opacity', 'fit', 'crop', 'frame', 'fx', 'mute', 'anim', 'flipH', 'flipV', 'blend'];
+const LOOK = ['x', 'y', 'scale', 'rot', 'opacity', 'fit', 'crop', 'frame', 'fx', 'vfx', 'mute', 'anim', 'flipH', 'flipV', 'blend'];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Why `b` cannot be merged into `a` (Spanish, shown as the disabled reason), or null when it can.

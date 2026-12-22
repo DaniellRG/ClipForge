@@ -166,7 +166,9 @@ function drawKeyer(n, c) {
 
 function syncMedia(n, c, tr, t, active, ext = 0) {
   const m = n.media, ramped = !!rampOf(c), sp = ramped ? clamp(clipSpeedAt(c, t - c.start), .1, 10) : clamp(c.speed || 1, .1, 8);
-  const want = c.in + clipOffset(c, clamp(t - c.start, 0, c.dur + ext));   // a ramp moves the media time along its curve
+  let want = c.in + clipOffset(c, clamp(t - c.start, 0, c.dur + ext));   // a ramp moves the media time along its curve
+  const src = assetById(c.asset);
+  if (src && src.loops && m.duration > 0) want %= m.duration;           // animated GIF/WebP stickers loop, as in the export
   try {
     m.preservesPitch = !(c.audio && c.audio.pitchWithSpeed === true);   // tape-style pitch follows the speed
     m.playbackRate = sp;

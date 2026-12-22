@@ -267,7 +267,7 @@ export function trackEnd(trackId) { return Math.max(0, ...S.p.clips.filter(c => 
 // so the fit-to-canvas and free-slot rules stay identical everywhere.
 export function placeAssetClip(p, asset, { t, trackId, in: inS = 0, dur, speed = 1 } = {}) {
   const type = asset.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video';
-  const full = asset.kind === 'image' ? 5 : asset.duration_ms / 1000;
+  const full = asset.kind === 'image' ? 5 : asset.loops ? Math.max(3, asset.duration_ms / 1000) : asset.duration_ms / 1000;
   const d = dur || Math.max(.2, full - inS);
   const tr = trackId ? trackById(trackId) : ensureTrack(type === 'audio' ? 'audio' : 'video');
   const orient = a => (a.width >= a.height ? 'h' : 'v');

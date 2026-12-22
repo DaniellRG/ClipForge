@@ -92,3 +92,28 @@ def test_animated_webp_detection():
     assert ingest.is_animated_webp_bytes(riff(0x10)) is False
     assert ingest.is_animated_webp_bytes(b"RIFF\0\0\0\0WEBPVP8 abc") is False
     assert ingest.is_animated_webp_bytes(b"") is False
+
+
+def _gif_project(asset_id, dur):
+    clip = {"id": "g", "track": "v1", "type": "video", "asset": asset_id, "start": 0, "dur": dur, "in": 0, "speed": 1,
+            "x": .5, "y": .5, "scale": 1, "fit": "fit"}
+    return {"aspect": "1:1", "fps": 10, "tracks": [{"id": "v1", "kind": "video"}], "clips": [clip]}
+
+
+def test_animated_gif_clip_loops_for_its_whole_length_in_the_export(gif, tmp_path):
+    from app import timeline_render as tr
+    aid = ingest.register_asset("movimiento", gif, "upload", None, noop)["asset_id"]
+    row = dict(db.one("SELECT * FROM assets WHERE id=?", (aid,)))
+    inputs = tr.build_command(_gif_project(aid, 3), {aid: row}, 120, 120, 10)[0]
+    i = inputs.index(row["path"])
+    assert inputs[i - 1] == "-i" and "-stream_loop" in inputs[:i] and inputs[inputs.index("-stream_loop") + 1] == "-1"
+    out = tmp_path / "loop.mp4"
+    tr.render_project(_gif_project(aid, 3), {aid: row}, {"resolution": "480", "fps": 10}, noop, out)
+    assert probe(out)["duration_ms"] >= 2800
+
+
+def test_plain_video_clip_does_not_loop(tmp_path, storage):
+    from app import timeline_render as tr
+    src = make(tmp_path / "plain.mp4", ["-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=4"])
+    row = {"path": str(src), "width": 64, "height": 48, "has_audio": 0, "duration_ms": 4000, "name": "p", "kind": "video"}
+    assert "-stream_loop" not in tr.build_command(_gif_project(1, 3), {1: row}, 120, 120, 10)[0]

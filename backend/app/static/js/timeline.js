@@ -391,7 +391,7 @@ function startDrag(e, id, mode) {
   const members = group ? group.map(gid => { const g = clipById(gid); return { id: gid, start: g.start }; }) : null;
   let tracksBefore = null;
   const a = assetById(c0.asset);
-  const maxDur = o.ramp ? o.dur : (isMedia(c0) && a && a.duration_ms) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
+  const maxDur = o.ramp ? o.dur : (isMedia(c0) && a && a.duration_ms && !a.loops) ? (a.duration_ms / 1000 - c0.in) / sp : Infinity;
   const bounds = trimBounds(c0);   // a trim never grows into the neighbouring clips
   let moved = false, insertAt = null, mouseAt = null, frame = 0, paintLine = null;
   const clipEl = e.target.closest('.clip'), grab = clipEl ? (x0 - clipEl.getBoundingClientRect().left) / S.pps : 0;   // seconds from the clip's start to the mouse

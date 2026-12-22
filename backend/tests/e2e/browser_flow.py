@@ -525,9 +525,9 @@ def main():
                  tr_ok and tr_state["oneStep"] and tr_right.get("transIn") == {"type": "fade", "dur": 1}, tr_detail)
             # inspector: the select shows the transition, "Aplicar a todos los cortes" copies it to every eligible cut, one undo step
             page.evaluate("import('/js/store.js').then(m => m.select(window.__tr.rid))")
-            ins_sel = page.get_by_label("Transición de entrada")
+            ins_sel = page.get_by_role("group", name="Transición de entrada")
             ins_ok = wait_for(lambda: ins_sel.count() == 1, 5)
-            ins_val = ins_sel.input_value() if ins_ok else None
+            ins_val = ins_sel.locator('[aria-pressed="true"]').first.get_attribute("data-id") if ins_ok else None
             ins_undo = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
             page.get_by_role("button", name="Aplicar a todos los cortes").click()
             ins_after = page.evaluate("import('/js/store.js').then(m => [m.S.undo.length, m.S.p.clips.filter(c => c.transIn).length])")

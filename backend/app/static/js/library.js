@@ -8,11 +8,12 @@ import { clearBeats } from './beats.js';
 import { captionPicker, captionPlacement, captionFineControls, searchBox, groupedItems } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
+import { pStickers } from './stickers.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
-export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
+export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['stickers', 'Stickers', 'image'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
 export function buildRail() {
   const rail = $('#rail');
   rail.replaceChildren(...TABS.map(([k, l, i]) => h('button', { 'data-tab': k, class: S.tab === k ? 'on' : '', onClick: () => setTab(k) }, icon(i), l)));
@@ -389,6 +390,16 @@ function addShape(w, hh, color, y, op = 1, name = 'Forma') {
   const tr = ensureTrack('video', 'Formas');
   addClip(newClip('shape', { track: tr.id, start: S.t, dur: 3, y, opacity: op, shape: { w, h: hh, color } }));
 }
+function pStickersTab() {
+  const box = h('div');
+  pStickers(box, { api, h, icon, toast, runJob, addAssetClip: async id => {
+    await loadAssets();
+    const a = assetById(id);
+    if (a) addAssetClip(a);
+  } });
+  return [head('Stickers'), body(box)];
+}
+
 function pShapes() {
   const items = [['Barra', .8, .08, '#ff2e63', .86, 1], ['Cuadro', .5, .25, '#ffffff', .5, 1], ['Franja', 1, .14, '#000000', .86, .6], ['Línea', .7, .006, '#ffe14a', .8, 1], ['Marco blanco', .9, .5, '#ffffff', .5, .15], ['Barra naranja', .5, .05, '#ffa21f', .75, 1]];
   return [head('Formas'), body(h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, items.map(([n, w, hh, c, y, op]) => h('div', {}, h('div', { class: 'preset', onClick: () => addShape(w, hh, c, y, op) }, h('div', { style: { width: Math.max(4, w * 70) + 'px', height: Math.max(2, Math.min(40, hh * 120)) + 'px', background: c, opacity: op, borderRadius: '2px' } })), h('div', { class: 'plabel' }, n)))),
@@ -472,7 +483,7 @@ function pTpl() {
     h('p', { class: 'hint mt' }, '“Cámara + juego” y “Dos personas” te piden marcar con un recuadro qué parte del video va en cada mitad.'))];
 }
 
-const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
+const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, stickers: pStickersTab, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
 export async function renderLibrary() {
   if (!S.p) return;
   const keepScroll = root.querySelector('.pb') ? root.querySelector('.pb').scrollTop : 0;

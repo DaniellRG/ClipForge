@@ -11,7 +11,7 @@ from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_job
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, cancel_jobs_of_type, claim_retry, get_job, set_retry_data, start_job
 from .project_listing import project_list_metadata
-from .timeline_render import ASPECTS, cleanup_render_dirs, render_project
+from .timeline_render import ASPECTS, is_animated_sticker, cleanup_render_dirs, render_project
 
 STATIC = Path(__file__).parent / "static"
 app = Flask(__name__, static_folder=str(STATIC), static_url_path="")
@@ -79,6 +79,7 @@ def safe(s):
 def _pub(a, exists):
     a = dict(a)
     a["missing"] = not exists
+    a["loops"] = is_animated_sticker(a)
     a.pop("path", None)
     a.pop("proxy_path", None)
     return a

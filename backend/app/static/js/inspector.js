@@ -226,10 +226,10 @@ function fadeRows(c) {
 function transitionPicker(get, set) {
   const list = h('div', { class: 'tp-list' });
   const draw = q => list.replaceChildren(...groupedItems(TRANSITIONS, TRANSITION_CATEGORIES, q,
-    t => h('button', { class: 'chip' + (get() === t.id ? ' on' : ''), onClick: () => set(t.id) }, t.label)));
+    t => h('button', { class: 'chip' + (get() === t.id ? ' on' : ''), 'data-id': t.id, 'aria-pressed': String(get() === t.id), onClick: () => set(t.id) }, t.label)));
   draw('');
-  return h('div', { class: 'f nov' }, searchBox('Buscar transición', draw),
-    h('button', { class: 'chip' + (get() ? '' : ' on'), onClick: () => set('') }, 'Ninguna'), list);
+  return h('div', { class: 'f nov', role: 'group', 'aria-label': 'Transición de entrada' }, searchBox('Buscar transición', draw),
+    h('button', { class: 'chip' + (get() ? '' : ' on'), 'data-id': '', 'aria-pressed': String(!get()), onClick: () => set('') }, 'Ninguna'), list);
 }
 // "Transición de entrada": only on a video/image clip that starts where the previous clip of its track ends.
 function transitionRows(c) {

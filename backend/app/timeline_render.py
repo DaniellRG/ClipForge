@@ -737,6 +737,12 @@ def _blend_layer(fc, cur, layer, tag, mode, xe, ye, W, H, fps, D, lo, hi, out):
 PREVIEW_MARGIN = 2.0   # seconds around a preview window in which clips are still rendered (audio ducking release, transition tails)
 
 
+def is_animated_sticker(asset):
+    """Animated GIF/WebP imports are stored by ingest as `*_anim_*.webm` (VP9 with alpha)."""
+    name = Path(asset.get("path") or "").name
+    return "_anim_" in name and name.endswith(".webm")
+
+
 def build_command(proj, assets, W, H, fps, window=None):
     """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración).
     window=[start, length] (previews only): clips that cannot show inside the window are left out. Every layer is placed
@@ -796,6 +802,8 @@ def build_command(proj, assets, W, H, fps, window=None):
                 inputs += ["-loop", "1", "-t", f"{dur + extra + .1:.3f}", "-i", a["path"]]
             else:
                 src_len = ramp[0] + extra * ramp_segs[-1]["speed"] if ramp else (dur + extra) * speed
+                if is_animated_sticker(a):  # GIF/WebP imports loop for the clip's whole length; libvpx keeps alpha
+                    inputs += ["-stream_loop", "-1", "-c:v", "libvpx-vp9"]
                 inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{src_len + .1:.3f}", "-i", a["path"]]
             n_in += 1
             # ---- video ----
