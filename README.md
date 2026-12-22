@@ -16,19 +16,30 @@ Cuando hay una versión nueva, el programa muestra una ventana con las novedades
 2. Ejecuta `install.bat` y espera el mensaje de finalización.
 3. Ejecuta `run.bat`. ClipForge abrirá el editor en el navegador local.
 
-## Instalación en Linux (Ubuntu/Debian, amd64)
+## Instalación en Linux (amd64)
 
-Descarga e instala el paquete de la prerelease Linux 1.0.9 desde una terminal:
+### Cualquier distro (Arch, Fedora, Ubuntu…), sin sudo
 
 ```bash
-curl -fL -o /tmp/ClipForgeStudio_1.0.9_amd64.deb \
-  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.9/ClipForgeStudio_1.0.9_amd64.deb
-sudo apt install /tmp/ClipForgeStudio_1.0.9_amd64.deb
+curl -fL https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.10/ClipForgeStudio-1.0.10-linux-x86_64.tar.gz | tar -xz -C /tmp
+sh /tmp/ClipForgeStudio-linux/install.sh
+```
+
+Se instala solo para tu usuario en `~/.local/opt/clipforge-studio`, con acceso en el menú de aplicaciones y el comando `clipforge-studio`. Necesita FFmpeg, GTK 3 y WebKitGTK 4.1 del sistema; si faltan, el instalador te dice qué instalar (en Arch: `sudo pacman -S --needed ffmpeg gtk3 webkit2gtk-4.1`). Para desinstalarlo: `sh /tmp/ClipForgeStudio-linux/install.sh --uninstall`.
+
+Las actualizaciones se instalan solas desde la app, sin pedir contraseña.
+
+### Ubuntu/Debian (.deb)
+
+```bash
+curl -fL -o /tmp/ClipForgeStudio_1.0.10_amd64.deb \
+  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.10/ClipForgeStudio_1.0.10_amd64.deb
+sudo apt install /tmp/ClipForgeStudio_1.0.10_amd64.deb
 ```
 
 Después, abre **ClipForge Studio** desde el menú de aplicaciones o ejecuta `clipforge-studio`. El paquete instala FFmpeg y las bibliotecas de GTK/WebKit que necesita. Para desinstalarlo: `sudo apt remove clipforge-studio`.
 
-Desde la 1.0.7, la app avisa sola cuando hay una versión nueva para Linux: tocás **Actualizar**, se descarga y verifica el paquete, y al elegir **Ahora** el sistema te pide tu contraseña para instalarlo y la app se vuelve a abrir.
+La app avisa sola cuando hay una versión nueva: tocás **Actualizar**, se descarga y verifica el paquete, y al elegir **Ahora** el sistema te pide tu contraseña para instalarlo y la app se vuelve a abrir.
 
 Si el paquete aún no está disponible en Releases, puedes ejecutar la versión desde el código fuente con `bash run-linux.sh`; consulta los pasos y dependencias en `packaging/linux/`.
 

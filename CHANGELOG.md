@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.0.10 (Linux)
+
+### Nuevo
+- **Paquete universal para Linux:** funciona en Arch, Fedora y cualquier otra distro, no solo Ubuntu/Debian. Se instala para tu usuario sin `sudo` con `install.sh`, y la app se actualiza sola desde ahí, sin pedir contraseña.
+
 ## 1.0.9
 
 ### Corregido
