@@ -365,10 +365,11 @@ function youtubePlayerError(code) {
 }
 
 export function openYoutubeClips() {
-  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'https://www.youtube.com/watch?v=…  ·  twitch.tv/videos/…  ·  kick.com/canal/videos/…', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick', style: { width: '100%', background: '#080808', color: '#f2f2f2', borderColor: 'var(--line2)' } });
+  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'Pegá el enlace: youtube.com/watch?v=…  ·  twitch.tv/videos/…  ·  kick.com/canal/videos/…', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick' });
   const status = h('p', { class: 'hint mt' }, CLIP_LINK_HINT + ' Podés agregar varios tramos antes de procesar el video.');
   const metaBox = h('div', { class: 'it mt', style: { display: 'none' } });
-  const playerBox = h('div', { style: { aspectRatio: '16 / 9', width: '100%', background: '#000', borderRadius: '8px', overflow: 'hidden' } });
+  const playerEmpty = h('div', { class: 'clip-link-empty' }, icon('yt'), h('b', {}, 'Pegá un enlace y tocá Vista previa'), h('span', { class: 'small muted' }, 'Vas a poder marcar tramos sobre el video o pedirle clips a la IA.'));
+  const playerBox = h('div', { class: 'clip-link-player' }, playerEmpty);
   const timeLabel = h('span', { class: 'small muted' }, '0:00');
   const barBox = h('div', { class: 'clip-link-bar' });
   const rangeList = h('div', { class: 'list mt' });
@@ -384,26 +385,34 @@ export function openYoutubeClips() {
     h('option', { value: 'chromium' }, 'Chromium'), h('option', { value: 'whale' }, 'Whale'));
   const previewButton = h('button', { class: 'btn pri', onClick: loadPreview }, icon('yt'), 'Vista previa');
   const aiNote = h('p', { class: 'hint', style: { display: 'none', margin: 0 } }, STREAM_AI_NOTE);
-  const sessionRow = h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Sesión para descargas'), browser,
-    h('span', { class: 'small muted' }, 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.'));
+  const sessionRow = h('label', { class: 'clip-link-session', title: 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.' },
+    h('span', { class: 'small muted' }, 'Sesión'), browser);
   const addRangeButton = h('button', { class: 'btn sm pri', disabled: true, onClick: addManualRange }, 'Agregar clip');
   const newClipButton = h('button', { class: 'btn sm', style: { display: 'none' }, onClick: () => { editing = -1; resetSelection(); syncBar(); } }, 'Nuevo clip');
   const createManual = h('button', { class: 'btn pri', disabled: true, onClick: createManualClips }, 'Crear clips marcados');
   const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Clips con IA');
-  const body = h('div', { class: 'col clip-link', style: { gap: '10px', minWidth: 0 } },
-    h('div', { class: 'row clip-link-url' }, url, previewButton), sessionRow, status, metaBox, playerBox,
-    barBox,
-    h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, newClipButton, addRangeButton)),
-    rangeList,
-    h('div', { class: 'row' }, createManual, h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
-    h('div', { class: 'clip-link-ai mt' },
-      h('div', { class: 'clip-link-ai-head' }, h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.')),
-      h('div', { class: 'row clip-link-ai-controls' },
-        h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Cantidad'), count),
-        h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit),
-        analyze)), aiNote, outputList,
-    h('p', { class: 'hint mt' }, 'Los clips no llevan subtítulos automáticos. Podés agregarlos después al editarlos.'),
-    h('p', { class: 'hint mt' }, 'Usá solo videos tuyos o con permiso. El video completo no se descarga en este flujo.'));
+  const body = h('div', { class: 'clip-link' },
+    h('div', { class: 'clip-link-top' },
+      h('div', { class: 'clip-link-url' }, url, previewButton),
+      h('div', { class: 'clip-link-sub' },
+        h('span', { class: 'clip-link-chips', 'aria-label': 'Plataformas compatibles' }, ['YouTube', 'Twitch', 'Kick'].map(n => h('span', { class: 'chip' }, n))),
+        sessionRow)),
+    status,
+    h('div', { class: 'clip-link-main' },
+      h('div', { class: 'clip-link-stage' }, metaBox, playerBox, barBox,
+        h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, newClipButton, addRangeButton))),
+      h('aside', { class: 'clip-link-side' },
+        h('section', { class: 'clip-card' },
+          h('div', { class: 'clip-card-head' }, h('b', {}, 'Clips marcados'), h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
+          rangeList, createManual),
+        h('section', { class: 'clip-card clip-link-ai' },
+          h('div', { class: 'clip-link-ai-head' }, icon('sparkle'), h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.')),
+          h('div', { class: 'clip-link-ai-controls' },
+            h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Cantidad'), count),
+            h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit)),
+          analyze, aiNote))),
+    outputList,
+    h('p', { class: 'hint clip-link-foot' }, 'Los clips no llevan subtítulos automáticos: podés agregarlos al editarlos. Usá solo videos tuyos o con permiso; el video completo no se descarga en este flujo.'));
   let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, bar = null, editing = -1, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
   const m = modal({ title: 'Crear clips desde un enlace (YouTube, Twitch o Kick)', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
 
@@ -586,7 +595,7 @@ export function openYoutubeClips() {
       metaBox.replaceChildren(...[thumb, h('div', { class: 't' }, h('b', { title: meta.title || '' }, meta.title || FALLBACK_TITLES[detected.platform]), h('span', { class: 'small muted' }, details))].filter(Boolean));
       if (detected.platform !== 'youtube') {
         if (!meta.preview) {
-          destroyPlayers(); playerBox.replaceChildren();
+          destroyPlayers(); playerBox.replaceChildren(playerEmpty);
           status.textContent = 'No pude preparar la vista previa de ' + PLATFORM_NAMES[detected.platform] + '. Igual podés pedir sugerencias con IA.';
           return;
         }
@@ -714,7 +723,7 @@ export function openYoutubeClips() {
     meta = null; videoId = null; platform = null; showPlatform(null); bar = null; editing = -1; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
     clearInterval(clock);
     clearTimeout(playerReadyTimer);
-    destroyPlayers(); playerBox.replaceChildren(); metaBox.replaceChildren(); metaBox.style.display = 'none';
+    destroyPlayers(); playerBox.replaceChildren(playerEmpty); metaBox.replaceChildren(); metaBox.style.display = 'none';
     timeLabel.textContent = '00:00'; barBox.replaceChildren();
     setMarking(false); newClipButton.style.display = 'none'; addRangeButton.textContent = 'Agregar clip'; createManual.disabled = true;
     outputList.replaceChildren(); drawRanges();
