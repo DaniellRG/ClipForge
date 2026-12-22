@@ -636,10 +636,11 @@ def youtube_clips_info():
     """Clips-from-link info for YouTube, Twitch and Kick (the path is kept for compatibility)."""
     try:
         platform, url = ingest.normalize_clip_url(request.args.get("url", ""))
+        browser = ingest.normalize_youtube_browser(request.args.get("browser") or None)
     except ValueError as e:
         return err(str(e))
     try:
-        info, preview_source = ingest.yt_clip_info(url, platform)
+        info, preview_source = ingest.yt_clip_info(url, platform, browser=browser)
         token = ingest.register_preview(preview_source) if preview_source else None
         if token:
             info["preview"] = ingest.preview_path(token)
@@ -1067,7 +1068,12 @@ def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progres
 
 def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
-        source_info = ingest.yt_info(url, platform)
+        try:
+            source_info = ingest.yt_info(url, platform, browser=browser)
+        except ImportError:
+            raise
+        except Exception as e:
+            raise RuntimeError(ingest._youtube_clip_error(e, platform)) from e
         return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
 
 

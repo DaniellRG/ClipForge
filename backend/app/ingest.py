@@ -171,18 +171,29 @@ def _info_summary(i):
             "uploader": i.get("uploader"), "heights": heights}
 
 
-def yt_info(url, platform="youtube"):
+def _info_opts(platform, browser):
+    youtube = platform == "youtube"
+    return _yt_opts(youtube=youtube, skip_download=True, **(_youtube_cookie_opts(browser) if youtube else {}))
+
+
+def yt_info(url, platform="youtube", browser=None):
     import yt_dlp
-    with yt_dlp.YoutubeDL(_yt_opts(youtube=platform == "youtube", skip_download=True)) as y:
+    with yt_dlp.YoutubeDL(_info_opts(platform, browser)) as y:
         i = y.extract_info(url, download=False)
     return _info_summary(i)
 
 
-def yt_clip_info(url, platform):
-    """Info for a clip source plus, for Twitch/Kick, the lowest-quality HLS playlist URL used for the preview."""
+def yt_clip_info(url, platform, browser=None):
+    """Info for a clip source plus, for Twitch/Kick, the lowest-quality HLS playlist URL used for the preview.
+    The browser session is read for YouTube only, the same way the clip downloads do."""
     import yt_dlp
-    with yt_dlp.YoutubeDL(_yt_opts(youtube=platform == "youtube", skip_download=True)) as y:
-        i = y.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL(_info_opts(platform, browser)) as y:
+            i = y.extract_info(url, download=False)
+    except ImportError:
+        raise
+    except Exception as e:
+        raise RuntimeError(_youtube_clip_error(e, platform)) from e
     info = _info_summary(i)
     info["platform"] = platform
     source = None

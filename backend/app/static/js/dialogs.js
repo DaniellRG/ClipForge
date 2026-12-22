@@ -374,8 +374,7 @@ export function openYoutubeClips() {
   const createManual = h('button', { class: 'btn pri', disabled: true, onClick: createManualClips }, 'Crear clips marcados');
   const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Clips con IA');
   const body = h('div', { class: 'col clip-link', style: { gap: '10px', minWidth: 0 } },
-    h('div', { class: 'row clip-link-url' }, url, previewButton), status, metaBox, playerBox,
-    sessionRow,
+    h('div', { class: 'row clip-link-url' }, url, previewButton), sessionRow, status, metaBox, playerBox,
     h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, markStart, markEnd)),
     pendingLabel, rangeList,
     h('div', { class: 'row' }, createManual, h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
@@ -511,7 +510,7 @@ export function openYoutubeClips() {
     status.textContent = 'Cargando información del video…';
     let iframeInserted = false;
     try {
-      const result = await api('/api/youtube/clips/info?url=' + encodeURIComponent(link));
+      const result = await api('/api/youtube/clips/info?url=' + encodeURIComponent(link) + (browser.value ? '&browser=' + encodeURIComponent(browser.value) : ''));
       if (closed || url.value.trim() !== link || videoId !== requestedId) return;
       meta = result;
       if (!Number.isFinite(Number(meta.duration)) || Number(meta.duration) <= 0) throw new Error('Este enlace no tiene una duración disponible para crear clips.');
@@ -643,6 +642,9 @@ export function openYoutubeClips() {
       toast(result.warning ? `La IA guardó ${result.clips.length} clips; algunos tramos no se pudieron descargar.` : 'La IA preparó los clips editables y se eliminó el video fuente temporal.', result.warning ? 'err' : 'ok');
     } catch { /* runJob ya muestra el error */ } finally { setBusy(false); }
   }
+  browser.addEventListener('change', () => {
+    if (!meta && !busy && detectClipLink(url.value.trim())) loadPreview();
+  });
   url.addEventListener('input', () => {
     meta = null; videoId = null; platform = null; showPlatform(null); pendingStart = null; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
     clearInterval(clock);

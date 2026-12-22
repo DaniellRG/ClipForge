@@ -153,6 +153,33 @@ def test_info_youtube_has_platform_and_no_preview(client, fake_ydl):
     assert fake_ydl.calls[-1]["url"] == YOUTUBE
 
 
+def test_info_youtube_uses_the_chosen_browser_session(client, fake_ydl):
+    r = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE, "browser": "firefox"})
+    assert r.status_code == 200
+    assert fake_ydl.calls[-1]["opts"]["cookiesfrombrowser"] == ("firefox",)
+
+
+def test_info_streams_ignore_the_browser_session(client, fake_ydl):
+    r = client.get("/api/youtube/clips/info", query_string={"url": KICK, "browser": "firefox"})
+    assert r.status_code == 200
+    assert "cookiesfrombrowser" not in fake_ydl.calls[-1]["opts"]
+
+
+def test_info_rejects_unknown_browser_without_calling_ytdlp(client, fake_ydl):
+    r = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE, "browser": "netscape"})
+    assert r.status_code == 400 and "navegador" in r.get_json()["error"]
+    assert fake_ydl.calls == []
+
+
+def test_info_bot_check_explains_how_to_continue(client, fake_ydl, monkeypatch):
+    def blocked(self, url, download=True):
+        raise RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser")
+    monkeypatch.setattr(_FakeYDL, "extract_info", blocked)
+    r = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE})
+    error = r.get_json()["error"]
+    assert r.status_code == 400 and "navegador" in error and "--cookies" not in error
+
+
 def test_info_rejects_foreign_links_without_calling_ytdlp(client, fake_ydl):
     r = client.get("/api/youtube/clips/info", query_string={"url": "https://twitch.tv.evil.com/videos/1"})
     assert r.status_code == 400 and "Twitch" in r.get_json()["error"]
@@ -185,7 +212,7 @@ def test_manual_clips_from_kick_are_named_after_the_platform(client, fake_ydl):
 
 def test_manual_clips_without_title_use_platform_fallback(client, fake_ydl, monkeypatch):
     real = ingest.yt_info
-    monkeypatch.setattr(ingest, "yt_info", lambda url, platform="youtube": {**real(url, platform), "title": None})
+    monkeypatch.setattr(ingest, "yt_info", lambda url, platform="youtube", **kw: {**real(url, platform, **kw), "title": None})
     r = client.post("/api/youtube/clips/manual", json={"url": KICK, "ranges": [{"start_ms": 0, "end_ms": 1500}]})
     row = wait_job(r.get_json()["job_id"], timeout=60)
     import json
@@ -205,6 +232,7 @@ def test_manual_youtube_keeps_cookie_option(client, fake_ydl):
     assert row["status"] == "done", row
     download = [c for c in fake_ydl.calls if c["download"]][0]
     assert download["opts"]["cookiesfrombrowser"] == ("firefox",)
+    assert all(c["opts"].get("cookiesfrombrowser") == ("firefox",) for c in fake_ydl.calls)
 
 
 @pytest.mark.parametrize("url,expected", [(KICK, "ba/worst"), (TWITCH, "ba/worst"), (YOUTUBE, "ba")])
