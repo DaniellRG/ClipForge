@@ -126,7 +126,12 @@ function bind() {
   window.addEventListener('dragleave', e => { if (e.dataTransfer.types.includes('Files')) depth--; });
   window.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
   window.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); importMany([...e.dataTransfer.files], true); } depth = 0; });
-  window.addEventListener('resize', () => renderTimeline());
+  let resizeQueued = false;              // one timeline rebuild per frame while the window is being resized
+  window.addEventListener('resize', () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => { resizeQueued = false; renderTimeline(); });
+  });
   setInterval(() => { if (S.p) saveNow(); }, 60000);
   window.addEventListener('pagehide', flushOnLeave);
   // Restored from the back/forward cache: the keepalive save may have changed the revision.
