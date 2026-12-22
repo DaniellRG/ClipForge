@@ -23,6 +23,9 @@ python3 -m venv --system-site-packages "$VENV"
 # Argos Translate depends on Stanza/Torch. Use the official CPU wheel so a desktop editor does not bundle CUDA runtimes.
 "$VENV/bin/pip" install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch==2.14.0"
 "$VENV/bin/pip" install -r "$ROOT/requirements-linux.txt"
+# Debian's python3-setuptools strips the libraries pkg_resources vendors (platformdirs, jaraco, ...), so the frozen
+# app died at start-up in pyi_rth_pkgres. A PyPI setuptools inside the venv ships them.
+"$VENV/bin/pip" install --upgrade "setuptools>=70,<81" platformdirs
 
 cd "$ROOT"
 "$VENV/bin/pyinstaller" --noconfirm --clean --onedir --name ClipForgeStudio \

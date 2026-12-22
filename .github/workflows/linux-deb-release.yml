@@ -38,6 +38,20 @@ jobs:
           test -x /opt/clipforge-studio/ClipForgeStudio
           dpkg-query -W clipforge-studio
 
+      - name: Open the installed app on Ubuntu and keep the window open
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y xvfb dbus-x11
+          set +e
+          timeout 45 dbus-run-session -- xvfb-run -a clipforge-studio > app.log 2>&1
+          code=$?
+          set -e
+          cat app.log
+          if [ "$code" -ne 124 ]; then
+            echo "The app exited on Ubuntu with code $code before the smoke timeout" >&2
+            exit 1
+          fi
+
       - name: Install, update and uninstall the universal package for a throwaway user home
         run: |
           set -euo pipefail
