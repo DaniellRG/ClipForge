@@ -25,7 +25,7 @@ curl -fL https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.10/
 sh /tmp/ClipForgeStudio-linux/install.sh
 ```
 
-Se instala solo para tu usuario en `~/.local/opt/clipforge-studio`, con acceso en el menú de aplicaciones y el comando `clipforge-studio`. Necesita FFmpeg, GTK 3 y WebKitGTK 4.1 del sistema; si faltan, el instalador te dice qué instalar (en Arch: `sudo pacman -S --needed ffmpeg gtk3 webkit2gtk-4.1`). Para desinstalarlo: `sh /tmp/ClipForgeStudio-linux/install.sh --uninstall`.
+Se instala solo para tu usuario en `~/.local/opt/clipforge-studio`, con acceso en el menú de aplicaciones y el comando `clipforge-studio`. Necesita FFmpeg, GTK 3 y WebKitGTK 4.1 del sistema; si faltan, el instalador te dice qué instalar (en Arch: `sudo pacman -S --needed ffmpeg gtk3 webkit2gtk-4.1 gobject-introspection-runtime`). Para desinstalarlo: `sh /tmp/ClipForgeStudio-linux/install.sh --uninstall`.
 
 Las actualizaciones se instalan solas desde la app, sin pedir contraseña.
 

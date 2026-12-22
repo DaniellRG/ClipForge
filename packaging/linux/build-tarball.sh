@@ -14,6 +14,20 @@ fi
 rm -rf "$STAGE_ROOT"
 install -d "$STAGE/app"
 cp -a "$ROOT/dist/ClipForgeStudio/." "$STAGE/app/"
+
+# The desktop stack (GTK, WebKitGTK and everything they link to) must come from the user's distro. Copies from the
+# Ubuntu build machine shadow newer system libraries: on Arch, WebKit's libavif then misses a libsharpyuv symbol and
+# the app cannot start. Drop every library in that closure, plus the C++ runtime, from the bundle.
+LIBDIR="$(dirname "$(ldconfig -p | awk '/libwebkit2gtk-4\.1\.so\.0 /{print $NF; exit}')")"
+SYSTEM_LIBS="$(ldd "$LIBDIR/libwebkit2gtk-4.1.so.0" "$LIBDIR/libgtk-3.so.0" | awk '/=>/{print $1}' | sort -u)"
+removed=0
+for lib in $SYSTEM_LIBS libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libgtk-3.so.0 libgdk-3.so.0 \
+           libstdc++.so.6 libgcc_s.so.1; do
+  for found in "$STAGE/app/_internal/$lib" "$STAGE/app/$lib"; do
+    if [[ -e "$found" ]]; then rm -f "$found"; removed=$((removed + 1)); echo "system library left to the distro: $lib"; fi
+  done
+done
+echo "Removed $removed bundled system libraries"
 install -m 0755 "$ROOT/packaging/linux/install.sh" "$STAGE/install.sh"
 install -m 0644 "$ROOT/packaging/linux/clipforge-studio.desktop" "$STAGE/clipforge-studio.desktop"
 install -m 0644 "$ROOT/packaging/assets/clipforge.png" "$STAGE/clipforge-studio.png"

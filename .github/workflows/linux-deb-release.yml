@@ -95,7 +95,7 @@ jobs:
       - name: Install on Arch Linux and keep the window open
         run: |
           set -euo pipefail
-          pacman -Syu --noconfirm --needed ffmpeg gtk3 webkit2gtk-4.1 xorg-server-xvfb xorg-xauth dbus ttf-dejavu
+          pacman -Syu --noconfirm --needed ffmpeg gtk3 webkit2gtk-4.1 gobject-introspection-runtime xorg-server-xvfb xorg-xauth dbus ttf-dejavu
           tarball="$(find dist -maxdepth 1 -name 'ClipForgeStudio-*-linux-x86_64.tar.gz' -print -quit)"
           work="$(mktemp -d)"
           tar -xzf "$tarball" -C "$work"

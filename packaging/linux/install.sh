@@ -62,13 +62,13 @@ say "ClipForge Studio quedó instalado en $PREFIX."
 say "Abrilo desde el menú de aplicaciones o con: clipforge-studio"
 missing=""
 command -v ffmpeg >/dev/null 2>&1 || missing="ffmpeg"
-for lib in libwebkit2gtk-4.1.so.0 libgtk-3.so.0; do
+for lib in libwebkit2gtk-4.1.so.0 libgtk-3.so.0 libgirepository-1.0.so.1; do
   if ! (ldconfig -p 2>/dev/null | grep -q "$lib"); then missing="$missing $lib"; fi
 done
 if [ -n "$missing" ]; then
   say ""
   say "Faltan componentes del sistema:$missing"
-  say "  Arch / Manjaro:   sudo pacman -S --needed ffmpeg gtk3 webkit2gtk-4.1"
+  say "  Arch / Manjaro:   sudo pacman -S --needed ffmpeg gtk3 webkit2gtk-4.1 gobject-introspection-runtime"
   say "  Fedora:           sudo dnf install ffmpeg-free gtk3 webkit2gtk4.1"
   say "  Ubuntu / Debian:  sudo apt install ffmpeg libgtk-3-0 libwebkit2gtk-4.1-0"
 fi
