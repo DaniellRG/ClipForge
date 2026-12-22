@@ -18,12 +18,12 @@ Cuando hay una versión nueva, el programa muestra una ventana con las novedades
 
 ## Instalación en Linux (Ubuntu/Debian, amd64)
 
-Descarga e instala el paquete de la prerelease Linux 1.0.2 desde una terminal:
+Descarga e instala el paquete de la prerelease Linux 1.0.5 desde una terminal:
 
 ```bash
-curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb \
-  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb
-sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb
+curl -fL -o /tmp/ClipForgeStudio_1.0.5_amd64.deb \
+  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.5/ClipForgeStudio_1.0.5_amd64.deb
+sudo apt install /tmp/ClipForgeStudio_1.0.5_amd64.deb
 ```
 
 Después, abre **ClipForge Studio** desde el menú de aplicaciones o ejecuta `clipforge-studio`. El paquete instala FFmpeg y las bibliotecas de GTK/WebKit que necesita. Para desinstalarlo: `sudo apt remove clipforge-studio`.
