@@ -777,19 +777,20 @@ def main():
             video_ready = wait_for(lambda: page.evaluate("(() => { const v = document.querySelector('.modal video'); return !!v && v.duration > 0; })()"), 20)
             clip_text = clip_modal.inner_text()
             clip_duration = page.evaluate("document.querySelector('.modal video')?.duration")
-            page.evaluate("""new Promise(resolve => { const v = document.querySelector('.modal video'); v.addEventListener('seeked', resolve, { once: true }); v.currentTime = 1.5; })""")
-            clip_modal.get_by_role("button", name="Marcar inicio").click()
-            mark_text = clip_modal.get_by_text("Inicio: ").first.inner_text() if clip_modal.get_by_text("Inicio: ").count() else ""
-            mark_seconds = None
-            if "Inicio: " in mark_text:
-                minutes, seconds = mark_text.split("Inicio: ")[1].split(" ")[0].split(":")[:2]
-                mark_seconds = int(minutes) * 60 + int(seconds)
-            step("clips from link: a Kick VOD link is recognised, its preview plays and Marcar inicio reads the time after seeking",
-                 video_ready and "Kick" in clip_text and "Twitch o Kick" in clip_text and mark_seconds is not None and 1 <= mark_seconds <= 2,
-                 f"duration={clip_duration}, mark={mark_text!r}")
-            # mark an end, then check the readable fields, typed times, the title and the button layout
-            page.evaluate("""new Promise(resolve => { const v = document.querySelector('.modal video'); v.addEventListener('seeked', resolve, { once: true }); v.currentTime = 2.5; })""")
-            clip_modal.get_by_role("button", name="Marcar final y agregar").click()
+            # the range bar: the start handle moves by keyboard (1 s per arrow) and seeks the player to that time
+            start_handle = clip_modal.get_by_role("slider", name="Inicio del clip")
+            end_handle = clip_modal.get_by_role("slider", name="Final del clip")
+            start_handle.focus()
+            start_handle.press("ArrowRight")
+            seek_ok = wait_for(lambda: abs(page.evaluate("document.querySelector('.modal video').currentTime") - 1) < 0.3, 5)
+            start_now = start_handle.get_attribute("aria-valuenow")
+            step("clips from link: a Kick VOD link is recognised, its preview plays and the range bar start handle seeks the player",
+                 video_ready and "Kick" in clip_text and "Twitch o Kick" in clip_text and seek_ok and float(start_now) == 1.0,
+                 f"duration={clip_duration}, start={start_now!r}")
+            # move the end handle left, add the clip, then check the readable fields, typed times, the title and the button layout
+            end_handle.focus()
+            end_handle.press("ArrowLeft")
+            clip_modal.get_by_role("button", name="Agregar clip", exact=True).click()
             start_field = clip_modal.get_by_label("Inicio", exact=True)
             end_field = clip_modal.get_by_label("Final", exact=True)
             step("clips from link: the marked Inicio shows the player-format time, not raw seconds",

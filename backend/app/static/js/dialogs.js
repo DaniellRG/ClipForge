@@ -5,6 +5,7 @@ import { captureStyle, applyStyle, styleFile, parseStyleFile } from './mystyle.j
 import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, task, uid, labelFor } from './util.js';
 import { formatClock, parseClock } from './timefmt.js';
 import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
+import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -346,11 +347,11 @@ function youtubePlayerError(code) {
 
 export function openYoutubeClips() {
   const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'https://www.youtube.com/watch?v=…  ·  twitch.tv/videos/…  ·  kick.com/canal/videos/…', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick', style: { width: '100%', background: '#080808', color: '#f2f2f2', borderColor: 'var(--line2)' } });
-  const status = h('p', { class: 'hint mt' }, CLIP_LINK_HINT + ' Podés marcar varios tramos antes de procesar el video.');
+  const status = h('p', { class: 'hint mt' }, CLIP_LINK_HINT + ' Podés agregar varios tramos antes de procesar el video.');
   const metaBox = h('div', { class: 'it mt', style: { display: 'none' } });
   const playerBox = h('div', { style: { aspectRatio: '16 / 9', width: '100%', background: '#000', borderRadius: '8px', overflow: 'hidden' } });
   const timeLabel = h('span', { class: 'small muted' }, '0:00');
-  const pendingLabel = h('span', { class: 'small muted' }, 'Marcá el inicio y el final del tramo.');
+  const barBox = h('div', { class: 'clip-link-bar' });
   const rangeList = h('div', { class: 'list mt' });
   const outputList = h('div', { class: 'list mt' });
   const count = h('input', { type: 'number', min: '1', max: '20', value: '5', style: { width: '76px' } });
@@ -366,17 +367,15 @@ export function openYoutubeClips() {
   const aiNote = h('p', { class: 'hint', style: { display: 'none', margin: 0 } }, STREAM_AI_NOTE);
   const sessionRow = h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Sesión para descargas'), browser,
     h('span', { class: 'small muted' }, 'Elegí tu navegador si YouTube bloquea la descarga. No se guardan las cookies.'));
-  const markStart = h('button', { class: 'btn sm', disabled: true, onClick: () => {
-    pendingStart = timeNow();
-    pendingLabel.textContent = pendingStart == null ? 'No pude leer el tiempo actual.' : `Inicio: ${formatClock(pendingStart)} · ahora marcá el final.`;
-  } }, 'Marcar inicio');
-  const markEnd = h('button', { class: 'btn sm', disabled: true, onClick: addManualRange }, 'Marcar final y agregar');
+  const addRangeButton = h('button', { class: 'btn sm pri', disabled: true, onClick: addManualRange }, 'Agregar clip');
+  const newClipButton = h('button', { class: 'btn sm', style: { display: 'none' }, onClick: () => { editing = -1; resetSelection(); syncBar(); } }, 'Nuevo clip');
   const createManual = h('button', { class: 'btn pri', disabled: true, onClick: createManualClips }, 'Crear clips marcados');
   const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Clips con IA');
   const body = h('div', { class: 'col clip-link', style: { gap: '10px', minWidth: 0 } },
     h('div', { class: 'row clip-link-url' }, url, previewButton), sessionRow, status, metaBox, playerBox,
-    h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, markStart, markEnd)),
-    pendingLabel, rangeList,
+    barBox,
+    h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, newClipButton, addRangeButton)),
+    rangeList,
     h('div', { class: 'row' }, createManual, h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
     h('div', { class: 'clip-link-ai mt' },
       h('div', { class: 'clip-link-ai-head' }, h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.')),
@@ -386,7 +385,7 @@ export function openYoutubeClips() {
         analyze)), aiNote, outputList,
     h('p', { class: 'hint mt' }, 'Los clips no llevan subtítulos automáticos. Podés agregarlos después al editarlos.'),
     h('p', { class: 'hint mt' }, 'Usá solo videos tuyos o con permiso. El video completo no se descarga en este flujo.'));
-  let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, pendingStart = null, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
+  let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, bar = null, editing = -1, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
   const m = modal({ title: 'Crear clips desde un enlace (YouTube, Twitch o Kick)', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
 
   function cleanup() {
@@ -407,10 +406,42 @@ export function openYoutubeClips() {
       return player && player.getCurrentTime ? player.getCurrentTime() : null;
     } catch { return null; }
   }
+  function seekPlayer(t) {
+    try {
+      if (video) video.currentTime = t;
+      else if (player && player.seekTo) player.seekTo(t, true);
+    } catch { /* el reproductor todavía no responde */ }
+  }
+  function tick() {
+    const t = timeNow();
+    if (t != null) { timeLabel.textContent = formatClock(t); if (bar) bar.setPlayhead(t); }
+  }
+  function setMarking(enabled) {
+    if (bar) bar.setDisabled(!enabled);
+    addRangeButton.disabled = !enabled;
+    newClipButton.disabled = !enabled;
+  }
+  function resetSelection() {
+    if (bar && meta) bar.setSelection(defaultSelection(meta.duration));
+  }
+  function syncBar() {
+    if (!bar) return;
+    bar.setRanges(ranges, editing);
+    addRangeButton.textContent = editing >= 0 ? 'Actualizar clip' : 'Agregar clip';
+    newClipButton.style.display = editing >= 0 ? '' : 'none';
+  }
+  function mountBar() {
+    bar = createRangeBar({ duration: meta.duration, onSeek: seekPlayer, onSelectRange: i => {
+      editing = i; bar.setSelection(ranges[i]); syncBar(); seekPlayer(ranges[i].start);
+    } });
+    barBox.replaceChildren(bar.el);
+    editing = -1; syncBar();
+    setMarking(false);
+  }
   function setBusy(value) {
     busy = value;
     url.disabled = value; previewButton.disabled = value; browser.disabled = value;
-    markStart.disabled = value || !(player || video); markEnd.disabled = value || !(player || video);
+    setMarking(!value && !!(player || video));
     createManual.disabled = value || !ranges.length; analyze.disabled = value; count.disabled = value; duration.disabled = value; durationUnit.disabled = value;
   }
   durationUnit.addEventListener('change', () => {
@@ -433,7 +464,7 @@ export function openYoutubeClips() {
       const other = ranges[i][key === 'start' ? 'end' : 'start'];
       if (key === 'start' ? value >= other : value <= other) { toast('El inicio debe ser anterior al final.', 'err'); show(); return; }
       ranges[i][key] = value;
-      show();
+      show(); syncBar();
     });
     show();
     return input;
@@ -443,16 +474,30 @@ export function openYoutubeClips() {
       return h('div', { class: 'it row clip-link-range' }, h('b', {}, `Clip ${i + 1}`),
         h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Inicio'), timeField(i, 'start', 'Inicio')),
         h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Final'), timeField(i, 'end', 'Final')),
-        h('button', { class: 'btn sm', onClick: () => { ranges.splice(i, 1); drawRanges(); createManual.disabled = !ranges.length; } }, 'Quitar'));
+        h('button', { class: 'btn sm', onClick: () => {
+          ranges.splice(i, 1);
+          if (editing === i) editing = -1; else if (editing > i) editing--;
+          drawRanges(); createManual.disabled = !ranges.length;
+        } }, 'Quitar'));
     }));
     createManual.disabled = !ranges.length;
+    syncBar();
   }
   function addManualRange() {
-    const end = timeNow();
-    if (pendingStart == null || end == null || end <= pendingStart) return toast('Marcá primero un inicio y después un final posterior.', 'err');
-    if (meta && end > meta.duration + .1) return toast('El tramo supera la duración del video.', 'err');
-    ranges.push({ start: +pendingStart.toFixed(3), end: +end.toFixed(3) });
-    pendingStart = null; pendingLabel.textContent = 'Tramo agregado. Marcá el inicio del siguiente clip cuando quieras.';
+    if (!bar || !meta) return;
+    const picked = bar.getSelection();
+    const range = { start: +picked.start.toFixed(3), end: +picked.end.toFixed(3) };
+    const problem = validateRange(range, meta.duration);
+    if (problem === 'order') return toast('El inicio debe ser anterior al final.', 'err');
+    if (problem === 'short') return toast('El clip debe durar al menos 0,5 segundos.', 'err');
+    if (problem) return toast('El tramo supera la duración del video.', 'err');
+    if (editing >= 0 && ranges[editing]) {
+      ranges[editing] = range; editing = -1;
+      toast('Clip actualizado.', 'ok');
+    } else {
+      ranges.push(range);
+    }
+    bar.setSelection(nextSelection(range, meta.duration));
     drawRanges();
   }
   function showPlatform(kind) {
@@ -470,12 +515,12 @@ export function openYoutubeClips() {
     playerBox.replaceChildren(video);
     const ready = () => {
       if (closed || !video || !(video.duration > 0)) return;
-      markStart.disabled = false; markEnd.disabled = false;
-      status.textContent = 'Vista previa lista (calidad baja, solo para marcar tiempos). Marcá inicio y final para crear varios clips manuales.';
+      setMarking(!busy);
+      status.textContent = 'Vista previa lista (calidad baja, solo para elegir tiempos). Arrastrá los extremos de la barra para elegir el tramo y tocá Agregar clip.';
     };
     const fail = text => {
       if (closed) return;
-      markStart.disabled = true; markEnd.disabled = true;
+      setMarking(false);
       status.textContent = text;
     };
     video.addEventListener('loadedmetadata', ready);
@@ -498,7 +543,7 @@ export function openYoutubeClips() {
       video.src = src;
     }
     clearInterval(clock);
-    clock = setInterval(() => { const t = timeNow(); if (t != null) timeLabel.textContent = formatClock(t); }, 300);
+    clock = setInterval(tick, 300);
   }
   async function loadPreview() {
     const link = url.value.trim(), detected = detectClipLink(link);
@@ -515,6 +560,7 @@ export function openYoutubeClips() {
       meta = result;
       if (!Number.isFinite(Number(meta.duration)) || Number(meta.duration) <= 0) throw new Error('Este enlace no tiene una duración disponible para crear clips.');
       meta.duration = Number(meta.duration);
+      mountBar();
       metaBox.style.display = 'flex';
       const thumb = meta.thumbnail ? h('img', { src: meta.thumbnail, alt: '', style: { width: '110px', borderRadius: '6px', flex: 'none' } }) : null;
       const details = [PLATFORM_NAMES[detected.platform], meta.uploader, formatClock(meta.duration)].filter(Boolean).join(' · ');
@@ -553,15 +599,15 @@ export function openYoutubeClips() {
             if (!closed) {
               playerReady = true;
               clearTimeout(playerReadyTimer);
-              markStart.disabled = false; markEnd.disabled = false;
-              status.textContent = 'Vista previa lista. Marcá inicio y final para crear varios clips manuales.';
+              setMarking(!busy);
+              status.textContent = 'Vista previa lista. Arrastrá los extremos de la barra para elegir el tramo y tocá Agregar clip.';
             }
           },
           onError: event => {
             if (closed) return;
             playerFailed = true;
             clearTimeout(playerReadyTimer);
-            markStart.disabled = true; markEnd.disabled = true;
+            setMarking(false);
             status.replaceChildren(youtubePlayerError(event.data), ' ', h('a', {
               href: `https://www.youtube.com/watch?v=${videoId}`, target: '_blank', rel: 'noopener noreferrer'
             }, 'Abrir en YouTube'));
@@ -570,13 +616,13 @@ export function openYoutubeClips() {
       });
       playerReadyTimer = setTimeout(() => {
         if (closed || playerReady || playerFailed || !player || !player.getIframe || !player.getIframe()) return;
-        markStart.disabled = true; markEnd.disabled = true;
+        setMarking(false);
         status.replaceChildren('YouTube no terminó de cargar la vista previa. ', h('a', {
           href: `https://www.youtube.com/watch?v=${videoId}`, target: '_blank', rel: 'noopener noreferrer'
         }, 'Abrir en YouTube'));
       }, 12000);
       clearInterval(clock);
-      clock = setInterval(() => { const t = timeNow(); if (t != null) timeLabel.textContent = formatClock(t); }, 300);
+      clock = setInterval(tick, 300);
     } catch (e) {
       if (!closed && url.value.trim() === link) {
         const name = PLATFORM_NAMES[detected.platform];
@@ -646,14 +692,14 @@ export function openYoutubeClips() {
     if (!meta && !busy && detectClipLink(url.value.trim())) loadPreview();
   });
   url.addEventListener('input', () => {
-    meta = null; videoId = null; platform = null; showPlatform(null); pendingStart = null; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
+    meta = null; videoId = null; platform = null; showPlatform(null); bar = null; editing = -1; ranges = []; outputs = []; selected.clear(); playerReady = false; playerFailed = false;
     clearInterval(clock);
     clearTimeout(playerReadyTimer);
     destroyPlayers(); playerBox.replaceChildren(); metaBox.replaceChildren(); metaBox.style.display = 'none';
-    timeLabel.textContent = '00:00'; pendingLabel.textContent = 'Marcá el inicio y el final del tramo.';
-    markStart.disabled = true; markEnd.disabled = true; createManual.disabled = true;
+    timeLabel.textContent = '00:00'; barBox.replaceChildren();
+    setMarking(false); newClipButton.style.display = 'none'; addRangeButton.textContent = 'Agregar clip'; createManual.disabled = true;
     outputList.replaceChildren(); drawRanges();
-    status.textContent = 'El enlace cambió. Cargá la vista previa antes de marcar o analizar clips.';
+    status.textContent = 'El enlace cambió. Cargá la vista previa antes de elegir o analizar clips.';
   });
 }
 
