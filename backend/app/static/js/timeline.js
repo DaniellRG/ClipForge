@@ -1,5 +1,5 @@
 import { volumeAt, S, on, emit, change, snapshot, touch, select, clipById, trackById, assetById, endOf, duration, srcSpan, kindOf, isMedia,
-  freeStart, splitClip, clearTimeline, undo, redo, addAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings,
+  freeStart, splitClip, clearTimeline, undo, redo, dropAssetClip, addTrack, removeTrackIfEmpty, topVideoAt, fps, saveSettings,
   trimBounds, dropUnchangedSnapshot, flushRecoveryDraft, selectedIds, setSelection, removeSelection, tracksWithClips, dropEmptiedTracks } from './store.js';
 import { $, h, icon, hydrate, clamp, fmtDur, fmtTC, modal, toast, confirmBox } from './util.js';
 import { seek, toggle } from './preview.js';
@@ -200,9 +200,8 @@ function lane(tr, bodyW) {
     const id = e.dataTransfer.getData('application/x-cf-asset'); if (!id) return;
     e.preventDefault();
     const a = assetById(+id); if (!a) return;
-    const okKind = a.kind === 'audio' ? 'audio' : 'video';
     const t = (e.clientX - body.getBoundingClientRect().left) / S.pps;
-    addAssetClip(a, { t, trackId: tr.kind === okKind ? tr.id : undefined });
+    dropAssetClip(a, { t, trackId: tr.id });
   });
   return el;
 }

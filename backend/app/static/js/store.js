@@ -265,10 +265,14 @@ export function trackEnd(trackId) { return Math.max(0, ...S.p.clips.filter(c => 
 
 // Places one clip of `asset` in project `p` (no undo step of its own): the shared path for adding media
 // so the fit-to-canvas and free-slot rules stay identical everywhere.
+// Default timeline length of a new clip of `asset` (images 5 s, looping stickers at least 3 s).
+export function assetClipDur(asset, inS = 0) {
+  const full = asset.kind === 'image' ? 5 : asset.loops ? Math.max(3, asset.duration_ms / 1000) : asset.duration_ms / 1000;
+  return Math.max(.2, full - inS);
+}
 export function placeAssetClip(p, asset, { t, trackId, in: inS = 0, dur, speed = 1 } = {}) {
   const type = asset.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video';
-  const full = asset.kind === 'image' ? 5 : asset.loops ? Math.max(3, asset.duration_ms / 1000) : asset.duration_ms / 1000;
-  const d = dur || Math.max(.2, full - inS);
+  const d = dur || assetClipDur(asset, inS);
   const tr = trackId ? trackById(trackId) : ensureTrack(type === 'audio' ? 'audio' : 'video');
   const orient = a => (a.width >= a.height ? 'h' : 'v');
   const proj = isVertical(p.aspect) ? 'v' : (p.aspect === '1:1' ? 's' : 'h');
@@ -281,6 +285,30 @@ export function placeAssetClip(p, asset, { t, trackId, in: inS = 0, dur, speed =
 export function addAssetClip(asset, opts = {}) {
   let id;
   change(p => { id = placeAssetClip(p, asset, opts).id; });
+  S.sel = id; emit('select');
+  return id;
+}
+const slotFree = (p, trackId, s, d) => p.clips.every(o => o.track !== trackId || s + d <= o.start + 1e-4 || s >= endOf(o) - 1e-4);
+// Track for media dropped at time `t`: the lane it was dropped on when that spot is free; otherwise the nearest track
+// of the same kind with room at `t` (visual media looks upwards, audio downwards), else a new track (above / below).
+export function dropTrack(p, kind, trackId, t, d) {
+  const lane = p.tracks.findIndex(x => x.id === trackId && x.kind === kind);
+  if (lane >= 0 && slotFree(p, trackId, t, d)) return p.tracks[lane];
+  const same = p.tracks.map((x, i) => [x, i]).filter(([x]) => x.kind === kind);
+  const ordered = lane < 0 ? same
+    : kind === 'audio' ? same.filter(([, i]) => i > lane) : same.filter(([, i]) => i < lane).reverse();
+  const hit = ordered.find(([x]) => slotFree(p, x.id, t, d));
+  return hit ? hit[0] : addTrack(kind);
+}
+// Drag-and-drop from the library: the clip keeps the dropped time and never jumps to the end of an occupied track.
+export function dropAssetClip(asset, { t, trackId } = {}) {
+  let id;
+  change(p => {
+    const kind = asset.kind === 'audio' ? 'audio' : 'video';
+    const start = Math.max(0, t || 0);
+    const tr = dropTrack(p, kind, trackId, start, assetClipDur(asset));
+    id = placeAssetClip(p, asset, { t: start, trackId: tr.id }).id;
+  });
   S.sel = id; emit('select');
   return id;
 }
