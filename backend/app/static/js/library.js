@@ -9,6 +9,8 @@ import { captionPicker, captionPlacement, captionFineControls, searchBox, groupe
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
 import { pStickers } from './stickers.js';
+import { refreshPackFonts, installedFamilies } from './fonts.js';
+import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
 import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
@@ -148,23 +150,37 @@ function openOtherMedia() {
 }
 
 // ---------- Texto ----------
-const T = (o) => ({ content: 'Tu texto', font: 'Arial', size: .05, color: '#ffffff', stroke: '#000000', strokeW: .06, bg: '#000000', bgOpacity: 0, bold: true, italic: false, upper: false, anim: 'none', shadow: 0, ...o });
-const TEXT_PRESETS = [
-  ['Simple', T({ content: 'Texto simple' }), .5], ['Negrita', T({ content: 'Negrita', font: 'Arial Black', size: .06 }), .5], ['Título', T({ content: 'TÍTULO', font: 'Arial Black', size: .085, upper: true, strokeW: .08 }), .3],
-  ['Subtítulo', T({ content: 'Subtítulo', size: .036, bg: '#000000', bgOpacity: .6, strokeW: 0 }), .86], ['Tercio inferior', T({ content: 'Nombre Apellido', size: .04, bg: '#ff2e63', bgOpacity: .92, strokeW: 0 }), .82],
-  ['Cita', T({ content: '“Una gran frase”', font: 'Georgia', italic: true, bold: false, size: .05, strokeW: .03 }), .5], ['Impacto', T({ content: 'NO TE LO PIERDAS', font: 'Impact', size: .085, color: '#ffe14a', upper: true, strokeW: .1, anim: 'pop' }), .3],
-  ['Neón', T({ content: 'NEON NIGHTS', font: 'Segoe UI Black', size: .06, color: '#7df9ff', stroke: '#25003d', strokeW: .08, shadow: .06 }), .4], ['Manuscrito', T({ content: 'Con cariño', font: 'Segoe Print', italic: true, size: .055, strokeW: .05 }), .5],
-  ['Alerta', T({ content: 'ATENCIÓN', font: 'Impact', size: .08, color: '#ff3b3b', upper: true, strokeW: .1, anim: 'pop' }), .25], ['Caja amarilla', T({ content: 'Leé esto', size: .05, color: '#111111', bg: '#ffd400', bgOpacity: 1, strokeW: 0 }), .5],
-  ['Pop', T({ content: 'Pop!', font: 'Comic Sans MS', size: .07, color: '#ff8a00', stroke: '#2b1055', strokeW: .12, anim: 'pop' }), .45],
-];
 function addText(text, y = .5, dur = 3) {
   const tr = ensureTrack('text', 'Texto');
   addClip(newClip('text', { start: S.t, dur, y, text: JSON.parse(JSON.stringify(text)), track: tr.id }));
 }
+const textUi = { query: '' };
+// Live sample of a text style on a dark tile (the same look the preview gives the clip).
+const textSample = t => h('span', { style: { fontFamily: `"${t.font}",Arial`, fontSize: '13px', color: t.color, fontWeight: t.bold ? 800 : 400, fontStyle: t.italic ? 'italic' : 'normal', textTransform: t.upper ? 'uppercase' : 'none', background: t.bgOpacity > .01 ? t.bg : 'transparent', padding: t.bgOpacity > .01 ? '2px 6px' : 0, webkitTextStroke: t.strokeW ? `${Math.min(2, t.strokeW * 18)}px ${t.stroke}` : 0, paintOrder: 'stroke fill', textShadow: t.shadow ? `0 0 8px ${t.color}` : 'none' } }, t.content);
 function pText() {
-  const g = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, (S.settings.textStyle ? [['Mi estilo', T({ content: 'Tu texto', ...S.settings.textStyle }), .5], ...TEXT_PRESETS] : TEXT_PRESETS).map(([n, t, y]) => h('div', {}, h('div', { class: 'preset', onClick: () => addText(t, y) },
-    h('span', { style: { fontFamily: `"${t.font}",Arial`, fontSize: '13px', color: t.color, fontWeight: t.bold ? 800 : 400, fontStyle: t.italic ? 'italic' : 'normal', textTransform: t.upper ? 'uppercase' : 'none', background: t.bgOpacity > .01 ? t.bg : 'transparent', padding: t.bgOpacity > .01 ? '2px 6px' : 0, webkitTextStroke: t.strokeW ? `${Math.min(2, t.strokeW * 18)}px ${t.stroke}` : 0, paintOrder: 'stroke fill', textShadow: t.shadow ? `0 0 8px ${t.color}` : 'none' } }, t.content)), h('div', { class: 'plabel' }, n))));
-  return [head('Texto'), body(g, h('p', { class: 'hint mt' }, 'Tocá un estilo para agregarlo en el cursor. Después editá el texto en el panel del centro y arrastralo en la vista previa.'))];
+  refreshPackFonts().then(changed => { if (changed && S.tab === 'text') renderLibrary(); });
+  const installed = installedFamilies();
+  const tile = e => {
+    const { style, missing } = resolveStyle(e, installed);
+    return h('div', { class: 'tx-tile' }, h('div', { class: 'preset', role: 'button', tabindex: 0, 'aria-label': `Agregar texto con el estilo ${e.label}`, title: missing ? 'Se ve con una tipografía parecida hasta que descargues el pack de fuentes.' : '',
+      onClick: () => addText(style, e.y), onKeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); addText(style, e.y); } } }, textSample(style)),
+    h('div', { class: 'plabel' }, e.label, missing ? h('span', { class: 'tx-dl', 'aria-hidden': 'true' }, ' ↓') : null));
+  };
+  const grid = h('div', {});
+  let anyMissing = false;
+  const draw = q => {
+    textUi.query = q;
+    const groups = searchStyles(q), mine = S.settings.textStyle && (!q.trim() || 'mi estilo'.includes(q.trim().toLowerCase()));
+    anyMissing = groups.some(g => g.items.some(i => resolveStyle(i, installed).missing));
+    grid.replaceChildren(...(mine ? [h('div', { class: 'grp-h' }, 'Mi estilo'), h('div', { class: 'grp-items tx-grid' }, tile({ id: 'mine', label: 'Mi estilo', y: .5, style: textBase({ content: 'Tu texto', ...S.settings.textStyle }) }))] : []),
+      ...(groups.length ? groups.flatMap(g => [h('div', { class: 'grp-h' }, g.label), h('div', { class: 'grp-items tx-grid' }, g.items.map(tile))]) : (mine ? [] : [h('p', { class: 'hint' }, 'Sin resultados.')])));
+    hint.hidden = !anyMissing;
+  };
+  const hint = h('div', { class: 'tx-pack-hint', hidden: true }, h('span', {}, 'Algunos estilos usan tipografías que todavía no descargaste (marcados con ↓). Mientras tanto se ven con una parecida. '),
+    h('button', { class: 'btn sm', type: 'button', onClick: () => setTab('stickers') }, 'Descargá el pack de fuentes'));
+  const search = searchBox('Buscar estilo de texto', draw); search.value = textUi.query;
+  draw(textUi.query);
+  return [head('Texto'), body(search, hint, grid, h('p', { class: 'hint mt' }, 'Tocá un estilo para agregarlo en el cursor. Después editá el texto en el panel del centro y arrastralo en la vista previa.'))];
 }
 
 // ---------- Subtítulos ----------
@@ -227,6 +243,7 @@ function subsStyle() {
   return h('div', {}, sec('Estilo (todos los subtítulos)', captionPicker(redraw)), sec('Posición y tamaño', captionPlacement(redraw)), h('div', { class: 'sec' }, more));
 }
 async function pSubs() {
+  refreshPackFonts().then(changed => { if (changed && S.tab === 'subs') renderLibrary(); });
   const tabs = h('div', { class: 'seg subtabs', role: 'tablist' }, SUBS_TABS.map(([k, l]) =>
     h('button', { class: 'chip' + (subsState.tab === k ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(subsState.tab === k), onClick: () => { subsState.tab = k; renderLibrary(); } }, l)));
   const content = subsState.tab === 'script' ? subsScript() : subsState.tab === 'style' ? subsStyle() : subsAuto();
@@ -333,7 +350,7 @@ async function pAI() {
     tool('styles', 'type', 'Mi estilo', 'Tus estilos de subtítulos guardados', openStyles),
     tool('reframe-follow', 'user', 'Seguir al que habla', 'Reencuadre: la cámara virtual sigue a quien habla', () => reframe('follow'), 'clip', 'Reencuadre: seguir a quien habla'),
     tool('reframe-person', 'fit', 'Persona fija', 'Reencuadre: encuadra a una persona fija', () => reframe('person'), 'clip', 'Reencuadre: persona fija'),
-    tool('titles', 'sparkle', 'Ideas de título', 'Títulos que enganchan para el clip seleccionado', () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...TEXT_PRESETS[6][1], content: t }, .25, Math.min(4, c.dur))); }, 'clip'))));
+    tool('titles', 'sparkle', 'Ideas de título', 'Títulos que enganchan para el clip seleccionado', () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...byId('impacto').style, content: t }, .25, Math.min(4, c.dur))); }, 'clip'))));
   load(false).catch(e => toast(e.message, 'err'));
   return [head('IA'), body(wrap)];
 

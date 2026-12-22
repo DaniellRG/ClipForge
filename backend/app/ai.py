@@ -10,19 +10,65 @@ HOOK_WORDS = ["cómo", "como", "por qué", "por que", "secreto", "error", "nunca
 HOOK_PATTERN = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(word) for word in HOOK_WORDS) + r")(?!\w)", re.IGNORECASE)
 
 # Estilos de subtítulos (los usa tanto el editor como la exportación en lote)
+CAPTION_CATEGORIES = [("clasica", "Clásica"), ("palabra", "Palabra"), ("brillo", "Brillo"), ("resaltado", "Resaltado"),
+                      ("monolinea", "Monolínea"), ("multilinea", "Multilínea"), ("enmarcado", "Enmarcado"), ("redes", "Redes")]
+
+
+def _cp(label, cat, font, base, hl=None, key=None, out="#000000", ow=.08, shadow=.03, upper=False, box=False, glow=False, anim=False):
+    return dict(label=label, cat=cat, font=font, base=base, hl=hl, key=key, out=out, ow=ow, shadow=shadow, upper=upper, box=box, glow=glow, anim=anim)
+
+
 CAPTION_PRESETS = {
-    "clasico": dict(label="Clásico", font="Arial", base="#FFFFFF", hl=None, key="#FFD84A", out="#000000", ow=.07, shadow=.03, upper=False, box=False, glow=False, anim=False),
-    "karaoke": dict(label="Karaoke", font="Arial Black", base="#FFFFFF", hl="#FFE14A", key=None, out="#000000", ow=.10, shadow=.03, upper=True, box=False, glow=False, anim=True),
-    "neon": dict(label="Neón", font="Segoe UI Black", base="#7DF9FF", hl="#FF3DCB", key=None, out="#25003D", ow=.08, shadow=0, upper=False, box=False, glow=True, anim=True),
-    "caja": dict(label="Caja", font="Bahnschrift", base="#FFFFFF", hl="#4CFF9A", key=None, out="#000000", ow=.22, shadow=0, upper=False, box=True, glow=False, anim=False),
-    "impacto": dict(label="Impacto", font="Impact", base="#FFFFFF", hl="#FF2E63", key="#FFE14A", out="#000000", ow=.10, shadow=.04, upper=True, box=False, glow=False, anim=True),
-    "pop": dict(label="Pop", font="Comic Sans MS", base="#FFFFFF", hl="#FF8A00", key="#7CFF6B", out="#2B1055", ow=.12, shadow=.05, upper=False, box=False, glow=False, anim=True),
+    # Clásica
+    "clasico": _cp("Clásico", "clasica", "Arial", "#FFFFFF", key="#FFD84A", ow=.07),
+    "sobrio": _cp("Sobrio", "clasica", "Segoe UI", "#FFFFFF", key="#FFD84A", ow=.05, shadow=.02),
+    "cine": _cp("Cine", "clasica", "Georgia", "#F5F0E1", out="#000000", ow=.06, shadow=.04),
+    "documental": _cp("Documental", "clasica", "Tahoma", "#FFFFFF", out="#1A1A1A", ow=.06, shadow=.05),
+    "amarillo": _cp("Amarillo", "clasica", "Arial Black", "#FFE14A", out="#000000", ow=.08, shadow=.03),
+    # Palabra (la palabra activa cambia de color)
+    "karaoke": _cp("Karaoke", "palabra", "Arial Black", "#FFFFFF", hl="#FFE14A", ow=.10, upper=True, anim=True),
+    "karaoke_cian": _cp("Karaoke cian", "palabra", "Arial Black", "#FFFFFF", hl="#2EE6FF", out="#001B33", ow=.10, upper=True, anim=True),
+    "karaoke_verde": _cp("Karaoke verde", "palabra", "Bahnschrift", "#FFFFFF", hl="#5CFF7A", out="#052B12", ow=.10, anim=True),
+    "palabra_rosa": _cp("Palabra rosa", "palabra", "Segoe UI Black", "#FFFFFF", hl="#FF4FA3", out="#2B0A1E", ow=.09, anim=True),
+    "ritmo": _cp("Ritmo", "palabra", "Impact", "#FFFFFF", hl="#FF3B3B", key="#FFE14A", ow=.10, shadow=.04, upper=True, anim=True),
+    "palabra_suave": _cp("Palabra suave", "palabra", "Segoe UI", "#E8E8E8", hl="#FFFFFF", out="#000000", ow=.05, shadow=.04),
+    # Brillo
+    "neon": _cp("Neón", "brillo", "Segoe UI Black", "#7DF9FF", hl="#FF3DCB", out="#25003D", ow=.08, shadow=0, glow=True, anim=True),
+    "neon_verde": _cp("Neón verde", "brillo", "Segoe UI Black", "#B6FF6B", hl="#FFFFFF", out="#0B2B00", ow=.08, shadow=0, glow=True, anim=True),
+    "neon_rosa": _cp("Neón rosa", "brillo", "Segoe UI Black", "#FF8AD8", hl="#FFFFFF", out="#3A0030", ow=.08, shadow=0, glow=True, anim=True),
+    "aura": _cp("Aura dorada", "brillo", "Georgia", "#FFE9A8", hl="#FFB300", out="#3B2A00", ow=.07, shadow=0, glow=True),
+    "laser": _cp("Láser", "brillo", "Bahnschrift", "#FFFFFF", hl="#FF2E2E", out="#3A0000", ow=.09, shadow=0, upper=True, glow=True, anim=True),
+    # Resaltado (la caja toma el color de "out")
+    "caja": _cp("Caja", "resaltado", "Bahnschrift", "#FFFFFF", hl="#4CFF9A", ow=.22, shadow=0, box=True),
+    "caja_amarilla": _cp("Caja amarilla", "resaltado", "Segoe UI Black", "#111111", hl="#B00020", out="#FFD400", ow=.22, shadow=0, box=True),
+    "caja_roja": _cp("Caja roja", "resaltado", "Segoe UI Black", "#FFFFFF", hl="#FFE14A", out="#D61F3C", ow=.22, shadow=0, box=True),
+    "caja_verde": _cp("Caja verde", "resaltado", "Bahnschrift", "#0B2B12", hl="#FFFFFF", out="#5CFF7A", ow=.22, shadow=0, box=True),
+    "caja_azul": _cp("Caja azul", "resaltado", "Segoe UI", "#FFFFFF", hl="#FFE14A", out="#1F4FD8", ow=.22, shadow=0, box=True),
+    # Monolínea
+    "minimal": _cp("Minimal", "monolinea", "Segoe UI", "#FFFFFF", out="#000000", ow=.03, shadow=.05),
+    "fino": _cp("Fino", "monolinea", "Tahoma", "#F2F2F2", hl="#FFD84A", out="#101010", ow=.04, shadow=.03),
+    # Multilínea
+    "bloque": _cp("Bloque", "multilinea", "Arial Black", "#FFFFFF", hl="#FFE14A", ow=.12, shadow=.03, upper=True),
+    "editorial": _cp("Editorial", "multilinea", "Georgia", "#FFFFFF", key="#FFD84A", out="#000000", ow=.06, shadow=.04),
+    # Enmarcado
+    "marco_blanco": _cp("Marco blanco", "enmarcado", "Segoe UI Black", "#111111", hl="#D61F3C", out="#FFFFFF", ow=.22, shadow=0, box=True),
+    "marco_oscuro": _cp("Marco oscuro", "enmarcado", "Segoe UI", "#FFFFFF", hl="#7DF9FF", out="#000000", ow=.22, shadow=0, box=True),
+    "marco_rosa": _cp("Marco rosa", "enmarcado", "Segoe UI Black", "#FFFFFF", hl="#FFF1A8", out="#E0338F", ow=.22, shadow=0, box=True),
+    "marco_violeta": _cp("Marco violeta", "enmarcado", "Bahnschrift", "#FFFFFF", hl="#FFE14A", out="#5B2BD6", ow=.22, shadow=0, box=True),
+    # Redes
+    "impacto": _cp("Impacto", "redes", "Impact", "#FFFFFF", hl="#FF2E63", key="#FFE14A", ow=.10, shadow=.04, upper=True, anim=True),
+    "pop": _cp("Pop", "redes", "Comic Sans MS", "#FFFFFF", hl="#FF8A00", key="#7CFF6B", out="#2B1055", ow=.12, shadow=.05, anim=True),
+    "reel": _cp("Reel", "redes", "Impact", "#FFE14A", hl="#FFFFFF", out="#000000", ow=.11, shadow=.04, upper=True, anim=True),
+    "directo": _cp("Directo", "redes", "Bahnschrift", "#FFFFFF", hl="#2EE6FF", key="#FFE14A", out="#000000", ow=.09, shadow=.04, anim=True),
+    "meme": _cp("Meme", "redes", "Impact", "#FFFFFF", out="#000000", ow=.14, shadow=0, upper=True),
+    "manuscrito": _cp("Manuscrito", "redes", "Segoe Print", "#FFFFFF", hl="#FFD84A", out="#000000", ow=.07, shadow=.04, anim=True),
 }
 
 
 def caption_style(name, vertical=True):
     p = dict(CAPTION_PRESETS.get(name) or CAPTION_PRESETS["karaoke"])
     p.pop("label", None)
+    p.pop("cat", None)
     p.update(preset=name, word=True, keywords=True, size=.045 if vertical else .06)
     return p
 

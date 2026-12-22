@@ -42,6 +42,9 @@ export function validKeyFormat(key) {
 }
 
 // ---------- panel ----------
+// Lets the font pickers reload installed pack fonts (fonts.js listens for it).
+const packsChanged = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event('packs-changed')); };
+
 export function pStickers(container, deps) {
   const { api, h, icon, toast, runJob } = deps;
   const addClip = deps.addAssetClip || deps.importAsset;
@@ -76,10 +79,12 @@ export function pStickers(container, deps) {
             await api(`/api/packs/${pack.id}`, { method: 'DELETE' });
             toast('Pack borrado', 'ok');
             await loadPacks();
+            packsChanged();
           }) }, icon('trash'), 'Borrar')
         : h('button', { class: 'btn sm primary', disabled: state !== 'downloadable', title: state === 'unavailable' ? 'Todavía no está publicado' : 'Descargar', onClick: guard(async () => {
             await runJob(`Descargando ${pack.label}`, `/api/packs/${pack.id}/download`, {});
             await loadPacks();
+            packsChanged();
           }) }, icon('download'), state === 'unavailable' ? 'Próximamente' : 'Descargar'));
     const body = state === 'installed' ? installedItems(pack)
       : (pack.items_preview && pack.items_preview.length ? h('div', { class: 'small muted' }, pack.items_preview.join(' · ')) : null);

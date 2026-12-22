@@ -9,6 +9,7 @@ import { derivedKind } from './clipops.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
 import { api } from './api.js';
 import { seek } from './preview.js';
+import { fontOptions } from './fonts.js';
 import { beatsFor, beatsPending } from './beats.js';
 import { POSITIONS, SIZE_NAMES, posY, sizeValue, activeSize, activePos, sampleStyle } from './subtitles.js';
 import { BLEND_MODES, BLEND_LABELS, blendOf } from './blendmodes.js';
@@ -65,43 +66,56 @@ function applyCaptionStyle(opt) {
   change(pp => {
     const { size, pos } = pp.captionStyle;
     const st = { ...opt.style, preset: opt.key, word: true, keywords: true, size };
-    delete st.label;
+    delete st.label; delete st.cat;
     if (pos) st.pos = pos;
     pp.captionStyle = st;
   });
 }
-// Dropdown-like picker: the closed control and every option show a live "Aa" sample of the style.
+// Dropdown-like picker: a search box, presets grouped by category, and a live "Aa" sample for each style.
 export function captionPicker(rerender) {
-  const opts = captionStyleOptions(), curKey = S.p.captionStyle.preset, cur = opts.find(o => o.key === curKey);
+  const opts = captionStyleOptions().map(o => ({ ...o, cat: o.key.startsWith('saved:') ? 'saved' : (o.style.cat || 'all') }));
+  const cats = [...((S.presets && S.presets.caption_categories) || []), ['all', 'Otros'], ['saved', 'Mis estilos']];
+  const curKey = S.p.captionStyle.preset, cur = opts.find(o => o.key === curKey);
   const sample = st => h('span', { class: 'cs-sample', style: sampleStyle(st) }, 'Aa');
   const listId = 'cs-list-' + Math.random().toString(36).slice(2, 7);
-  let active = Math.max(0, opts.findIndex(o => o.key === curKey));
-  const list = h('div', { class: 'cs-list', id: listId, role: 'listbox', tabindex: '-1', 'aria-label': 'Estilos de subtítulos', hidden: true },
-    opts.map((o, i) => h('div', { class: 'cs-opt' + (o.key === curKey ? ' sel' : ''), id: `${listId}-${i}`, role: 'option', 'aria-selected': String(o.key === curKey), onClick: () => choose(i) },
-      sample(o.style), h('span', { class: 'cs-name' }, o.label))));
+  let active = 0, view = [];
+  const search = searchBox('Buscar estilo', () => { build(); active = 0; mark(); });
+  search.setAttribute('aria-controls', listId);
+  const optsBox = h('div', { role: 'listbox', id: listId, 'aria-label': 'Estilos de subtítulos' });
+  const list = h('div', { class: 'cs-list', hidden: true }, search, optsBox);
   const btn = h('button', { class: 'cs-pick', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': listId,
     title: 'Elegir el estilo de los subtítulos' }, sample(cur ? cur.style : S.p.captionStyle), h('span', { class: 'cs-name' }, cur ? cur.label : 'Personalizado'), icon('chev'));
   const wrap = h('div', { class: 'cs-picker' }, btn, list);
+  function build() {
+    const groups = groupByCategory(opts, cats, search.value);
+    view = groups.flatMap(g => g.items);
+    optsBox.replaceChildren(...(groups.length ? groups.flatMap(g => [h('div', { class: 'grp-h', role: 'presentation' }, g.label),
+      ...g.items.map(o => { const i = view.indexOf(o); return h('div', { class: 'cs-opt' + (o.key === curKey ? ' sel' : ''), id: `${listId}-${i}`, 'data-key': o.key, role: 'option', 'aria-selected': String(o.key === curKey), onClick: () => choose(i) },
+        sample(o.style), h('span', { class: 'cs-name' }, o.label)); })]) : [h('p', { class: 'hint' }, 'Sin resultados.')]));
+  }
+  const optEls = () => [...optsBox.querySelectorAll('[role=option]')];
   const mark = () => {
-    [...list.children].forEach((el, i) => el.classList.toggle('act', i === active));
-    list.setAttribute('aria-activedescendant', `${listId}-${active}`);
-    if (list.children[active]) list.children[active].scrollIntoView({ block: 'nearest' });
+    const els = optEls();
+    els.forEach((el, i) => el.classList.toggle('act', i === active));
+    if (els[active]) { search.setAttribute('aria-activedescendant', els[active].id); els[active].scrollIntoView({ block: 'nearest' }); } else search.removeAttribute('aria-activedescendant');
   };
-  const openList = () => { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); mark(); list.focus(); document.addEventListener('pointerdown', outside, true); };
+  const openList = () => { search.value = ''; build(); active = Math.max(0, view.findIndex(o => o.key === curKey)); list.hidden = false; btn.setAttribute('aria-expanded', 'true'); mark(); search.focus(); document.addEventListener('pointerdown', outside, true); };
   const closeList = (focusBtn = true) => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', outside, true); if (focusBtn) btn.focus(); };
   const outside = e => { if (!wrap.contains(e.target)) closeList(false); };
-  const choose = i => { closeList(false); if (opts[i]) { applyCaptionStyle(opts[i]); rerender && rerender(); } };
+  const choose = i => { closeList(false); if (view[i]) { applyCaptionStyle(view[i]); rerender && rerender(); } };
   btn.addEventListener('click', () => (list.hidden ? openList() : closeList()));
   btn.addEventListener('keydown', e => { if (list.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openList(); } });
   list.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(opts.length - 1, active + 1); mark(); }
+    const typing = e.target === search, n = view.length;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(n - 1, active + 1); mark(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
-    else if (e.key === 'Home') { e.preventDefault(); active = 0; mark(); }
-    else if (e.key === 'End') { e.preventDefault(); active = opts.length - 1; mark(); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); choose(active); }
+    else if (e.key === 'Home' && !typing) { e.preventDefault(); active = 0; mark(); }
+    else if (e.key === 'End' && !typing) { e.preventDefault(); active = n - 1; mark(); }
+    else if (e.key === 'Enter' || (e.key === ' ' && !typing)) { e.preventDefault(); e.stopPropagation(); choose(active); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeList(); }
     else if (e.key === 'Tab') closeList(false);
   });
+  build();
   return wrap;
 }
 // One-click "Posición" and "Tamaño" segments; each applies in one undo step and the active one follows the data.
@@ -119,7 +133,7 @@ export function captionFineControls(rerender) {
   const set = (k, v) => { change(p => { p.captionStyle[k] = v; p.captionStyle.preset = 'custom'; }, { snap: !snapped, src: 'inspector' }); snapped = true; };
   const box = h('div', {});
   box.append(
-    select('Fuente', FONTS, () => cs().font, v => set('font', v)),
+    select('Fuente', fontOptions(FONTS), () => cs().font, v => set('font', v)),
     slider('Tamaño', .02, .1, .001, () => cs().size ?? .045, v => set('size', v), v => (v * 100).toFixed(1)),
     color('Texto', () => cs().base, v => set('base', v)), color('Palabra activa', () => cs().hl || '#ffe14a', v => set('hl', v)),
     color('Palabras clave', () => cs().key || '#7cff6b', v => set('key', v)), color('Contorno', () => cs().out, v => set('out', v)),
@@ -517,7 +531,7 @@ function tabAudio(c) {
 function tabText(c) {
   const t = c.text, set = (k, v) => apply(x => { x.text[k] = v; });
   return h('div', {}, h('textarea', { onInput: e => set('content', e.target.value) }, t.content), h('div', { style: { height: '10px' } }),
-    select('Fuente', FONTS, () => t.font, v => set('font', v)), slider('Tamaño', .02, .2, .002, () => t.size, v => set('size', v), v => (v * 100).toFixed(1)),
+    select('Fuente', fontOptions(FONTS), () => t.font, v => set('font', v)), slider('Tamaño', .02, .2, .002, () => t.size, v => set('size', v), v => (v * 100).toFixed(1)),
     color('Color', () => t.color, v => set('color', v)), toggle('Negrita', () => t.bold !== false, v => set('bold', v)), toggle('Cursiva', () => !!t.italic, v => set('italic', v)), toggle('MAYÚSCULAS', () => !!t.upper, v => set('upper', v)),
     color('Contorno', () => t.stroke || '#000000', v => set('stroke', v)), slider('Grosor', 0, .25, .005, () => t.strokeW || 0, v => set('strokeW', v)),
     color('Fondo', () => t.bg || '#000000', v => set('bg', v)), slider('Op. fondo', 0, 1, .01, () => t.bgOpacity || 0, v => set('bgOpacity', v), pct),

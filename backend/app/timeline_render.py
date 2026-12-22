@@ -1,7 +1,7 @@
 """Convierte el proyecto (pistas + clips) en un comando FFmpeg y lo renderiza."""
 import math, re, shutil
 from pathlib import Path
-from . import faces
+from . import faces, packs
 from .config import TEMP
 from . import encoders
 from .ffmpeg_utils import run_ffmpeg
@@ -743,6 +743,20 @@ def is_animated_sticker(asset):
     return "_anim_" in name and name.endswith(".webm")
 
 
+def _fonts_option():
+    """`:fontsdir='<dir>'` for the ass filter when downloaded font packs are installed, else an empty string."""
+    try:
+        d = packs.fonts_dir()
+        if not d.is_dir() or not any(f.suffix.lower() in (".ttf", ".otf") for f in d.iterdir()):
+            return ""
+    except OSError:
+        return ""
+    path = d.as_posix()
+    if "'" in path or "\n" in path:
+        return ""
+    return ":fontsdir='" + path.replace(":", "\\:") + "'"   # inside quotes only the option-level `\:` is needed
+
+
 def build_command(proj, assets, W, H, fps, window=None):
     """Devuelve (args_ffmpeg_sin_salida, filter_complex_script, warnings, duración).
     window=[start, length] (previews only): clips that cannot show inside the window are left out. Every layer is placed
@@ -1040,7 +1054,7 @@ def build_command(proj, assets, W, H, fps, window=None):
     # texto y subtítulos (ASS)
     has_ass = any(c["type"] in ("text", "caption") for c in proj["clips"])
     if has_ass:
-        fc.append(f"[{cur}]ass=subs.ass[vout]")
+        fc.append(f"[{cur}]ass=subs.ass{_fonts_option()}[vout]")
     else:
         fc.append(f"[{cur}]null[vout]")
     maps = ["-map", "[vout]"]

@@ -1230,7 +1230,7 @@ def main():
             go_down = base_idx + 1 < opts["n"]
             page.keyboard.press("ArrowDown" if go_down else "ArrowUp")
             new_idx = base_idx + 1 if go_down else base_idx - 1
-            exp_key = page.evaluate(STORE + "Object.keys(m.S.presets.caption)[%d])" % new_idx)
+            exp_key = page.evaluate("[...document.querySelectorAll('#library .cs-list [role=option]')][%d].dataset.key" % new_idx)
             before_pick = sb_state()
             page.keyboard.press("Enter")
             picked = wait_for(lambda: (lambda s: s if s["preset"] == exp_key else None)(sb_state()), 5) or sb_state()

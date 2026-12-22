@@ -27,3 +27,12 @@
 [data-vfx="vpulse"]::after { background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.85) 100%); opacity: var(--vfx-k, .5); }
 [data-vfx="mirror"]::after { left: 50%; right: auto; width: 2px; background: rgba(255,255,255,.55); }
 @keyframes vfx-grain-move { 0% { background-position: 0 0; } 25% { background-position: -30px 20px; } 50% { background-position: 25px -35px; } 75% { background-position: -15px -10px; } 100% { background-position: 0 0; } }
+
+/* Texto panel: style tiles and the pack-font hint; sticky search inside the caption style picker */
+.tx-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tx-tile { min-width: 0; }
+.tx-dl { opacity: .7; }
+.tx-pack-hint { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line, #444); border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.tx-pack-hint[hidden] { display: none; }
+.cs-list .search-mini { position: sticky; top: 0; z-index: 1; width: 100%; margin-bottom: 4px; background: var(--panel, #1c1c1c); }
+.cs-list .grp-h { margin: 8px 6px 4px; }

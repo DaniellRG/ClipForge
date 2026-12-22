@@ -162,7 +162,7 @@ def health():
 def presets():
     saved = [{"id": r["id"], "name": r["name"], "style": json.loads(r["data"])}
              for r in q("SELECT id,name,data FROM caption_styles ORDER BY name COLLATE NOCASE")]
-    return jsonify({"caption": ai.CAPTION_PRESETS, "caption_default": ai.caption_style("karaoke"), "saved_caption": saved})
+    return jsonify({"caption": ai.CAPTION_PRESETS, "caption_categories": ai.CAPTION_CATEGORIES, "caption_default": ai.caption_style("karaoke"), "saved_caption": saved})
 
 
 def _caption_style_payload(body):
