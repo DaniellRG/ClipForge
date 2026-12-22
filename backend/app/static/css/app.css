@@ -331,7 +331,8 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .clip-link .btn{white-space:nowrap;flex:none}
 .clip-link .row{flex-wrap:wrap}
 
-.clip-link-mark{justify-content:space-between}
+.clip-link-mark{justify-content:space-between;flex-wrap:wrap;gap:8px}
+.clip-link-keys{margin:0;font-size:11px}
 .clip-link .it{min-width:0}.clip-link .it .t b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .clip-link .it .t .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .clip-link-field{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}

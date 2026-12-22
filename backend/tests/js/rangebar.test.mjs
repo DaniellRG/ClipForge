@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MIN_CLIP, clampTime, xToTime, timeToFrac, dragHandle, nearestHandle, stepTime,
-  segmentAt, validateRange, defaultSelection, nextSelection,
+  segmentAt, validateRange, defaultSelection, nextSelection, rulerTicks,
 } from '../../app/static/js/rangebar.js';
 
 test('xToTime maps a pixel offset onto the duration and clamps outside the bar', () => {
@@ -91,4 +91,12 @@ test('nextSelection starts right after the added clip and keeps its length', () 
 test('nextSelection falls back to the tail when no room is left after the clip', () => {
   assert.deepEqual(nextSelection({ start: 50, end: 60 }, 60), { start: 50, end: 60 });
   assert.deepEqual(nextSelection({ start: 0, end: 60 }, 60), { start: 0, end: 60 });
+});
+
+test('rulerTicks picks a round step with at most six intervals and never passes the end', () => {
+  assert.deepEqual(rulerTicks(3), [0, 1, 2, 3]);
+  assert.deepEqual(rulerTicks(137), [0, 30, 60, 90, 120]);
+  assert.deepEqual(rulerTicks(3600), [0, 600, 1200, 1800, 2400, 3000, 3600]);
+  assert.ok(rulerTicks(4 * 3600).length <= 7);
+  assert.deepEqual(rulerTicks(0), [0]);
 });

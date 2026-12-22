@@ -365,12 +365,11 @@ function youtubePlayerError(code) {
 }
 
 export function openYoutubeClips() {
-  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'Pegá el enlace: youtube.com/watch?v=…  ·  twitch.tv/videos/…  ·  kick.com/canal/videos/…', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick' });
+  const url = h('input', { type: 'url', class: 'youtube-clip-url', placeholder: 'Pegá el enlace', 'aria-label': 'Enlace del video de YouTube, Twitch o Kick' });
   const status = h('p', { class: 'hint mt' }, CLIP_LINK_HINT + ' Podés agregar varios tramos antes de procesar el video.');
   const metaBox = h('div', { class: 'it mt', style: { display: 'none' } });
   const playerEmpty = h('div', { class: 'clip-link-empty' }, icon('yt'), h('b', {}, 'Pegá un enlace y tocá Vista previa'), h('span', { class: 'small muted' }, 'Vas a poder marcar tramos sobre el video o pedirle clips a la IA.'));
   const playerBox = h('div', { class: 'clip-link-player' }, playerEmpty);
-  const timeLabel = h('span', { class: 'small muted' }, '0:00');
   const barBox = h('div', { class: 'clip-link-bar' });
   const rangeList = h('div', { class: 'list mt' });
   const outputList = h('div', { class: 'list mt' });
@@ -389,6 +388,10 @@ export function openYoutubeClips() {
     h('span', { class: 'small muted' }, 'Sesión'), browser);
   const addRangeButton = h('button', { class: 'btn sm pri', disabled: true, onClick: addManualRange }, 'Agregar clip');
   const newClipButton = h('button', { class: 'btn sm', style: { display: 'none' }, onClick: () => { editing = -1; resetSelection(); syncBar(); } }, 'Nuevo clip');
+  const edgeHere = which => () => { const t = timeNow(); if (bar && t != null) bar.setEdge(which, t); };
+  const startHereButton = h('button', { class: 'btn sm', disabled: true, title: 'Poner el inicio en la posición actual del video', onClick: edgeHere('start') }, '⇤ Inicio aquí');
+  const endHereButton = h('button', { class: 'btn sm', disabled: true, title: 'Poner el final en la posición actual del video', onClick: edgeHere('end') }, 'Final aquí ⇥');
+  const playRangeButton = h('button', { class: 'btn sm', disabled: true, title: 'Reproducir solo el tramo elegido', onClick: playRange }, icon('play'), 'Ver tramo');
   const createManual = h('button', { class: 'btn pri', disabled: true, onClick: createManualClips }, 'Crear clips marcados');
   const analyze = h('button', { class: 'btn pri', onClick: analyzeVideo }, icon('sparkle'), 'Clips con IA');
   const body = h('div', { class: 'clip-link' },
@@ -400,7 +403,10 @@ export function openYoutubeClips() {
     status,
     h('div', { class: 'clip-link-main' },
       h('div', { class: 'clip-link-stage' }, metaBox, playerBox, barBox,
-        h('div', { class: 'row clip-link-mark' }, timeLabel, h('span', { class: 'row' }, newClipButton, addRangeButton))),
+        h('div', { class: 'row clip-link-mark' },
+          h('span', { class: 'row' }, startHereButton, endHereButton, playRangeButton),
+          h('span', { class: 'row' }, newClipButton, addRangeButton)),
+        h('p', { class: 'hint clip-link-keys' }, 'Teclado: ← → mueven el borde 1 s · Shift + flecha, 0,1 s.')),
       h('aside', { class: 'clip-link-side' },
         h('section', { class: 'clip-card' },
           h('div', { class: 'clip-card-head' }, h('b', {}, 'Clips marcados'), h('span', { class: 'small muted' }, 'Se descargan solo los tramos elegidos.')),
@@ -413,7 +419,7 @@ export function openYoutubeClips() {
           analyze, aiNote))),
     outputList,
     h('p', { class: 'hint clip-link-foot' }, 'Los clips no llevan subtítulos automáticos: podés agregarlos al editarlos. Usá solo videos tuyos o con permiso; el video completo no se descarga en este flujo.'));
-  let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, bar = null, editing = -1, ranges = [], outputs = [], selected = new Set(), clock = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
+  let player = null, video = null, hls = null, platform = null, meta = null, videoId = null, bar = null, editing = -1, ranges = [], outputs = [], selected = new Set(), clock = null, previewUntil = null, playerReadyTimer = null, playerReady = false, playerFailed = false, closed = false, busy = false;
   const m = modal({ title: 'Crear clips desde un enlace (YouTube, Twitch o Kick)', body, wide: true, actions: [{ label: 'Cerrar' }], onClose: cleanup });
 
   function cleanup() {
@@ -440,14 +446,26 @@ export function openYoutubeClips() {
       else if (player && player.seekTo) player.seekTo(t, true);
     } catch { /* el reproductor todavía no responde */ }
   }
+  function playPlayer() {
+    try { if (video) video.play().catch(() => {}); else if (player && player.playVideo) player.playVideo(); } catch { /* el reproductor todavía no responde */ }
+  }
+  function pausePlayer() {
+    try { if (video) video.pause(); else if (player && player.pauseVideo) player.pauseVideo(); } catch { /* el reproductor todavía no responde */ }
+  }
+  function playRange() {
+    if (!bar) return;
+    const sel = bar.getSelection();
+    seekPlayer(sel.start); previewUntil = sel.end; playPlayer();
+  }
   function tick() {
     const t = timeNow();
-    if (t != null) { timeLabel.textContent = formatClock(t); if (bar) bar.setPlayhead(t); }
+    if (t == null) return;
+    if (bar) bar.setPlayhead(t);
+    if (previewUntil != null && t >= previewUntil) { previewUntil = null; pausePlayer(); }
   }
   function setMarking(enabled) {
     if (bar) bar.setDisabled(!enabled);
-    addRangeButton.disabled = !enabled;
-    newClipButton.disabled = !enabled;
+    for (const b of [addRangeButton, newClipButton, startHereButton, endHereButton, playRangeButton]) b.disabled = !enabled;
   }
   function resetSelection() {
     if (bar && meta) bar.setSelection(defaultSelection(meta.duration));
@@ -459,7 +477,7 @@ export function openYoutubeClips() {
     newClipButton.style.display = editing >= 0 ? '' : 'none';
   }
   function mountBar() {
-    bar = createRangeBar({ duration: meta.duration, onSeek: seekPlayer, onSelectRange: i => {
+    bar = createRangeBar({ duration: meta.duration, onSeek: t => { previewUntil = null; seekPlayer(t); }, onSelectRange: i => {
       editing = i; bar.setSelection(ranges[i]); syncBar(); seekPlayer(ranges[i].start);
     } });
     barBox.replaceChildren(bar.el);
@@ -724,7 +742,7 @@ export function openYoutubeClips() {
     clearInterval(clock);
     clearTimeout(playerReadyTimer);
     destroyPlayers(); playerBox.replaceChildren(playerEmpty); metaBox.replaceChildren(); metaBox.style.display = 'none';
-    timeLabel.textContent = '00:00'; barBox.replaceChildren();
+    previewUntil = null; barBox.replaceChildren();
     setMarking(false); newClipButton.style.display = 'none'; addRangeButton.textContent = 'Agregar clip'; createManual.disabled = true;
     outputList.replaceChildren(); drawRanges();
     status.textContent = 'El enlace cambió. Cargá la vista previa antes de elegir o analizar clips.';
