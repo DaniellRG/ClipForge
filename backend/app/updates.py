@@ -44,6 +44,13 @@ INSTALLER_ARGS = ["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", "/REL
 # installer. "$1" is the verified .deb, passed as an argument (never interpolated into the script).
 LINUX_INSTALL = 'if command -v pkexec >/dev/null 2>&1; then pkexec apt-get install -y "$1"; else xdg-open "$1"; exit 0; fi'
 LINUX_RELAUNCH = "; setsid clipforge-studio >/dev/null 2>&1 &"
+# Universal Linux package (any distro): install.sh put the app in a per-user folder, so updating needs no root.
+# "$1" is the verified .tar.gz and "$2" the install folder, both passed as arguments.
+TARBALL_SUFFIX = "-linux-x86_64.tar.gz"
+TARBALL_MARKER = ".clipforge-tarball"
+LINUX_TARBALL_UPDATE = ('set -e; t="$(mktemp -d)"; trap \'rm -rf "$t"\' EXIT; tar -xzf "$1" -C "$t"; '
+                        'sh "$t/ClipForgeStudio-linux/install.sh" --prefix "$2" --quiet')
+LINUX_TARBALL_RELAUNCH = '; setsid "$2/ClipForgeStudio" >/dev/null 2>&1 &'
 
 _lock = threading.RLock()
 _DOWNLOAD_LOCK = threading.Lock()   # one update download at a time, without holding the render/export job lock
@@ -59,6 +66,14 @@ def reset_state():
 
 def _is_linux():
     return sys.platform.startswith("linux")
+
+
+def _tarball_install_dir():
+    """The per-user folder of a universal-package install (install.sh leaves a marker there), else None."""
+    if not _is_linux():
+        return None
+    home = Path(sys.executable).resolve().parent
+    return home if (home / TARBALL_MARKER).is_file() else None
 
 
 # ---------- versions ----------
@@ -172,8 +187,10 @@ def _release_version(tag, linux):
     return version if parse_version(version) else None
 
 
-def _pick_installer(assets, linux):
-    if linux:
+def _pick_installer(assets, linux, tarball=False):
+    if tarball:
+        found = [a for a in assets if a["name"].lower().endswith(TARBALL_SUFFIX)]
+    elif linux:
         found = [a for a in assets if a["name"].lower().endswith("_amd64.deb")]
     else:
         found = [a for a in assets if a["name"].lower().endswith(".exe")]
@@ -181,10 +198,11 @@ def _pick_installer(assets, linux):
     return found[0] if found else None
 
 
-def _parse_release(data, linux=False):
-    """The installable release for this platform. A list (GitHub's /releases) yields its newest match."""
+def _parse_release(data, linux=False, tarball=False):
+    """The installable release for this platform. A list (GitHub's /releases) yields its newest match.
+    tarball: a universal-package install, which only takes releases that ship the .tar.gz."""
     if isinstance(data, list):
-        parsed = [r for r in (_parse_release(d, linux) for d in data) if r]
+        parsed = [r for r in (_parse_release(d, linux, tarball) for d in data) if r]
         return max(parsed, key=lambda r: parse_version(r["version"]), default=None)
     if not isinstance(data, dict) or data.get("draft"):
         return None
@@ -192,7 +210,7 @@ def _parse_release(data, linux=False):
     if not version:
         return None
     assets = [a for a in (data.get("assets") or []) if isinstance(a, dict) and isinstance(a.get("name"), str)]
-    setup = _pick_installer(assets, linux)
+    setup = _pick_installer(assets, linux, tarball)
     if not setup or not is_installable_url(setup.get("browser_download_url")):
         return None
     hash_asset = next((a for a in assets if a["name"].lower() == setup["name"].lower() + ".sha256"), None) \
@@ -219,16 +237,18 @@ def is_installable_url(url):
 def _latest_release(force=False):
     """Parsed latest release, or None when offline / not parseable. Cached briefly; failures are not cached."""
     linux = _is_linux()
+    tarball = _tarball_install_dir() is not None
     url = _feed_override() or (LINUX_FEED_URL if linux else FEED_URL)
+    key = (url, linux, tarball)
     with _lock:
-        if not force and _state["key"] == (url, linux) and time.monotonic() - _state["checked"] < CACHE_SECONDS:
+        if not force and _state["key"] == key and time.monotonic() - _state["checked"] < CACHE_SECONDS:
             return _state["release"]
     try:
-        release = _parse_release(json.loads(_http_get(url)), linux)
+        release = _parse_release(json.loads(_http_get(url)), linux, tarball)
     except Exception:
         return None
     with _lock:
-        _state.update(key=(url, linux), checked=time.monotonic(), release=release)
+        _state.update(key=key, checked=time.monotonic(), release=release)
     return release
 
 
@@ -240,7 +260,8 @@ def _check(force=False):
         return {"available": False, "current": __version__}, None
     return {"available": True, "version": release["version"], "notes": release["notes"],
             "size": release["size"], "current": __version__,
-            "platform": "linux" if _is_linux() else "windows"}, release
+            "platform": "linux" if _is_linux() else "windows",
+            "needs_password": _is_linux() and _tarball_install_dir() is None}, release
 
 
 @bp.get("/api/update/check")
@@ -319,7 +340,9 @@ def _download_job(release, upd):
     with _lock:
         _state["ready"] = _state["ready_sha"] = None
     safe = re.sub(r"[^0-9A-Za-z._-]", "_", release["version"])
-    final = folder / (f"ClipForgeStudio_{safe}_amd64.deb" if release["name"].lower().endswith(".deb")
+    lower = release["name"].lower()
+    final = folder / (f"ClipForgeStudio_{safe}_amd64.deb" if lower.endswith(".deb")
+                      else f"ClipForgeStudio-{safe}{TARBALL_SUFFIX}" if lower.endswith(TARBALL_SUFFIX)
                       else f"ClipForgeStudio-Setup-{safe}.exe")
     part = final.with_name(final.name + ".part")
     try:
@@ -365,6 +388,12 @@ def _spawn(cmd):
 
 
 def _installer_cmd(path, relaunch):
+    if str(path).lower().endswith(TARBALL_SUFFIX):
+        home = _tarball_install_dir()
+        if home is None:
+            raise RuntimeError("No se encontró la carpeta de instalación de ClipForge Studio.")
+        return ["sh", "-c", LINUX_TARBALL_UPDATE + (LINUX_TARBALL_RELAUNCH if relaunch else ""), "clipforge-update",
+                str(path), str(home)]
     if str(path).lower().endswith(".deb"):
         return ["sh", "-c", LINUX_INSTALL + (LINUX_RELAUNCH if relaunch else ""), "clipforge-update", str(path)]
     return [str(path)] + INSTALLER_ARGS

@@ -18,6 +18,9 @@ jobs:
       - name: Build Debian package
         run: bash packaging/linux/build-deb.sh
 
+      - name: Build universal package
+        run: bash packaging/linux/build-tarball.sh
+
       - name: Inspect and install package
         run: |
           set -euo pipefail
@@ -35,20 +38,99 @@ jobs:
           test -x /opt/clipforge-studio/ClipForgeStudio
           dpkg-query -W clipforge-studio
 
+      - name: Install, update and uninstall the universal package for a throwaway user home
+        run: |
+          set -euo pipefail
+          tarball="$(find dist -maxdepth 1 -name 'ClipForgeStudio-*-linux-x86_64.tar.gz' -print -quit)"
+          test -n "$tarball"
+          export HOME="$(mktemp -d)"
+          work="$(mktemp -d)"
+          tar -xzf "$tarball" -C "$work"
+          sh "$work/ClipForgeStudio-linux/install.sh"
+          prefix="$HOME/.local/opt/clipforge-studio"
+          test -x "$prefix/ClipForgeStudio" && test -f "$prefix/.clipforge-tarball"
+          test -x "$HOME/.local/bin/clipforge-studio"
+          grep -q "Exec=\"$prefix/ClipForgeStudio\"" "$HOME/.local/share/applications/clipforge-studio.desktop"
+          # the exact script the in-app updater runs, applied to the same package
+          script="$(PYTHONPATH=backend .venv-linux-build/bin/python -c 'from app import updates; print(updates.LINUX_TARBALL_UPDATE)')"
+          echo stale > "$prefix/stale-file"
+          sh -c "$script" clipforge-update "$tarball" "$prefix"
+          test -x "$prefix/ClipForgeStudio" && test -f "$prefix/.clipforge-tarball" && test ! -e "$prefix/stale-file"
+          sh "$work/ClipForgeStudio-linux/install.sh" --uninstall
+          test ! -e "$prefix" && test ! -e "$HOME/.local/bin/clipforge-studio"
+
+      - name: Keep packages for the next jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/ClipForgeStudio_*_amd64.deb
+            dist/ClipForgeStudio-*-linux-x86_64.tar.gz
+          retention-days: 3
+
+  arch-smoke:
+    needs: linux-deb
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+
+      - name: Install on Arch Linux and keep the window open
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed ffmpeg gtk3 webkit2gtk-4.1 xorg-server-xvfb xorg-xauth dbus ttf-dejavu
+          tarball="$(find dist -maxdepth 1 -name 'ClipForgeStudio-*-linux-x86_64.tar.gz' -print -quit)"
+          work="$(mktemp -d)"
+          tar -xzf "$tarball" -C "$work"
+          sh "$work/ClipForgeStudio-linux/install.sh"
+          # containers have no user namespaces for WebKit's sandbox; desktops do
+          export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+          set +e
+          timeout 45 dbus-run-session -- xvfb-run -a "$HOME/.local/bin/clipforge-studio" > app.log 2>&1
+          code=$?
+          set -e
+          cat app.log
+          if [ "$code" -ne 124 ]; then
+            echo "The app exited on Arch Linux with code $code before the smoke timeout" >&2
+            exit 1
+          fi
+
+  publish:
+    needs: [linux-deb, arch-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+
       - name: Publish Linux prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           package="$(find dist -maxdepth 1 -name 'ClipForgeStudio_*_amd64.deb' -print -quit)"
+          tarball="$(find dist -maxdepth 1 -name 'ClipForgeStudio-*-linux-x86_64.tar.gz' -print -quit)"
           version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' backend/app/version.py)"
           name="$(basename "$package")"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$name"
-          (cd "$(dirname "$package")" && sha256sum "$name" > "$name.sha256")
-          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" \
+          tname="$(basename "$tarball")"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          (cd dist && sha256sum "$name" > "$name.sha256" && sha256sum "$tname" > "$tname.sha256")
+          notes="Paquetes de escritorio para Linux amd64.
+
+          Ubuntu/Debian: curl -fL -o /tmp/$name $base/$name && sudo apt install /tmp/$name
+
+          Cualquier distro (Arch, Fedora, etc.), sin sudo: curl -fL $base/$tname | tar -xz -C /tmp && sh /tmp/ClipForgeStudio-linux/install.sh"
+          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" "$tarball" "$tarball.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --prerelease \
             --latest=false \
             --title "ClipForge Studio Linux $version" \
-            --notes "Paquete de escritorio para Ubuntu/Debian amd64. Descargalo e instalalo con: curl -fL -o /tmp/$name $url && sudo apt install /tmp/$name"
+            --notes "$notes"

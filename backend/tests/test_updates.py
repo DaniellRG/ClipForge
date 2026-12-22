@@ -518,6 +518,7 @@ def test_linux_check_offers_the_newest_linux_release(client, feed, linux):
     assert data["available"] is True
     assert data["version"] == "9.9.8"                         # not the Windows 9.9.9, not the draft
     assert data["platform"] == "linux"
+    assert data["needs_password"] is True
     assert data["notes"].startswith("## Mejorado")
     assert data["size"] == len(DEB)
 
@@ -601,3 +602,83 @@ def test_linux_apply_later_installs_without_relaunching(client, feed, linux, mon
     updates.run_pending_installer()
     assert "pkexec apt-get install -y" in launched[0][2]
     assert "clipforge-studio" not in launched[0][2]
+
+
+# ---------- Linux universal package (.tar.gz installed per user by install.sh) ----------
+TARBALL = b"\x1f\x8b-fake-tarball" * 4000
+TARBALL_NAME = "ClipForgeStudio-9.9.8-linux-x86_64.tar.gz"
+
+
+def _tarball_feed(feed, with_tarball=True):
+    """The Linux prerelease with both the .deb and, optionally, the universal .tar.gz."""
+    _linux_feed(feed)
+    data = json.loads(feed.routes["/feed"][1])
+    if with_tarball:
+        data[1]["assets"].append({"name": TARBALL_NAME, "size": len(TARBALL), "browser_download_url": feed.base + "/app.tar.gz",
+                                  "digest": "sha256:" + hashlib.sha256(TARBALL).hexdigest()})
+        feed.routes["/app.tar.gz"] = (200, TARBALL)
+    feed.routes["/feed"] = (200, json.dumps(data).encode())
+
+
+@pytest.fixture
+def tarball_install(monkeypatch, tmp_path, linux):
+    """A frozen app that install.sh put in a per-user folder: the marker file sits next to the executable."""
+    home = tmp_path / "opt" / "clipforge-studio"
+    home.mkdir(parents=True)
+    (home / ".clipforge-tarball").write_text("1")
+    monkeypatch.setattr(sys, "executable", str(home / "ClipForgeStudio"))
+    return home
+
+
+def test_tarball_install_downloads_the_universal_package(client, feed, tarball_install, storage):
+    _tarball_feed(feed)
+    data = client.get("/api/update/check").get_json()
+    assert data["available"] is True and data["size"] == len(TARBALL)
+    assert data["needs_password"] is False                   # per-user install: no password prompt
+    job = _download(client)
+    assert job["status"] == "done", job
+    ready = updates.ready_installer()
+    assert ready.name == TARBALL_NAME and ready.read_bytes() == TARBALL
+
+
+def test_tarball_install_ignores_releases_without_the_universal_package(client, feed, tarball_install):
+    _tarball_feed(feed, with_tarball=False)
+    assert client.get("/api/update/check").get_json()["available"] is False
+
+
+def test_deb_install_keeps_downloading_the_deb_when_both_exist(client, feed, linux, storage):
+    _tarball_feed(feed)
+    client.get("/api/update/check")
+    assert _download(client)["status"] == "done"
+    assert updates.ready_installer().name == "ClipForgeStudio_9.9.8_amd64.deb"
+
+
+def _tarball_ready(client, feed, monkeypatch):
+    _tarball_feed(feed)
+    client.get("/api/update/check")
+    assert _download(client)["status"] == "done"
+    monkeypatch.delenv("CLIPFORGE_UPDATE_DRY_RUN", raising=False)
+    launched = []
+    monkeypatch.setattr(updates, "_spawn", lambda cmd: launched.append(cmd))
+    monkeypatch.setattr(updates, "_close_app", lambda: True)
+    return launched
+
+
+def test_tarball_apply_now_reinstalls_in_place_without_root_and_relaunches(client, feed, tarball_install, monkeypatch):
+    launched = _tarball_ready(client, feed, monkeypatch)
+    assert client.post("/api/update/apply", json={"when": "now"}).status_code == 200
+    updates.run_pending_installer()
+    cmd = launched[0]
+    assert cmd[:2] == ["sh", "-c"]
+    script = cmd[2]
+    assert "install.sh" in script and "--prefix" in script
+    assert "pkexec" not in script and "apt-get" not in script and "sudo" not in script
+    assert '"$2/ClipForgeStudio"' in script                    # relaunches the reinstalled copy by absolute path
+    assert cmd[-2].endswith(TARBALL_NAME) and cmd[-1] == str(tarball_install)
+
+
+def test_tarball_apply_later_reinstalls_without_relaunching(client, feed, tarball_install, monkeypatch):
+    launched = _tarball_ready(client, feed, monkeypatch)
+    client.post("/api/update/apply", json={"when": "later"})
+    updates.run_pending_installer()
+    assert "install.sh" in launched[0][2] and "ClipForgeStudio\"" not in launched[0][2]
