@@ -42,6 +42,8 @@ Full license texts are in each project's repository and inside the installed `_i
   OpenMoji 17.0.0 stickers and symbols (CC BY-SA 4.0, attribution "OpenMoji"), and the fonts Anton, Bebas Neue,
   Bangers, Pacifico, Poppins and Montserrat (SIL OFL 1.1) and Permanent Marker and Luckiest Guy (Apache 2.0). Each
   pack carries its licence text.
+- **Overlay effects** (`packs-2` and `packs-3` releases) are generated procedurally with FFmpeg by this project, are not part of
+  the installer, and are released under CC0 1.0 (no attribution required, shown as "ClipForge"); each pack carries `LICENSE.txt`.
 - **GIPHY** content is searched with the user's own API key and is subject to GIPHY's terms ("Powered by GIPHY").
 
 ## Installer tooling

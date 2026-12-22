@@ -57,10 +57,30 @@ on a black background, meant for the "screen" blend. Each effect is one pack, `o
 `<id>.jpg` and `LICENSE.txt`.
 
 ```
-python packaging/packs/build_overlays.py <out_dir> [effect-id ...]   # zips + catalog_entries.json (size, sha256, preview)
+python packaging/packs/build_overlays.py <out_dir> [effect-id ...]               # packs-2 batch: zips + catalog_entries.json (size, sha256, preview)
+python packaging/packs/build_overlays.py --tag packs-3 <out_dir> [effect-id ...]  # packs-3 batch (default ids = that batch only)
 python packaging/packs/build_overlays.py --sample <fx-sample.jpg>    # the Effects-tab sample image (backend/app/static/img)
 ```
 
 Copy the printed entries into `catalog.json` and `BUNDLED_CATALOG` (`backend/app/packs.py`), then publish the zips as assets
 of the `packs-2` release. Catalog entries of kind `overlay` carry a `category` and a `preview` (an inline JPEG of at most
 8 KB), so the Effects tab can show the tile before the pack is installed. Rebuilding gives the same bytes.
+
+### `packs-3` (22 more effects)
+
+A second batch, published as its own release so the `packs-2` assets and hashes never change. `--tag packs-3` builds only
+that batch and writes URLs under `.../releases/download/packs-3/`. Each effect is still a seamless 5-6 s loop on black for
+the "screen" blend, with a fixed seed, so rebuilding gives the same bytes. Same CC0 licence, same `LICENSE.txt` per pack.
+
+| Category | Effects |
+| --- | --- |
+| Retro | `grano-fino`, `grano-grueso`, `pelicula-vieja`, `rejilla-neon`, `escaner-crt` |
+| Luz | `destello-lente`, `luz-calida`, `luz-fria`, `hiperespacio`, `prisma`, `polvo-sol`, `latido` |
+| Partículas | `llamas`, `luciernagas`, `hojas`, `petalos`, `monedas`, `brillo-explosion` |
+| Clima | `relampago`, `agua-caustica`, `anillos-humo` |
+| Falla | `lluvia-digital` |
+
+Publish the zips as assets of the `packs-3` release (pre-release, not "latest"), then paste the entries into
+`catalog.json` and `BUNDLED_CATALOG` (ids and URLs must match in both). Helpers worth knowing when adding an effect:
+`mono_base` (grey intensity per pixel plus a colour ramp), `pulse` (a sprite that fades in and out once) and the
+`seconds`, `focus` (preview crop position) and `crf` keys of an `EFFECTS_3` entry.

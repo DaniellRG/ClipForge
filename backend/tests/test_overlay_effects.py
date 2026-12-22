@@ -34,17 +34,35 @@ def make_mp4(path, seconds=1):
 
 
 # ---------- catalog ----------
-def test_catalog_has_about_sixteen_overlay_effects_with_previews_and_real_hashes():
+PACKS_3_IDS = {
+    "grano-fino", "grano-grueso", "pelicula-vieja", "destello-lente", "luz-calida", "luz-fria", "llamas", "relampago",
+    "hiperespacio", "luciernagas", "hojas", "petalos", "monedas", "rejilla-neon", "escaner-crt", "prisma", "agua-caustica",
+    "polvo-sol", "brillo-explosion", "anillos-humo", "lluvia-digital", "latido",
+}
+
+
+def test_catalog_has_the_sixteen_packs_2_and_the_packs_3_overlay_effects_with_previews_and_real_hashes():
     ov = overlay_packs()
-    assert len(ov) >= 16
+    assert len(ov) >= 16 + len(PACKS_3_IDS)
     assert len({p["id"] for p in ov}) == len(ov)
     for p in ov:
         assert p["id"].startswith("overlay-") and p["category"] in OVERLAY_CATEGORIES, p["id"]
-        assert p["url"] == f"https://github.com/DaniellRG/ClipForge/releases/download/packs-2/{p['id']}.zip"
+        tag = "packs-3" if p["id"].removeprefix("overlay-") in PACKS_3_IDS else "packs-2"
+        assert p["url"] == f"https://github.com/DaniellRG/ClipForge/releases/download/{tag}/{p['id']}.zip"
+        assert packs.is_catalog_url(p["url"]) and len(p["preview"]) <= 8 * 1024 * 4 // 3 + 64
         assert p["license"] == "CC0 1.0" and p["attribution"] == "ClipForge"
         assert packs.is_available(p) and p["size_bytes"] > 0
         assert packs.valid_preview(p["preview"]), p["id"]
-    assert sum(len(json.dumps(p)) for p in ov) <= 150 * 1024
+    assert sum(len(json.dumps(p)) for p in ov) <= 350 * 1024
+    assert {p["id"] for p in ov} >= {f"overlay-{e}" for e in PACKS_3_IDS}
+    assert all(p["size_bytes"] <= 4.5 * 1024 * 1024 for p in ov)
+
+
+def test_packs_2_entries_keep_their_published_bytes():
+    by_id = {p["id"]: p for p in packs.BUNDLED_CATALOG}
+    assert by_id["overlay-nieve"]["sha256"] == "1024d6743cceea40c795acb77438acfffe142f146abfb20d6907052cbb9faa2a"
+    assert by_id["overlay-lluvia"]["sha256"] == "c85e5aad0ee7846afef4e88e7a9589141acd36c9f4d6b71622ff5ef74a8f6c0d"
+    assert "packs-2" in by_id["overlay-nieve"]["url"]
 
 
 def test_published_packs_1_entries_are_untouched():
@@ -137,6 +155,8 @@ def load_generator():
 def test_generator_defines_one_effect_per_catalog_entry():
     gen = load_generator()
     assert {f"overlay-{e}" for e in gen.EFFECTS} == {p["id"] for p in overlay_packs()}
+    assert {e for e, m in gen.EFFECTS.items() if m["batch"] == "packs-3"} == PACKS_3_IDS
+    assert len([e for e, m in gen.EFFECTS.items() if m["batch"] == "packs-2"]) == 16
     for eid, meta in gen.EFFECTS.items():
         assert meta["category"] in OVERLAY_CATEGORIES and meta["label"], eid
 

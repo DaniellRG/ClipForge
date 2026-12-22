@@ -89,9 +89,12 @@ def test_bundled_catalog_matches_packaging_file_and_is_valid():
     assert packs.BUNDLED_CATALOG == canonical["packs"]
     kinds = {p["kind"] for p in canonical["packs"]}
     assert kinds >= {"stickers", "fonts", "overlay"}
+    assert len({p["id"] for p in canonical["packs"]}) == len(canonical["packs"])
     for p in canonical["packs"]:
         assert set(p) >= {"id", "kind", "label", "size_bytes", "sha256", "url", "license", "attribution", "items_preview"}
         assert packs.is_catalog_url(p["url"]), p["url"]
+        if p["kind"] == "overlay":
+            assert len(p["preview"].partition(",")[2]) * 3 // 4 <= 8 * 1024, p["id"]
 
 
 def test_pending_packs_are_listed_but_unavailable(client, monkeypatch):
@@ -106,8 +109,8 @@ def test_bundled_packs_are_published_with_a_real_hash_and_size():
     for pack in packs.BUNDLED_CATALOG:
         assert packs.is_available(pack), pack["id"]
         assert len(pack["sha256"]) == 64 and isinstance(pack["size_bytes"], int) and pack["size_bytes"] > 0
-        tag = "packs-2" if pack["kind"] == "overlay" else "packs-1"    # overlay effects ship in their own release
-        assert packs.is_catalog_url(pack["url"]) and f"/releases/download/{tag}/" in pack["url"]
+        tags = ("packs-2", "packs-3") if pack["kind"] == "overlay" else ("packs-1",)    # overlay effects ship in their own releases
+        assert packs.is_catalog_url(pack["url"]) and any(f"/releases/download/{tag}/" in pack["url"] for tag in tags)
 
 
 def test_list_marks_installed_and_exposes_items(client, pack_env):
