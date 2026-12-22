@@ -1215,6 +1215,19 @@ def main():
             step("Borrar todos removes every caption and drops the subtitle tracks it emptied; undo brings them back",
                  bool(bt_before) and bt_after["caps"] == 0 and bt_after["left"] == 0 and bt_after["undo"] == bt_undo + 1 and sorted(bt_back) == sorted(bt_before),
                  f"tracks {bt_before} → left {bt_after['left']}, captions {bt_after['caps']}, undo +{bt_after['undo'] - bt_undo}, restored={sorted(bt_back) == sorted(bt_before)}")
+            # Efectos: built-in tiles draw over the sample image; downloadable overlays show a download badge inside the tile
+            page.locator('#rail button[data-tab="vfx"]').click()
+            wait_for(lambda: page.locator("#library .ov-tile").count() > 0, 10)
+            vfx = page.evaluate("""(() => ({ tiles: document.querySelectorAll('#library .ov-tile').length,
+              badges: document.querySelectorAll('#library .ov-tile .ov-dl').length,
+              previews: [...document.querySelectorAll('#library .ov-tile img.ov-img')].filter(i => i.complete && i.naturalWidth > 0).length }))()""")
+            page.locator("#library .ov-tile").first.scroll_into_view_if_needed()
+            shot(page, "vfx-overlays")
+            step("the Efectos tab lists the downloadable overlays with a preview and a download badge inside each tile",
+                 vfx["tiles"] >= 16 and vfx["badges"] == vfx["tiles"] and vfx["previews"] == vfx["tiles"], str(vfx))
+            page.locator('#rail button[data-tab="vfx"]').scroll_into_view_if_needed()
+            shot(page, "vfx-builtin")
+            page.locator('#rail button[data-tab="subs"]').click()
             # Estilo: picker lists presets with samples and applies one keeping the size
             page.locator("#library .subtabs button", has_text="Estilo").click()
             more_closed = page.evaluate("document.querySelector('#library .cs-more').open") is False

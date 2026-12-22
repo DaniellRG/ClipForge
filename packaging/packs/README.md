@@ -49,3 +49,18 @@ python packaging/packs/build_packs.py openmoji-618x618-color.zip openmoji.json f
    only if the hash stays valid, so publish a new tag when the content changes.
 
 Nothing here downloads packs automatically.
+
+## Overlay effects (`packs-2`)
+
+`build_overlays.py` generates the 16 overlay effects with FFmpeg only (no downloads, CC0 content of our own): seamless loops
+on a black background, meant for the "screen" blend. Each effect is one pack, `overlay-<id>.zip`, with `<id>.mp4`, a preview
+`<id>.jpg` and `LICENSE.txt`.
+
+```
+python packaging/packs/build_overlays.py <out_dir> [effect-id ...]   # zips + catalog_entries.json (size, sha256, preview)
+python packaging/packs/build_overlays.py --sample <fx-sample.jpg>    # the Effects-tab sample image (backend/app/static/img)
+```
+
+Copy the printed entries into `catalog.json` and `BUNDLED_CATALOG` (`backend/app/packs.py`), then publish the zips as assets
+of the `packs-2` release. Catalog entries of kind `overlay` carry a `category` and a `preview` (an inline JPEG of at most
+8 KB), so the Effects tab can show the tile before the pack is installed. Rebuilding gives the same bytes.

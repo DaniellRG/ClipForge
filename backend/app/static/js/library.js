@@ -1,10 +1,11 @@
-import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, addTrack, placeAssetClip, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek, cssFilter } from './preview.js';
 import { FILTERS as LOOK_FILTERS, FILTER_CATEGORIES, VFX, VFX_CATEGORIES, VFX_DEFAULT_AMOUNT, vfxSpec } from './effects.js';
 import { clearBeats } from './beats.js';
+import { OVERLAY_TRACK_NAME, overlayTileState, groupOverlays, overlayTarget, overlayTrackFor, overlayVideoItem, overlaySizeText } from './overlays.js';
 import { captionPicker, captionPlacement, captionFineControls, searchBox, groupedItems } from './inspector.js';
 import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
@@ -461,12 +462,11 @@ function pScenes() {
 // Filtros are colour looks stored in clip.fx; Efectos are animated video effects stored in clip.vfx = {type, amount}.
 let fxQuery = '', vfxQuery = '';
 const visualClip = () => { const x = selClip(); return x && ['video', 'image'].includes(x.type) ? x : null; };
-const TILE_BG = 'linear-gradient(135deg,#355c7d,#c06c84,#f8b195)';
 function pFx() {
   const c = selClip();
   const grid = h('div', { class: 'fxgrid' });
   const draw = q => { fxQuery = q; grid.replaceChildren(...groupedItems(LOOK_FILTERS, FILTER_CATEGORIES, q, f => h('div', {},
-    h('div', { class: 'preset', style: { background: TILE_BG, filter: cssFilter(f.fx) }, onClick: () => { const x = visualClip(); if (!x) return toast('Seleccioná un clip de video o imagen.'); change(() => { x.fx = { ...f.fx }; }); } }),
+    h('div', { class: 'preset fx-sample', style: { filter: cssFilter(f.fx) }, onClick: () => { const x = visualClip(); if (!x) return toast('Seleccioná un clip de video o imagen.'); change(() => { x.fx = { ...f.fx }; }); } }),
     h('div', { class: 'plabel' }, f.label)))); };
   draw(fxQuery);
   const search = searchBox('Buscar filtro', draw); search.value = fxQuery;
@@ -478,15 +478,81 @@ function pVfx() {
   const c = visualClip(), cur = c && vfxSpec(c);
   const grid = h('div', { class: 'fxgrid' });
   const draw = q => { vfxQuery = q; grid.replaceChildren(...groupedItems(VFX, VFX_CATEGORIES, q, v => h('div', {},
-    h('div', { class: 'preset vfx-tile ' + v.css + (cur && cur.type === v.id ? ' on' : ''), style: { background: TILE_BG }, onClick: () => {
+    h('div', { class: 'preset fx-sample vfx-tile ' + v.css + (cur && cur.type === v.id ? ' on' : ''), onClick: () => {
       const x = visualClip(); if (!x) return toast('Seleccioná un clip de video o imagen.');
       change(() => { x.vfx = { type: v.id, amount: x.vfx && x.vfx.type === v.id ? x.vfx.amount : VFX_DEFAULT_AMOUNT }; }); renderLibrary();
     } }), h('div', { class: 'plabel' }, v.label)))); };
+  const ovBox = h('div', { class: 'fxgrid ovgrid' });
+  const drawOv = () => ovBox.replaceChildren(...overlayTiles(vfxQuery));
+  const drawAll = q => { draw(q); drawOv(); };
   draw(vfxQuery);
-  const search = searchBox('Buscar efecto', draw); search.value = vfxQuery;
+  if (overlayPacks) drawOv(); else loadOverlayPacks().then(drawOv);
+  const search = searchBox('Buscar efecto', drawAll); search.value = vfxQuery;
   return [head('Efectos'), body(h('p', { class: 'hint mb' }, c ? 'Tocá un efecto para aplicarlo al clip seleccionado (uno por clip). La intensidad se ajusta en el panel de la derecha.' : 'Seleccioná un clip de video o imagen.'),
     cur ? h('button', { class: 'btn sm mb', onClick: () => { const x = visualClip(); if (x) { change(() => { delete x.vfx; }); renderLibrary(); } } }, 'Quitar efecto') : null,
-    search, grid, h('p', { class: 'hint mt' }, 'La vista previa aproxima cada efecto; la exportación lo aplica con FFmpeg.'))];
+    search,
+    sec('Superposiciones', h('p', { class: 'hint mb' }, 'Efectos con video real (nieve, lluvia, luces, polvo de película…). Los que muestran la flecha se descargan al tocarlos y se aplican como una capa encima del clip.'), ovBox),
+    sec('Efectos incluidos', grid, h('p', { class: 'hint mt' }, 'Vienen con la app. La vista previa aproxima cada efecto; la exportación lo aplica con FFmpeg.')))];
+}
+
+// ---------- Superposiciones (downloadable overlay effects) ----------
+// Each overlay is a catalog pack (kind "overlay") holding a looping black-background mp4. Applying one imports that mp4 as a
+// library asset and puts it on a video track above the target clip with the "screen" blend, as a single undo step.
+let overlayPacks = null;
+const overlayAssets = new Map();   // pack id -> library asset id, so applying the same effect twice does not import it twice
+const overlayBusy = new Set();
+async function loadOverlayPacks() {
+  try { overlayPacks = (await api('/api/packs?kind=overlay')).packs || []; } catch (e) { overlayPacks = []; }
+}
+function overlayTiles(query) {
+  const groups = groupOverlays(overlayPacks, query);
+  if (!groups.length) return [h('p', { class: 'hint' }, overlayPacks && overlayPacks.length ? 'Sin resultados.' : (overlayPacks ? 'No hay superposiciones disponibles.' : 'Cargando…'))];
+  return groups.flatMap(g => [h('div', { class: 'grp-h' }, g.label), h('div', { class: 'grp-items' }, g.items.map(overlayTile))]);
+}
+function overlayTile(pack) {
+  const state = overlayTileState(pack), busy = overlayBusy.has(pack.id);
+  const hint = state === 'installed' ? 'Aplicar' : state === 'downloadable' ? `Descargar y aplicar (${overlaySizeText(pack)})` : 'Todavía no está publicado';
+  return h('div', {},
+    h('button', { class: 'preset ov-tile', type: 'button', disabled: state === 'unavailable' || busy, title: `${pack.label}: ${hint}`, 'aria-label': `${pack.label}. ${hint}`, onClick: () => applyOverlay(pack) },
+      pack.preview ? h('img', { class: 'ov-img', src: pack.preview, alt: '' }) : null,
+      state === 'downloadable' ? h('span', { class: 'ov-dl' }, icon('download'), overlaySizeText(pack)) : null,
+      busy ? h('span', { class: 'ov-busy' }, 'Un momento…') : null),
+    h('div', { class: 'plabel' }, pack.label));
+}
+async function applyOverlay(pack) {
+  const proj = S.p;
+  if (!proj || overlayBusy.has(pack.id)) return;
+  const target = overlayTarget(visualClip(), S.t);
+  overlayBusy.add(pack.id); renderLibrary();
+  try {
+    let cur = pack;
+    if (!cur.installed) {
+      try { await runJob(`Descargando ${pack.label}`, `/api/packs/${pack.id}/download`, {}); } catch (e) { return; }   // runJob already told the user
+      await loadOverlayPacks();
+      cur = overlayPacks.find(p => p.id === pack.id) || cur;
+    }
+    const name = overlayVideoItem(cur);
+    if (!name) throw new Error('No encontré el efecto descargado.');
+    let asset = assetById(overlayAssets.get(cur.id));
+    if (!asset) {
+      const { asset_id } = await api(`/api/packs/${cur.id}/items/${encodeURIComponent(name)}/import`, { method: 'POST', body: {} });
+      await loadAssets();
+      asset = assetById(asset_id);
+      if (!asset) throw new Error('No pude agregar el efecto a la biblioteca.');
+      overlayAssets.set(cur.id, asset_id);
+    }
+    if (S.p !== proj) return;     // another project was opened meanwhile
+    let id;
+    change(p => {
+      const found = overlayTrackFor(p.tracks, p.clips, target.aboveTrack, target.start, target.dur);
+      const tr = (found && p.tracks.find(t => t.id === found)) || addTrack('video', OVERLAY_TRACK_NAME);
+      const c = placeAssetClip(p, asset, { t: target.start, trackId: tr.id, dur: target.dur });
+      c.blend = 'screen'; c.fit = 'fill'; id = c.id;
+    });
+    S.sel = id; emit('select');
+    toast(`${pack.label} aplicado. Ajustá la opacidad desde el panel de la derecha.`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+  finally { overlayBusy.delete(pack.id); renderLibrary(); }
 }
 
 // ---------- Plantillas ----------

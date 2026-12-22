@@ -743,6 +743,12 @@ def is_animated_sticker(asset):
     return "_anim_" in name and name.endswith(".webm")
 
 
+def is_looping_asset(asset):
+    """Assets that repeat for the clip's whole length: animated GIF/WebP imports and overlay-pack loops (`*_loop_*.mp4`)."""
+    name = Path(asset.get("path") or "").name
+    return is_animated_sticker(asset) or ("_loop_" in name and name.endswith(".mp4"))
+
+
 def _fonts_option():
     """`:fontsdir='<dir>'` for the ass filter when downloaded font packs are installed, else an empty string."""
     try:
@@ -816,8 +822,10 @@ def build_command(proj, assets, W, H, fps, window=None):
                 inputs += ["-loop", "1", "-t", f"{dur + extra + .1:.3f}", "-i", a["path"]]
             else:
                 src_len = ramp[0] + extra * ramp_segs[-1]["speed"] if ramp else (dur + extra) * speed
-                if is_animated_sticker(a):  # GIF/WebP imports loop for the clip's whole length; libvpx keeps alpha
-                    inputs += ["-stream_loop", "-1", "-c:v", "libvpx-vp9"]
+                if is_looping_asset(a):  # GIF/WebP imports and overlay loops repeat for the clip's whole length
+                    inputs += ["-stream_loop", "-1"]
+                    if is_animated_sticker(a):
+                        inputs += ["-c:v", "libvpx-vp9"]    # libvpx keeps the alpha of the converted stickers
                 inputs += ["-ss", f"{float(c.get('in', 0)):.3f}", "-t", f"{src_len + .1:.3f}", "-i", a["path"]]
             n_in += 1
             # ---- video ----
