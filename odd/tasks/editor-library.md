@@ -18,11 +18,11 @@ Assumption: effects/filters/transitions implemented in code weigh only kilobytes
 ## Tasks
 
 - [x] T1 S1 inline — commit f516f99 (RED 4 → GREEN 79; suite 689 + JS 260)
-- [ ] T2 S2 delegated writer A (parallel units) — range bar
-- [ ] T3 S3,S4 delegated writer B (parallel units) — filters/effects/transitions
-- [ ] T4 S5,S7 backend delegated writer C (parallel units) — packs catalog/download, GIPHY proxy, GIF assets
+- [x] T2 S2 delegated writer A (parallel units) — range bar — 4a77682 (+ late-duration enable fix in 75f183e)
+- [x] T3 S3,S4 delegated writer B (parallel units) — filters/effects/transitions — ca67564 (46 filters/10 categories, 21 effects, 19 transitions, search)
+- [x] T4 S5,S7 backend delegated writer C (parallel units) — packs catalog/download, GIPHY proxy, GIF assets — fdf7d2c, e67b013; Risk item 2 → independent verifier: no blockers
 - [ ] T5 S6 — fonts in render/preview, text + caption presets (after T4)
-- [ ] T6 S5,S7 UI wiring — Stickers panel in library tabs, GIF render, pack content build (after T3/T4)
+- [~] T6 S5,S7 UI wiring — Stickers tab + GIF loop done in 75f183e; pack content build pending
 - [ ] T7 S5 — publish packs release (needs user decision)
 
 ## Log
@@ -39,3 +39,5 @@ mira todo lo que tienes que hacer mejoras, arregar cosas, agregar mas cosas etc"
 - **L2** Root cause S1: `ingest.yt_clip_info`/`yt_info` never passed `cookiesfrombrowser`; the frontend never sent the browser. Fixed; session select moved above the preview; preview auto-retries on browser change. Not tested against live YouTube (would read the user's browser cookies).
 - **L3** User decision: library source = "Packs propios + GIPHY (Recommended)". Do not copy CapCut/Submagic assets.
 - **L4** Route: T2/T3/T4 are independent units with disjoint surfaces, each several files → parallel writers (Writer trigger a). Shared files (`library.js` TABS, `timeline_render.py` GIF input, `index.html`) are owned as listed in each prompt; parent wires the seams in T6.
+- **L5** (2026-12-21, user, verbatim): "y estos son muschos mas" (5 more screenshots: transition gallery with categories Tendencias/Básico/Luz/Cámara/3D/Desenfocar/Máscara/Deslizar/Falla/Distorsión; subtitle template gallery with categories Clásica/Palabra/Brillo/Letras/Resaltado/Monolínea/Multilínea/Enmarcado; filter gallery with categories Destacado/Retrato/Paisaje/Película/Retro/Noche/Frío/Cálido/Comida…; an "ojos láser" effect). Decision: T3 scope widened to ~40 filters and ~16+ transitions grouped by category plus search (message sent to writer B); subtitle template categories go to T5. Face-tracking effects (laser eyes) need a face model → out of scope unless the user asks.
+- **L6** Seam check after T2-T4 + wiring: pytest 879 passed (mutex test deselected), node 290 pass, e2e 130/130 (expected 409 PUT /api/projects/1, 404 GET /api/assets/1/media). Verifier for T4 (Risk item 2): S5/S7 pass, no blockers; dotted device-name note fixed in e67b013. Preview approximations: pixelate/chroma/mirror approximated in CSS; gamma/sharpen/grain export-only. Next: T5 fonts + presets, then build pack zips, then ask the user to publish them.
