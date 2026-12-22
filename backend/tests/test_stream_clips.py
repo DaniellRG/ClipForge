@@ -97,10 +97,14 @@ class _FakeYDL:
     def __exit__(self, *a):
         return False
 
-    def extract_info(self, url, download=True):
-        _FakeYDL.calls.append({"url": url, "opts": self.opts, "download": download})
+    def process_ie_result(self, info, download=True):
+        """Download from an info dict that was extracted before (the reuse path)."""
+        return self.extract_info(info["webpage_url"], download=download, reused=info)
+
+    def extract_info(self, url, download=True, reused=None):
+        _FakeYDL.calls.append({"url": url, "opts": self.opts, "download": download, "reused": reused is not None})
         info = {"title": "Directo de prueba", "duration": 60, "thumbnail": None, "uploader": "canal",
-                "formats": _FakeYDL.formats}
+                "formats": _FakeYDL.formats, "webpage_url": url}
         if download:
             template = self.opts["outtmpl"].replace("%(ext)s", "mp4").replace("%(section_number)03d", "001")
             from pathlib import Path
@@ -211,8 +215,8 @@ def test_manual_clips_from_kick_are_named_after_the_platform(client, fake_ydl):
 
 
 def test_manual_clips_without_title_use_platform_fallback(client, fake_ydl, monkeypatch):
-    real = ingest.yt_info
-    monkeypatch.setattr(ingest, "yt_info", lambda url, platform="youtube", **kw: {**real(url, platform, **kw), "title": None})
+    real = ingest.yt_extract_info
+    monkeypatch.setattr(ingest, "yt_extract_info", lambda url, platform="youtube", **kw: {**real(url, platform, **kw), "title": None})
     r = client.post("/api/youtube/clips/manual", json={"url": KICK, "ranges": [{"start_ms": 0, "end_ms": 1500}]})
     row = wait_job(r.get_json()["job_id"], timeout=60)
     import json
@@ -235,7 +239,7 @@ def test_manual_youtube_keeps_cookie_option(client, fake_ydl):
     assert all(c["opts"].get("cookiesfrombrowser") == ("firefox",) for c in fake_ydl.calls)
 
 
-@pytest.mark.parametrize("url,expected", [(KICK, "ba/worst"), (TWITCH, "ba/worst"), (YOUTUBE, "ba")])
+@pytest.mark.parametrize("url,expected", [(KICK, "ba/worst"), (TWITCH, "ba/worst"), (YOUTUBE, "ba[abr<=64]/wa/ba")])
 def test_ai_audio_format_per_platform(fake_ydl, tmp_path, url, expected):
     platform = ingest.normalize_clip_url(url)[0]
     ingest.yt_download_audio_temp(ingest.normalize_clip_url(url)[1], tmp_path, lambda *a: None, platform=platform)

@@ -5,7 +5,7 @@ from .config import CACHE, IMPORTS, PROXIES, THUMBS, TEMP, AUDIO_EXT, IMAGE_EXT
 from .db import ex, one, q
 import subprocess
 from .ffmpeg_utils import NOWIN, probe, require_tool, run_ffmpeg, ffbin, ensure_path
-from .jobs import check_cancelled
+from .jobs import check_cancelled, current_event, _CURRENT
 
 
 YOUTUBE_COOKIE_BROWSERS = frozenset({"brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale"})
@@ -244,6 +244,26 @@ def yt_info(url, platform="youtube", browser=None):
     return _info_summary(i)
 
 
+def yt_extract_info(url, platform="youtube", browser=None):
+    """Full yt-dlp info dict (formats, heatmap, ...) without downloading, honouring the platform/browser options.
+    Pass it as `info=` to the download helpers so they skip another extraction (they use process_ie_result)."""
+    import yt_dlp
+    try:
+        with yt_dlp.YoutubeDL(_info_opts(platform, browser)) as y:
+            return y.extract_info(url, download=False)
+    except ImportError:
+        raise
+    except Exception as e:
+        raise RuntimeError(_youtube_clip_error(e, platform)) from e
+
+
+def _run_download(y, url, info):
+    """Download through an open YoutubeDL: reuse an already extracted info dict when given, else extract."""
+    if info is None:
+        return y.extract_info(url, download=True)
+    return y.process_ie_result(dict(info), download=True)  # shallow copy: the caller's dict is reused for each call
+
+
 def yt_clip_info(url, platform, browser=None):
     """Info for a clip source plus, for Twitch/Kick, the lowest-quality HLS playlist URL used for the preview.
     The browser session is read for YouTube only, the same way the clip downloads do."""
@@ -335,7 +355,10 @@ def _downloaded_file(info, ydl, work_dir, stem):
     return max(files, key=lambda p: p.stat().st_size) if files else None
 
 
-def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None, platform="youtube"):
+ANALYSIS_AUDIO_FORMAT = "ba[abr<=64]/wa/ba"
+
+
+def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None, platform="youtube", info=None):
     """Download only the audio stream into a caller-owned temporary workspace."""
     import yt_dlp
     work_dir = Path(work_dir)
@@ -350,24 +373,33 @@ def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=5
         elif d.get("status") == "finished":
             upd(progress_start + progress_span, "Preparando el audio para analizar…")
 
-    # Kick has no audio-only rendition: fall back to the lowest-quality stream.
-    opts = _yt_opts(youtube=platform == "youtube", format="ba" if platform == "youtube" else "ba/worst",
+    # Whisper resamples to 16 kHz mono, so the smallest adequate audio is enough: a stream up to 64 kbps, else the
+    # smallest audio-only one, else the best. Kick has no audio-only rendition: fall back to the lowest-quality stream.
+    opts = _yt_opts(youtube=platform == "youtube", format=ANALYSIS_AUDIO_FORMAT if platform == "youtube" else "ba/worst",
                     outtmpl=str(work_dir / "audio.%(ext)s"), progress_hooks=[hook],
                     **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
     try:
         with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=True)
-            source = _downloaded_file(info, y, work_dir, "audio")
+            result = _run_download(y, url, info)
+            source = _downloaded_file(result, y, work_dir, "audio")
         if source is None or source.stat().st_size == 0:
             raise RuntimeError("yt-dlp no dejó un archivo de audio utilizable.")
-        return info, source
+        return result, source
     except Exception as e:
         raise RuntimeError(_youtube_clip_error(e, platform)) from e
 
 
+RANGE_DOWNLOAD_WORKERS = 2  # manual sections downloaded at once (each one is a separate yt-dlp + FFmpeg run)
+EXACT_CUT_SLACK_MS = 3000
+# Every downloaded section becomes a standalone asset (register_asset), so the file itself is what the user edits:
+# no in/out point could hide extra lead-in. Sections therefore keep `force_keyframes_at_cuts=True` (frame-accurate).
+# A stream-copy cut would skip that re-encode but start up to a GOP (several seconds) early, which users notice.
+
+
 def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_span=100, browser=None, batch_extract=False,
-                       platform="youtube"):
-    """Download only requested YouTube video sections into a caller-owned workspace."""
+                       platform="youtube", info=None):
+    """Download only requested YouTube video sections into a caller-owned workspace.
+    info: optional full yt-dlp info (yt_extract_info) reused instead of extracting again for every section."""
     import yt_dlp
     from yt_dlp.utils import download_range_func
     if not ffbin("ffmpeg"):
@@ -375,23 +407,30 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     if batch_extract:
-        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform)
-    outputs, total = [], len(ranges)
-    for index, item in enumerate(ranges):
+        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform, info)
+    total = len(ranges)
+    fractions, lock, cancel_event = [0.0] * total, threading.Lock(), current_event()
+
+    def report(index, fraction, message):
+        with lock:
+            fractions[index] = max(fractions[index], fraction)
+            upd(progress_start + progress_span * sum(fractions) / total, message)
+
+    def download_one(index, item):
+        previous = getattr(_CURRENT, "event", None)
+        _CURRENT.event = cancel_event  # cancellation checkpoints are per thread: let this worker see the job's event
         start, end = item["start_ms"] / 1000, item["end_ms"] / 1000
         section_dir = work_dir / f"range_{index + 1:03d}"
         section_dir.mkdir(parents=True, exist_ok=True)
-        base = progress_start + progress_span * index / total
-        span = progress_span / total
+        number = index + 1
 
-        def hook(d, b=base, width=span, number=index + 1):
+        def hook(d):
             if d.get("status") == "downloading":
                 size = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 if size:
-                    fraction = min(1, d.get("downloaded_bytes", 0) / size)
-                    upd(b + width * fraction, f"Descargando clip {number} de {total}…")
+                    report(index, min(1, d.get("downloaded_bytes", 0) / size), f"Descargando clip {number} de {total}…")
             elif d.get("status") == "finished":
-                upd(b + width * .9, f"Finalizando clip {number} de {total}…")
+                report(index, .9, f"Finalizando clip {number} de {total}…")
 
         opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b", outtmpl=str(section_dir / "clip.%(ext)s"),
                         merge_output_format="mp4", download_ranges=download_range_func(None, [(start, end)]),
@@ -399,26 +438,45 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
                         **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
         try:
             with yt_dlp.YoutubeDL(opts) as y:
-                info = y.extract_info(url, download=True)
-                clip_path = _downloaded_file(info, y, section_dir, "clip")
+                result = _run_download(y, url, info)
+                clip_path = _downloaded_file(result, y, section_dir, "clip")
             if not clip_path:
                 raise RuntimeError("yt-dlp no dejó el archivo del tramo seleccionado.")
             clip_info = probe(clip_path)
             expected_ms = item["end_ms"] - item["start_ms"]
             if clip_info["kind"] != "video" or not clip_info["duration_ms"]:
                 raise RuntimeError("No pude leer el clip descargado.")
-            if clip_info["duration_ms"] > expected_ms + 3000:
+            if clip_info["duration_ms"] > expected_ms + EXACT_CUT_SLACK_MS:
                 raise RuntimeError(f"{PLATFORM_LABELS[platform]} devolvió más video del tramo solicitado; no se guardó el archivo.")
             item_result = dict(item)
             item_result["path"] = clip_path
-            item_result["info"] = info
-            outputs.append(item_result)
+            item_result["info"] = result
+            return item_result
         except Exception as e:
             raise RuntimeError(_youtube_clip_error(e, platform)) from e
+        finally:
+            _CURRENT.event = previous
+
+    if total <= 1:
+        return [download_one(index, item) for index, item in enumerate(ranges)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(RANGE_DOWNLOAD_WORKERS, total)) as pool:
+        futures = [pool.submit(download_one, index, item) for index, item in enumerate(ranges)]
+        outputs, failure = [], None
+        for future in futures:  # results keep the order of `ranges`
+            try:
+                outputs.append(future.result())
+            except Exception as error:
+                failure = failure or error
+                for pending in futures:
+                    pending.cancel()  # sections not started yet are skipped; running ones finish on their own
+    check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
+    if failure is not None:
+        raise failure
     return outputs
 
 
-def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
+def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube", info=None):
     """Extract video metadata once for the whole AI batch and keep completed ranges on later failure."""
     import yt_dlp
     work_dir = Path(work_dir) / "ranges"
@@ -447,7 +505,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
     download_error = None
     try:
         with yt_dlp.YoutubeDL(opts) as y:
-            y.extract_info(url, download=True)
+            _run_download(y, url, info)
     except Exception as error:
         check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
         download_error = _youtube_clip_error(error, platform)
@@ -468,7 +526,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
             expected_ms = item["end_ms"] - item["start_ms"]
             if clip_info["kind"] != "video" or not clip_info["duration_ms"]:
                 raise RuntimeError("No pude leer el clip descargado.")
-            if clip_info["duration_ms"] > expected_ms + 3000:
+            if clip_info["duration_ms"] > expected_ms + EXACT_CUT_SLACK_MS:
                 raise RuntimeError(f"{PLATFORM_LABELS[platform]} devolvió más video del tramo solicitado; no se guardó el archivo.")
         except Exception as error:
             if download_error is None:

@@ -978,7 +978,7 @@ def hooks(aid):
     return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]], "page": seed})
 
 
-def _score_asset(aid, count, tmin, tmax, upd, replace=True):
+def _score_asset(aid, count, tmin, tmax, upd, replace=True, heatmap=None):
     a = one("SELECT * FROM assets WHERE id=?", (aid,))
     segs = q("SELECT * FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,))
     upd(10, "Buscando los mejores momentos…")
@@ -986,7 +986,7 @@ def _score_asset(aid, count, tmin, tmax, upd, replace=True):
         ex("DELETE FROM ai_clips WHERE asset_id=?", (aid,))
     avoid = [(c["start_ms"], c["end_ms"]) for c in q("SELECT start_ms,end_ms FROM ai_clips WHERE asset_id=?", (aid,))]
     batch = int(time.time())
-    chosen = ai.pick_clips(segs, count, tmin, tmax, avoid) if segs else ai.fallback_windows(a["path"], a["duration_ms"], count, tmin, tmax, avoid)
+    chosen = ai.pick_clips(segs, count, tmin, tmax, avoid, heatmap=heatmap) if segs else ai.fallback_windows(a["path"], a["duration_ms"], count, tmin, tmax, avoid)
     ids = []
     for c in chosen:
         title = ai.title_from(c["text"]) if c["text"] else f"Momento {c['start_ms'] // 60000}:{c['start_ms'] // 1000 % 60:02d}"
@@ -1016,7 +1016,7 @@ def _discard_youtube_clip_asset(aid):
 
 
 def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progress_start=0, progress_span=95, browser=None,
-                               batch_extract=False, platform="youtube"):
+                               batch_extract=False, platform="youtube", info=None):
     duration_ms = int(float(source_info.get("duration") or 0) * 1000)
     if not duration_ms:
         raise RuntimeError("No pude leer la duración del video de " + ingest.PLATFORM_LABELS[platform] + ".")
@@ -1029,7 +1029,7 @@ def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progres
     try:
         download_warning = None
         download_result = ingest.yt_download_ranges(url, ranges, work_dir, upd, progress_start, progress_span * .8,
-                                                    browser=browser, batch_extract=batch_extract, platform=platform)
+                                                    browser=browser, batch_extract=batch_extract, platform=platform, info=info)
         if batch_extract:
             downloaded, download_warning = download_result
         else:
@@ -1069,27 +1069,28 @@ def _materialize_youtube_ranges(url, source_info, ranges, work_dir, upd, progres
 
 def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
-        try:
-            source_info = ingest.yt_info(url, platform, browser=browser)
-        except ImportError:
-            raise
-        except Exception as e:
-            raise RuntimeError(ingest._youtube_clip_error(e, platform)) from e
-        return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
+        # One extraction (with the platform/browser options) shared by every section download.
+        source_info = ingest.yt_extract_info(url, platform, browser=browser)
+        return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform,
+                                           info=source_info)
 
 
 def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None, platform="youtube"):
     temp_asset_id = None
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
         try:
-            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform)
+            # One extraction for the whole job: the audio download and the section batch both reuse it.
+            full_info = ingest.yt_extract_info(url, platform, browser=browser)
+            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform,
+                                                                    info=full_info)
             temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
             ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
                           language=language, model=model)
             target = float(duration_seconds)
             tmin, tmax = max(5, target - 1), target + 1
             _score_asset(temp_asset_id, count, tmin, tmax,
-                         lambda progress=None, message=None: upd(73 + (progress or 0) * .07, message or "Buscando los mejores momentos…"))
+                         lambda progress=None, message=None: upd(73 + (progress or 0) * .07, message or "Buscando los mejores momentos…"),
+                         heatmap=full_info.get("heatmap"))
             rows = q("SELECT * FROM ai_clips WHERE asset_id=? ORDER BY total DESC", (temp_asset_id,))
             suggestions = [_aiclip(row) for row in rows]
             if not suggestions:
@@ -1098,7 +1099,7 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
                        "total": c["total"], "text": c["text"]} for c in suggestions]
             upd(81, "Descargando solo los mejores tramos de video…")
             return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 81, 17,
-                                               browser=browser, batch_extract=True, platform=platform)
+                                               browser=browser, batch_extract=True, platform=platform, info=full_info)
         finally:
             if temp_asset_id:
                 ingest.delete_temporary_asset(temp_asset_id)

@@ -373,8 +373,38 @@ def _ends(t):
     return t.strip()[-1:] in ".?!…"
 
 
-def pick_clips(segs, count, tmin, tmax, avoid=()):
-    """Genera candidatos, los puntúa y elige los mejores sin solaparse."""
+HEATMAP_MAX_BONUS = 8  # points; the transcript score stays the main signal (hook 25, rhythm 20, ...)
+
+
+def clean_heatmap(heatmap):
+    """YouTube's "most replayed" curve as [(start_s, end_s, value 0..1)]; anything malformed is dropped."""
+    out = []
+    for p in heatmap if isinstance(heatmap, list) else []:
+        try:
+            a, b, v = float(p["start_time"]), float(p["end_time"]), float(p["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if b > a and 0 <= v <= 1:
+            out.append((a, b, v))
+    return out
+
+
+def heatmap_bonus(points, a_ms, b_ms):
+    """Bounded bonus (0..HEATMAP_MAX_BONUS) for a window whose time-weighted replay value is above the midpoint."""
+    a, b = a_ms / 1000, b_ms / 1000
+    if not points or b <= a:
+        return 0
+    covered = sum(max(0, min(y, b) - max(x, a)) for x, y, _ in points)
+    if covered <= 0:
+        return 0
+    mean = sum(max(0, min(y, b) - max(x, a)) * v for x, y, v in points) / covered
+    return round(HEATMAP_MAX_BONUS * max(0, (mean - .5) / .5))
+
+
+def pick_clips(segs, count, tmin, tmax, avoid=(), heatmap=None):
+    """Genera candidatos, los puntúa y elige los mejores sin solaparse.
+    heatmap (optional, from yt-dlp info) adds a small bonus to windows that overlap the most replayed parts."""
+    heat = clean_heatmap(heatmap)
     def candidates(strict):
         out = []
         for i, s in enumerate(segs):
@@ -398,6 +428,11 @@ def pick_clips(segs, count, tmin, tmax, avoid=()):
         if any(a < y and b > x for x, y in avoid):
             continue
         total, parts, reasons, text = score_window(segs, a, b, tmin, tmax)
+        bonus = heatmap_bonus(heat, a, b)
+        if bonus:
+            parts["repeticiones"] = bonus
+            reasons.append(f"Tramo muy repetido por la audiencia (+{bonus})")
+            total = min(100, total + bonus)
         scored.append({"start_ms": a, "end_ms": b, "total": total, "parts": parts, "reasons": reasons, "text": text})
     scored.sort(key=lambda c: -c["total"])
     chosen = []
