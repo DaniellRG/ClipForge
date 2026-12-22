@@ -38,6 +38,11 @@ Full license texts are in each project's repository and inside the installed `_i
   sentences; a stand-in (`app/argos_compat.py`) satisfies those imports and splits caption phrases on punctuation.
 - **Piper** (GPL-3.0) voices and engine are optional, downloaded on demand and run as a separate process.
 - **AI models** (Whisper, translation packages) are downloaded when first used and keep their own licenses.
+- **Content packs** are downloaded on demand from the `packs-1` GitHub release and are not part of the installer:
+  OpenMoji 17.0.0 stickers and symbols (CC BY-SA 4.0, attribution "OpenMoji"), and the fonts Anton, Bebas Neue,
+  Bangers, Pacifico, Poppins and Montserrat (SIL OFL 1.1) and Permanent Marker and Luckiest Guy (Apache 2.0). Each
+  pack carries its licence text.
+- **GIPHY** content is searched with the user's own API key and is subject to GIPHY's terms ("Powered by GIPHY").
 
 ## Installer tooling
 

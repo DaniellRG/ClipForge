@@ -94,10 +94,19 @@ def test_bundled_catalog_matches_packaging_file_and_is_valid():
         assert packs.is_catalog_url(p["url"]), p["url"]
 
 
-def test_pending_packs_are_listed_but_unavailable(client):
+def test_pending_packs_are_listed_but_unavailable(client, monkeypatch):
+    pending = {**packs.BUNDLED_CATALOG[0], "id": "soon", "sha256": "pending", "size_bytes": "pending"}
+    monkeypatch.setattr(packs, "CATALOG", [pending])
     packs_list = client.get("/api/packs").get_json()["packs"]
-    assert packs_list and all(p["available"] is False and p["installed"] is False for p in packs_list)
-    assert client.post(f"/api/packs/{packs_list[0]['id']}/download").status_code == 409
+    assert [(p["id"], p["available"], p["installed"]) for p in packs_list] == [("soon", False, False)]
+    assert client.post("/api/packs/soon/download").status_code == 409
+
+
+def test_bundled_packs_are_published_with_a_real_hash_and_size():
+    for pack in packs.BUNDLED_CATALOG:
+        assert packs.is_available(pack), pack["id"]
+        assert len(pack["sha256"]) == 64 and isinstance(pack["size_bytes"], int) and pack["size_bytes"] > 0
+        assert packs.is_catalog_url(pack["url"]) and "/releases/download/packs-1/" in pack["url"]
 
 
 def test_list_marks_installed_and_exposes_items(client, pack_env):
@@ -281,3 +290,12 @@ def test_dotted_reserved_device_name_is_rejected(client, pack_env):
     pack_env("p", "stickers", {"con.tar.png": png_bytes()})
     row = wait_job(client.post("/api/packs/p/download").get_json()["job_id"])
     assert row["status"] == "failed"
+
+
+def test_license_text_travels_with_the_pack_but_is_not_an_item(client, pack_env):
+    pack_env("p", "stickers", {"a.png": png_bytes(), "LICENSE.txt": b"CC BY-SA 4.0"})
+    row = wait_job(client.post("/api/packs/p/download").get_json()["job_id"])
+    assert row["status"] == "done", row
+    pack = next(x for x in client.get("/api/packs").get_json()["packs"] if x["id"] == "p")
+    assert [i["name"] for i in pack["items"]] == ["a.png"]
+    assert client.post("/api/packs/p/items/LICENSE.txt/import").status_code in (400, 404)

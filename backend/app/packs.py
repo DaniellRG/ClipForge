@@ -33,6 +33,8 @@ KIND_EXTS = {
     "fonts": {".ttf", ".otf"},
     "gifs": {".gif", ".webp"},
 }
+# Licence/attribution texts travel inside every pack (CC BY-SA, OFL and Apache require it); they are never items.
+DOC_EXTS = {".txt"}
 MIME = {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".ttf": "font/ttf", ".otf": "font/otf"}
 MAX_ZIP_BYTES = 200 * 1024 * 1024
 MAX_ENTRIES = 500
@@ -53,8 +55,8 @@ BUNDLED_CATALOG = [
         "id": "openmoji-stickers",
         "kind": "stickers",
         "label": "Stickers OpenMoji",
-        "size_bytes": "pending",
-        "sha256": "pending",
+        "size_bytes": 3166937,
+        "sha256": "a171281ce3fb032f5a03c2af08e6b0b7e4d77689ebcf2e85773cb75ffba01e45",
         "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/openmoji-stickers.zip",
         "license": "CC BY-SA 4.0",
         "attribution": "OpenMoji",
@@ -70,8 +72,8 @@ BUNDLED_CATALOG = [
         "id": "google-fonts-display",
         "kind": "fonts",
         "label": "Tipografías para títulos",
-        "size_bytes": "pending",
-        "sha256": "pending",
+        "size_bytes": 663677,
+        "sha256": "616c3a8e68afebfba06a4763ae872ac26498be50e7cb85d50a7f41eafbfa8bf7",
         "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/google-fonts-display.zip",
         "license": "SIL OFL 1.1",
         "attribution": "Google Fonts",
@@ -90,17 +92,17 @@ BUNDLED_CATALOG = [
         "id": "shapes-arrows",
         "kind": "stickers",
         "label": "Formas y flechas",
-        "size_bytes": "pending",
-        "sha256": "pending",
+        "size_bytes": 1028883,
+        "sha256": "d551b975a360a08975e3ca61acad3296df4f7b7ca6bd0aed3ef73561edf97352",
         "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/shapes-arrows.zip",
-        "license": "CC0 1.0",
-        "attribution": "ClipForge",
+        "license": "CC BY-SA 4.0",
+        "attribution": "OpenMoji",
         "items_preview": [
             "Flechas",
-            "Círculos",
-            "Subrayados",
-            "Marcos",
-            "Destellos"
+            "Formas",
+            "Señales",
+            "Símbolos",
+            "Botones"
         ]
     }
 ]
@@ -149,7 +151,8 @@ def installed_files(pid):
     names = []
     for f in manifest["files"]:
         name = f.get("name") if isinstance(f, dict) else None
-        if isinstance(name, str) and _safe_name(name) and (_pack_dir(pid) / name).is_file():
+        if (isinstance(name, str) and _safe_name(name) and Path(name).suffix.lower() not in DOC_EXTS
+                and (_pack_dir(pid) / name).is_file()):
             names.append(name)
     return names
 
@@ -231,7 +234,7 @@ def _extract(zip_path, kind, dest):
                 raise PackError(f"El pack trae una ruta no permitida: {name[:60]!r}.")
             if stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 0x1:
                 raise PackError("El pack trae un archivo no permitido (enlace o cifrado).")
-            if Path(name).suffix.lower() not in exts:
+            if Path(name).suffix.lower() not in exts | DOC_EXTS:
                 raise PackError(f"El pack trae un tipo de archivo no permitido ({Path(name).suffix or 'sin extensión'}).")
             if name.lower() in seen:
                 raise PackError("El pack trae nombres repetidos.")

@@ -5,34 +5,55 @@
       "id": "openmoji-stickers",
       "kind": "stickers",
       "label": "Stickers OpenMoji",
-      "size_bytes": "pending",
-      "sha256": "pending",
+      "size_bytes": 3166937,
+      "sha256": "a171281ce3fb032f5a03c2af08e6b0b7e4d77689ebcf2e85773cb75ffba01e45",
       "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/openmoji-stickers.zip",
       "license": "CC BY-SA 4.0",
       "attribution": "OpenMoji",
-      "items_preview": ["Caras", "Gestos", "Corazones", "Fuego", "Estrellas"]
+      "items_preview": [
+        "Caras",
+        "Gestos",
+        "Corazones",
+        "Fuego",
+        "Estrellas"
+      ]
     },
     {
       "id": "google-fonts-display",
       "kind": "fonts",
       "label": "Tipografías para títulos",
-      "size_bytes": "pending",
-      "sha256": "pending",
+      "size_bytes": 663677,
+      "sha256": "616c3a8e68afebfba06a4763ae872ac26498be50e7cb85d50a7f41eafbfa8bf7",
       "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/google-fonts-display.zip",
       "license": "SIL OFL 1.1",
       "attribution": "Google Fonts",
-      "items_preview": ["Anton", "Bebas Neue", "Montserrat ExtraBold", "Poppins Black", "Bangers", "Permanent Marker", "Pacifico", "Luckiest Guy"]
+      "items_preview": [
+        "Anton",
+        "Bebas Neue",
+        "Montserrat ExtraBold",
+        "Poppins Black",
+        "Bangers",
+        "Permanent Marker",
+        "Pacifico",
+        "Luckiest Guy"
+      ]
     },
     {
       "id": "shapes-arrows",
       "kind": "stickers",
       "label": "Formas y flechas",
-      "size_bytes": "pending",
-      "sha256": "pending",
+      "size_bytes": 1028883,
+      "sha256": "d551b975a360a08975e3ca61acad3296df4f7b7ca6bd0aed3ef73561edf97352",
       "url": "https://github.com/DaniellRG/ClipForge/releases/download/packs-1/shapes-arrows.zip",
-      "license": "CC0 1.0",
-      "attribution": "ClipForge",
-      "items_preview": ["Flechas", "Círculos", "Subrayados", "Marcos", "Destellos"]
+      "license": "CC BY-SA 4.0",
+      "attribution": "OpenMoji",
+      "items_preview": [
+        "Flechas",
+        "Formas",
+        "Señales",
+        "Símbolos",
+        "Botones"
+      ]
     }
   ]
 }
