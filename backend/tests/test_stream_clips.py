@@ -215,8 +215,8 @@ def test_manual_clips_from_kick_are_named_after_the_platform(client, fake_ydl):
 
 
 def test_manual_clips_without_title_use_platform_fallback(client, fake_ydl, monkeypatch):
-    real = ingest.yt_extract_info
-    monkeypatch.setattr(ingest, "yt_extract_info", lambda url, platform="youtube", **kw: {**real(url, platform, **kw), "title": None})
+    real = ingest.yt_info
+    monkeypatch.setattr(ingest, "yt_info", lambda url, platform="youtube", **kw: {**real(url, platform, **kw), "title": None})
     r = client.post("/api/youtube/clips/manual", json={"url": KICK, "ranges": [{"start_ms": 0, "end_ms": 1500}]})
     row = wait_job(r.get_json()["job_id"], timeout=60)
     import json
@@ -239,7 +239,7 @@ def test_manual_youtube_keeps_cookie_option(client, fake_ydl):
     assert all(c["opts"].get("cookiesfrombrowser") == ("firefox",) for c in fake_ydl.calls)
 
 
-@pytest.mark.parametrize("url,expected", [(KICK, "ba/worst"), (TWITCH, "ba/worst"), (YOUTUBE, "ba[abr<=64]/wa/ba")])
+@pytest.mark.parametrize("url,expected", [(KICK, "ba/worst"), (TWITCH, "ba/worst"), (YOUTUBE, "ba")])
 def test_ai_audio_format_per_platform(fake_ydl, tmp_path, url, expected):
     platform = ingest.normalize_clip_url(url)[0]
     ingest.yt_download_audio_temp(ingest.normalize_clip_url(url)[1], tmp_path, lambda *a: None, platform=platform)

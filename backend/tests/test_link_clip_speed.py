@@ -1,5 +1,5 @@
 """Faster clips from links: keyframe cuts for AI sections, small audio for analysis, heatmap prior,
-one extraction per job and parallel manual sections. Nothing here touches the network (yt-dlp is faked)."""
+downloads through their own extraction (as in 1.0.7) and parallel manual sections. Nothing here touches the network (yt-dlp is faked)."""
 import json
 import shutil
 import threading
@@ -44,9 +44,19 @@ class FakeYDL:
         FakeYDL.calls.append({"kind": "extract", "url": url, "opts": self.opts, "download": download})
         info = {"title": "Video", "duration": 60, "webpage_url": url, "formats": [],
                 "heatmap": [{"start_time": 0.0, "end_time": 30.0, "value": 1.0}]}
-        if download:
+        if not download:
+            return info
+        with FakeYDL.lock:
+            FakeYDL.concurrent += 1
+            FakeYDL.peak = max(FakeYDL.peak, FakeYDL.concurrent)
+        try:
+            if FakeYDL.delay:
+                FakeYDL.delay.wait(.3)
             self._write(info)
-        return info
+            return info
+        finally:
+            with FakeYDL.lock:
+                FakeYDL.concurrent -= 1
 
     def process_ie_result(self, info, download=True):
         FakeYDL.calls.append({"kind": "process", "url": info["webpage_url"], "opts": self.opts, "download": download,
@@ -108,9 +118,11 @@ def test_guard_rejects_ai_sections_over_the_slack(fake, tmp_path, monkeypatch):
 
 
 # ---------------- A6: analysis audio ----------------
-def test_youtube_analysis_audio_prefers_small_streams(fake, tmp_path):
+def test_youtube_analysis_audio_keeps_the_proven_selector(fake, tmp_path):
+    # 1.0.8 tried "ba[abr<=64]/wa/ba" plus a reused info dict and real AI jobs failed at once with HTTP 400.
     ingest.yt_download_audio_temp(YOUTUBE, tmp_path, lambda *a: None)
-    assert fake.calls[-1]["opts"]["format"] == "ba[abr<=64]/wa/ba"
+    assert fake.calls[-1]["opts"]["format"] == "ba"
+    assert fake.calls[-1]["kind"] == "extract" and fake.calls[-1]["download"] is True
 
 
 def test_kick_analysis_audio_is_unchanged(fake, tmp_path):
@@ -153,9 +165,10 @@ def test_heatmap_bonus_is_bounded_and_ignores_cold_or_bad_data():
     assert ai.clean_heatmap("nope") == []
 
 
-# ---------------- A5: one extraction per job ----------------
-def test_ai_job_reuses_info_for_audio_and_refreshes_it_before_sections(fake, monkeypatch, tmp_path):
-    """Signed media URLs expire: the sections, downloaded after a transcription that can take hours, get fresh ones."""
+# ---------------- downloads extract for themselves ----------------
+def test_ai_job_downloads_through_fresh_extractions_and_keeps_the_heatmap(fake, monkeypatch, tmp_path):
+    """Audio and sections are each downloaded by their own extract_info(download=True), as in 1.0.7: the sections,
+    fetched after a transcription that can take hours, never use stale signed URLs. The heatmap comes from the audio."""
     monkeypatch.setattr(main, "TEMP", tmp_path)
     monkeypatch.setattr(ingest, "register_temporary_asset", lambda name, src, url: (1, {}))
     monkeypatch.setattr(ingest, "delete_temporary_asset", lambda aid: None)
@@ -169,22 +182,21 @@ def test_ai_job_reuses_info_for_audio_and_refreshes_it_before_sections(fake, mon
     monkeypatch.setattr(main, "q", lambda *a, **k: [{"start_ms": 0, "end_ms": 1500, "title": "t", "total": 80, "text": "x",
                                                      "parts_json": "{}", "reasons_json": "[]"}])
     main._youtube_ai_job(YOUTUBE, 1, 30, None, None, lambda *a, **k: None, browser="firefox", platform="youtube")
-    extractions = [i for i, c in enumerate(fake.calls) if c["kind"] == "extract"]
-    assert all(fake.calls[i]["download"] is False for i in extractions)
-    assert [c["kind"] for c in fake.calls] == ["extract", "process", "extract", "process"]   # was 3 extractions before
-    assert extractions[1] >= calls_before_transcribe[0]          # the second one happens after the transcription
+    assert [(c["kind"], c["download"]) for c in fake.calls] == [("extract", True), ("extract", True)]
+    assert calls_before_transcribe == [1]                       # sections are extracted after the transcription
     assert all(c["opts"]["cookiesfrombrowser"] == ("firefox",) for c in fake.calls)
     assert seen["heatmap"] == [{"start_time": 0.0, "end_time": 30.0, "value": 1.0}]
 
 
-def test_manual_job_extracts_once_for_many_sections(client, fake):
+def test_manual_job_sections_extract_for_themselves(client, fake):
     ranges = [{"start_ms": 0, "end_ms": 1500}, {"start_ms": 2000, "end_ms": 3500}, {"start_ms": 4000, "end_ms": 5500}]
     r = client.post("/api/youtube/clips/manual", json={"url": YOUTUBE, "ranges": ranges})
     row = wait_job(r.get_json()["job_id"], timeout=90)
     assert row["status"] == "done", row
     assert len(json.loads(row["result"])["clips"]) == 3
-    assert [c["kind"] for c in fake.calls].count("extract") == 1
-    assert all(c["opts"]["force_keyframes_at_cuts"] for c in fake.calls if c["kind"] == "process")
+    assert "process" not in [c["kind"] for c in fake.calls]
+    downloads = [c for c in fake.calls if c["download"]]
+    assert len(downloads) == 3 and all(c["opts"]["force_keyframes_at_cuts"] for c in downloads)
 
 
 # ---------------- parallel manual sections ----------------
@@ -192,42 +204,40 @@ def test_manual_sections_run_in_a_small_pool_and_keep_order(fake, tmp_path):
     fake.delay = threading.Event()
     ranges = [{"start_ms": i * 2000, "end_ms": i * 2000 + 1500, "title": f"c{i}"} for i in range(5)]
     progress = []
-    out = ingest.yt_download_ranges(YOUTUBE, ranges, tmp_path, lambda p, m=None: progress.append(p),
-                                    info={"webpage_url": YOUTUBE, "formats": []})
+    out = ingest.yt_download_ranges(YOUTUBE, ranges, tmp_path, lambda p, m=None: progress.append(p))
     assert [o["title"] for o in out] == [f"c{i}" for i in range(5)]
     assert 2 <= fake.peak <= ingest.RANGE_DOWNLOAD_WORKERS
     assert len({o["path"] for o in out}) == 5
 
 
 def test_manual_failure_raises_the_first_error_in_order(fake, tmp_path, monkeypatch):
-    real = FakeYDL.process_ie_result
+    real = FakeYDL.extract_info
 
-    def flaky(self, info, download=True):
-        if "range_002" in self.opts["outtmpl"]:
+    def flaky(self, url, download=True, **kw):
+        if download and "range_002" in self.opts["outtmpl"]:
             raise RuntimeError("boom 2")
-        return real(self, info, download)
-    monkeypatch.setattr(FakeYDL, "process_ie_result", flaky)
+        return real(self, url, download, **kw)
+    monkeypatch.setattr(FakeYDL, "extract_info", flaky)
     ranges = [{"start_ms": i * 2000, "end_ms": i * 2000 + 1500} for i in range(3)]
     with pytest.raises(RuntimeError, match="boom 2"):
-        ingest.yt_download_ranges(YOUTUBE, ranges, tmp_path, lambda *a: None, info={"webpage_url": YOUTUBE})
+        ingest.yt_download_ranges(YOUTUBE, ranges, tmp_path, lambda *a: None)
 
 
 def test_manual_ranges_cancel_reaches_the_worker_threads(fake, monkeypatch, tmp_path):
     """Cancelling the job stops sections running on the pool threads (cancellation is per thread)."""
     from app import jobs
-    started, real = threading.Event(), FakeYDL.process_ie_result
+    started, real = threading.Event(), FakeYDL.extract_info
 
-    def cancel_inside(self, info, download=True):
+    def cancel_inside(self, url, download=True, **kw):
         started.set()
         for _ in range(200):                      # what yt-dlp's FFmpeg run does: it polls the job's cancel event
             jobs.check_cancelled()
             threading.Event().wait(.02)
-        return real(self, info, download)
-    monkeypatch.setattr(FakeYDL, "process_ie_result", cancel_inside)
+        return real(self, url, download, **kw)
+    monkeypatch.setattr(FakeYDL, "extract_info", cancel_inside)
     out_dir = tmp_path / "ranges"
     ranges = [{"start_ms": i * 1000, "end_ms": i * 1000 + 900} for i in range(3)]
-    info = ingest.yt_extract_info(YOUTUBE, "youtube")
-    jid = jobs.start_job("test-ranges", lambda upd: len(ingest.yt_download_ranges(YOUTUBE, ranges, out_dir, upd, info=info)))
+    jid = jobs.start_job("test-ranges", lambda upd: len(ingest.yt_download_ranges(YOUTUBE, ranges, out_dir, upd)))
     assert started.wait(5)
     jobs.cancel_job(jid)
     job = wait_job(jid, 10)

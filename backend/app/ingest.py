@@ -1,4 +1,3 @@
-import copy
 import json, re, secrets, shutil, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urljoin
@@ -245,26 +244,6 @@ def yt_info(url, platform="youtube", browser=None):
     return _info_summary(i)
 
 
-def yt_extract_info(url, platform="youtube", browser=None):
-    """Full yt-dlp info dict (formats, heatmap, ...) without downloading, honouring the platform/browser options.
-    Pass it as `info=` to the download helpers so they skip another extraction (they use process_ie_result)."""
-    import yt_dlp
-    try:
-        with yt_dlp.YoutubeDL(_info_opts(platform, browser)) as y:
-            return y.extract_info(url, download=False)
-    except ImportError:
-        raise
-    except Exception as e:
-        raise RuntimeError(_youtube_clip_error(e, platform)) from e
-
-
-def _run_download(y, url, info):
-    """Download through an open YoutubeDL: reuse an already extracted info dict when given, else extract."""
-    if info is None:
-        return y.extract_info(url, download=True)
-    return y.process_ie_result(copy.deepcopy(info), download=True)  # own copy: parallel sections share the caller's dict
-
-
 def yt_clip_info(url, platform, browser=None):
     """Info for a clip source plus, for Twitch/Kick, the lowest-quality HLS playlist URL used for the preview.
     The browser session is read for YouTube only, the same way the clip downloads do."""
@@ -356,10 +335,7 @@ def _downloaded_file(info, ydl, work_dir, stem):
     return max(files, key=lambda p: p.stat().st_size) if files else None
 
 
-ANALYSIS_AUDIO_FORMAT = "ba[abr<=64]/wa/ba"
-
-
-def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None, platform="youtube", info=None):
+def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=55, browser=None, platform="youtube"):
     """Download only the audio stream into a caller-owned temporary workspace."""
     import yt_dlp
     work_dir = Path(work_dir)
@@ -374,14 +350,14 @@ def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=5
         elif d.get("status") == "finished":
             upd(progress_start + progress_span, "Preparando el audio para analizar…")
 
-    # Whisper resamples to 16 kHz mono, so the smallest adequate audio is enough: a stream up to 64 kbps, else the
-    # smallest audio-only one, else the best. Kick has no audio-only rendition: fall back to the lowest-quality stream.
-    opts = _yt_opts(youtube=platform == "youtube", format=ANALYSIS_AUDIO_FORMAT if platform == "youtube" else "ba/worst",
+    # Kick has no audio-only rendition: fall back to the lowest-quality stream. YouTube keeps "ba": the smaller
+    # "ba[abr<=64]/wa" selector of 1.0.8 made real AI jobs fail at once with HTTP 400.
+    opts = _yt_opts(youtube=platform == "youtube", format="ba" if platform == "youtube" else "ba/worst",
                     outtmpl=str(work_dir / "audio.%(ext)s"), progress_hooks=[hook],
                     **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
     try:
         with yt_dlp.YoutubeDL(opts) as y:
-            result = _run_download(y, url, info)
+            result = y.extract_info(url, download=True)
             source = _downloaded_file(result, y, work_dir, "audio")
         if source is None or source.stat().st_size == 0:
             raise RuntimeError("yt-dlp no dejó un archivo de audio utilizable.")
@@ -398,9 +374,9 @@ EXACT_CUT_SLACK_MS = 3000
 
 
 def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_span=100, browser=None, batch_extract=False,
-                       platform="youtube", info=None):
-    """Download only requested YouTube video sections into a caller-owned workspace.
-    info: optional full yt-dlp info (yt_extract_info) reused instead of extracting again for every section."""
+                       platform="youtube"):
+    """Download only requested YouTube video sections into a caller-owned workspace. Every download runs its own
+    extraction right before it starts, so signed media URLs are always fresh."""
     import yt_dlp
     from yt_dlp.utils import download_range_func
     if not ffbin("ffmpeg"):
@@ -408,7 +384,7 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     if batch_extract:
-        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform, info)
+        return _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform)
     total = len(ranges)
     fractions, lock, cancel_event = [0.0] * total, threading.Lock(), current_event()
 
@@ -439,7 +415,7 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
                         **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
         try:
             with yt_dlp.YoutubeDL(opts) as y:
-                result = _run_download(y, url, info)
+                result = y.extract_info(url, download=True)
                 clip_path = _downloaded_file(result, y, section_dir, "clip")
             if not clip_path:
                 raise RuntimeError("yt-dlp no dejó el archivo del tramo seleccionado.")
@@ -477,7 +453,7 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     return outputs
 
 
-def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube", info=None):
+def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
     """Extract video metadata once for the whole AI batch and keep completed ranges on later failure."""
     import yt_dlp
     work_dir = Path(work_dir) / "ranges"
@@ -506,7 +482,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
     download_error = None
     try:
         with yt_dlp.YoutubeDL(opts) as y:
-            _run_download(y, url, info)
+            y.extract_info(url, download=True)
     except Exception as error:
         check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
         download_error = _youtube_clip_error(error, platform)
