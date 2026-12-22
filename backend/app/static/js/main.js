@@ -7,7 +7,8 @@ import { renderInspector } from './inspector.js';
 import './meter.js';
 import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openStyles, openSettings, openHelp, openPalette } from './dialogs.js';
-import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand, CLIP_SHORTCUTS } from './actions.js';
+import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand } from './actions.js';
+import { findShortcut, keyLabel } from './shortcuts.js';
 
 async function init() {
   hydrate(document);
@@ -40,14 +41,68 @@ on('import-files', pickFiles);
 on('open-downloads', openDownloads);
 on('duplicate', () => S.sel && duplicateClip(S.sel));
 
+const saveWithToast = () => saveNow().then(ok => ok ? toast('Guardado', 'ok') : S.conflict && toast('No guardé: este proyecto cambió en otra ventana. Recargalo desde Proyectos.', 'err', 6000));
+
+// Preview in fullscreen (button, Shift+F). The stage refits through its ResizeObserver.
+function toggleFullscreen() {
+  const panel = $('#preview');
+  if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
+  if (!panel.requestFullscreen) return toast('Este visor no permite pantalla completa.');
+  panel.requestFullscreen().catch(() => toast('No se pudo pasar a pantalla completa.'));
+}
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement, btn = $('#tp-full');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Salir de pantalla completa (Shift+F o Esc)' : 'Pantalla completa (Shift+F)';
+  btn.setAttribute('aria-label', on ? 'Salir de pantalla completa' : 'Pantalla completa');
+  btn.replaceChildren(icon(on ? 'fullscreen-exit' : 'fullscreen'));
+  fit();
+});
+
+// Start or end of any clip: the points the up/down arrows jump between.
+function editPoints() {
+  const pts = new Set([0, duration()]);
+  for (const c of (S.p && S.p.clips) || []) { pts.add(+c.start.toFixed(4)); pts.add(+(c.start + c.dur).toFixed(4)); }
+  return [...pts].sort((a, b) => a - b);
+}
+function jumpEdit(dir) {
+  const pts = editPoints(), eps = .5 / fps();
+  const t = dir < 0 ? [...pts].reverse().find(x => x < S.t - eps) : pts.find(x => x > S.t + eps);
+  if (t !== undefined) seek(t);
+}
+const clickEl = sel => () => { const el = $(sel); if (el) el.click(); };
+const clip = name => () => runClipCommand(name, selClip());
+
+// What each shortcut of shortcuts.js does. Returning false leaves the key to the browser.
+const HANDLERS = {
+  save: saveWithToast, palette: () => openPalette(commands()), export: openExport, import: pickFiles, projects: openProjects,
+  downloads: openDownloads, jobs: openJobs, settings: openSettings, help: openHelp,
+  play: toggle, frameBack: () => seek(S.t - 1 / fps()), frameFwd: () => seek(S.t + 1 / fps()), secBack: () => seek(S.t - 1), secFwd: () => seek(S.t + 1),
+  jumpBack: () => seek(S.t - 5), jumpFwd: () => seek(S.t + 5), prevEdit: () => jumpEdit(-1), nextEdit: () => jumpEdit(1),
+  start: () => seek(0), end: () => seek(duration()), fullscreen: toggleFullscreen, guides: clickEl('#tp-guides'),
+  undo, redo, selectAll, deselect: () => select(null), split: splitAtPlayhead, delete: () => deleteSel(false), rippleDelete: () => deleteSel(true),
+  captions: () => autoCaptions(),
+  'clip:copy': () => { const c = selClip(); if (!c) return false; runClipCommand('copy', c); },   // nothing selected: the browser copies text
+  'clip:paste': clip('paste'), 'clip:duplicate': () => { if (S.sel) duplicateClip(S.sel); else toast('Seleccioná un clip primero.'); },
+  'clip:trimLeft': clip('trimLeft'), 'clip:trimRight': clip('trimRight'), 'clip:join': clip('join'), 'clip:freeze': clip('freeze'),
+  'clip:mute': clip('mute'), 'clip:detach': clip('detach'), 'clip:reverse': clip('reverse'), 'clip:lock': clip('lock'),
+  'clip:fit': () => { const c = selClip(); runClipCommand(c && c.fit === 'fit' ? 'fill' : 'fit', c); },
+  zoomIn: () => setZoom(S.pps * 1.3), zoomOut: () => setZoom(S.pps / 1.3), zoomFit: () => fitZoom(),
+  snap: clickEl('#tb-snap'), ripple: clickEl('#tb-ripple'),
+};
+for (const tab of ['media', 'text', 'subs', 'ai', 'shapes', 'stickers', 'scenes', 'fx', 'vfx', 'tpl']) HANDLERS['tab:' + tab] = () => setTab(tab);
+
 function commands() {
+  const k = id => keyLabel(id);
   return [
-    { label: 'Exportar video', key: '', run: openExport }, { label: 'Guardar proyecto', key: 'Ctrl S', run: () => saveNow().then(() => toast('Guardado', 'ok')) },
-    { label: 'Dividir en el cursor', key: 'S', run: splitAtPlayhead }, { label: 'Subtítulos automáticos', run: autoCaptions },
+    { label: 'Exportar video', key: k('export'), run: openExport }, { label: 'Guardar proyecto', key: k('save'), run: () => saveNow().then(() => toast('Guardado', 'ok')) },
+    { label: 'Dividir en el cursor', key: k('split'), run: splitAtPlayhead }, { label: 'Subtítulos automáticos', key: k('captions'), run: autoCaptions },
     { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Quitar tomas repetidas del clip seleccionado', run: () => removeRetakes() }, { label: 'Auto-ritmo: cortes y zoom cada pocos segundos', run: () => autoPace() }, { label: 'Voz en off (texto a voz)', run: () => openVoiceOver() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
-    { label: 'Buscar mejores clips con IA', run: () => setTab('ai') }, { label: 'Importar medios', run: pickFiles },
-    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', run: openProjects }, { label: 'Mi estilo (guardar y aplicar)', run: openStyles }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', run: openDownloads }, { label: 'Trabajos en segundo plano', run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
-    { label: 'Ajustes', run: openSettings }, { label: 'Ayuda y atajos', run: openHelp }, { label: 'Ir al texto', run: () => setTab('text') }, { label: 'Ir a plantillas', run: () => setTab('tpl') },
+    { label: 'Buscar mejores clips con IA', key: k('tab:ai'), run: () => setTab('ai') }, { label: 'Importar medios', key: k('import'), run: pickFiles },
+    { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', key: k('projects'), run: openProjects }, { label: 'Mi estilo (guardar y aplicar)', run: openStyles }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', key: k('downloads'), run: openDownloads }, { label: 'Trabajos en segundo plano', key: k('jobs'), run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
+    { label: 'Vista previa en pantalla completa', key: k('fullscreen'), run: toggleFullscreen }, { label: 'Ver toda la línea de tiempo', key: k('zoomFit'), run: () => fitZoom() },
+    { label: 'Ajustes', key: k('settings'), run: openSettings }, { label: 'Ayuda y atajos', key: k('help'), run: openHelp }, { label: 'Ir al texto', key: k('tab:text'), run: () => setTab('text') }, { label: 'Ir a plantillas', key: k('tab:tpl'), run: () => setTab('tpl') },
   ];
 }
 
@@ -77,32 +132,17 @@ function bind() {
   // Restored from the back/forward cache: the keepalive save may have changed the revision.
   window.addEventListener('pageshow', e => { if (e.persisted && S.pid) openProject(S.pid).catch(err => toast(err.message, 'err')); });
 
+  $('#tp-full').onclick = toggleFullscreen;
   document.addEventListener('keydown', e => {
     const tag = (e.target.tagName || '').toLowerCase(), typing = ['input', 'textarea', 'select'].includes(tag) && e.target.type !== 'range';
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow().then(ok => ok ? toast('Guardado', 'ok') : S.conflict && toast('No guardé: este proyecto cambió en otra ventana. Recargalo desde Proyectos.', 'err', 6000)); return; }
-    if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(commands()); return; }
-    if (typing || document.querySelector('#modal-root .mask')) return;
+    const modal = !!document.querySelector('#modal-root .mask');
+    const sc = findShortcut(e, { typing: typing || modal });       // only save and the palette work over fields and dialogs
+    if (!sc) return;
     // Space/Enter on a focused control activate it; they must not also toggle playback.
     if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button,a,summary,[role=button],[role=switch]')) return;
-    if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-    else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-    else if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); }
-    else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); S.sel && duplicateClip(S.sel); }
-    else if (ctrl && !e.shiftKey && !e.altKey && CLIP_SHORTCUTS[e.key.toLowerCase()] && ['c', 'v', 'b'].includes(e.key.toLowerCase())) {
-      const name = CLIP_SHORTCUTS[e.key.toLowerCase()], c = selClip();
-      if (name === 'copy' && !c) return;             // nothing to copy: leave Ctrl+C to the browser
-      e.preventDefault(); runClipCommand(name, c);
-    }
-    else if (!ctrl && !e.altKey && ['q', 'w', 'f', 'm'].includes(e.key.toLowerCase())) { e.preventDefault(); runClipCommand(CLIP_SHORTCUTS[e.key.toLowerCase()], selClip()); }
-    else if (e.key === ' ') { e.preventDefault(); toggle(); }
-    else if (e.key.toLowerCase() === 's' && !ctrl) splitAtPlayhead();
-    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(e.shiftKey); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); seek(S.t - (e.shiftKey ? 1 : 1 / fps())); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); seek(S.t + (e.shiftKey ? 1 : 1 / fps())); }
-    else if (e.key === 'Home') seek(0); else if (e.key === 'End') seek(duration());
-    else if (e.key === '+' || e.key === '=') setZoom(S.pps * 1.3); else if (e.key === '-') setZoom(S.pps / 1.3);
-    else if (e.key === 'Escape') select(null);
+    const fn = HANDLERS[sc.id];
+    if (!fn || fn() === false) return;
+    e.preventDefault();
   });
 }
 init().catch(e => { console.error(e); toast('Error al iniciar: ' + e.message, 'err', 15000); });

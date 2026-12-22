@@ -37,13 +37,16 @@
       <div id="transport">
         <span id="tc" class="tc">00:00:00 / 00:00:00</span>
         <div class="tbtns">
-          <button id="tp-start" title="Inicio"><i data-i="skipback"></i></button>
+          <button id="tp-start" title="Inicio (Inicio)"><i data-i="skipback"></i></button>
           <button id="tp-back" title="Atrás 1 fotograma (←)"><i data-i="stepback"></i></button>
           <button id="tp-play" class="playbtn" title="Reproducir (Espacio)"><i data-i="play"></i></button>
           <button id="tp-fwd" title="Adelante 1 fotograma (→)"><i data-i="stepfwd"></i></button>
-          <button id="tp-end" title="Final"><i data-i="skipfwd"></i></button>
+          <button id="tp-end" title="Final (Fin)"><i data-i="skipfwd"></i></button>
         </div>
-        <button id="tp-guides" class="ghost sm" title="Guías de zona segura"><i data-i="grid"></i></button>
+        <div class="tp-right">
+          <button id="tp-guides" class="ghost sm" title="Guías de zona segura (G)" aria-label="Guías de zona segura"><i data-i="grid"></i></button>
+          <button id="tp-full" class="ghost sm" title="Pantalla completa (Shift+F)" aria-label="Pantalla completa" aria-pressed="false"><i data-i="fullscreen"></i></button>
+        </div>
       </div>
     </section>
     <section id="inspector" class="panel"></section>

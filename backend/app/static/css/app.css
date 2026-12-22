@@ -132,7 +132,11 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 /* three columns so the buttons sit in the true centre whatever the timecode and side button widths are */
 #transport{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px 10px;padding:8px 14px 12px}
 #transport .tc{display:block;max-width:100%;justify-self:start;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#transport #tp-guides{justify-self:end}
+#transport .tp-right{justify-self:end;display:flex;gap:4px}
+/* Fullscreen preview: the panel fills the screen; #stage refits through its ResizeObserver. */
+#preview:fullscreen{width:100vw;height:100vh;border-radius:0;border:0;background:#000;display:flex;flex-direction:column}
+#preview:fullscreen #stage-wrap{flex:1;padding:0}
+#preview:fullscreen #sel-box{display:none}
 .tc{color:var(--accent);font:12px ui-monospace,Consolas,monospace;min-width:170px}
 .tbtns{display:flex;align-items:center;gap:6px}
 .tbtns button{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#cfcfcf}
@@ -372,3 +376,9 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .btn.ai-tool span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .btn.ai-tool svg{flex:none}
 .btn.ai-tool[disabled]{pointer-events:auto;cursor:not-allowed}
+
+/* Help dialog: shortcuts grouped in columns */
+.help-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;max-height:62vh;overflow:auto;margin-top:8px}
+.help-group h4{margin:6px 0 4px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.help-row{padding:4px 8px;gap:10px}
+.help-keys{display:flex;gap:4px;flex-wrap:wrap;min-width:120px}

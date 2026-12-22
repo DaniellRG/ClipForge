@@ -145,6 +145,29 @@ def main():
                  page.locator("#notif-panel .notif-item").count() == 0 and page.evaluate("JSON.parse(localStorage.getItem('cfs.notifs')||'[]').length") == 0)
             page.keyboard.press("Escape")
 
+            # --- shortcuts registry: panels, Help listing, fullscreen preview ---
+            page.locator("body").click(position={"x": 5, "y": 300})
+            page.keyboard.press("Alt+2")
+            step("Alt+2 opens the Texto panel", page.evaluate("import('/js/store.js').then(m => m.S.tab)") == "text")
+            page.keyboard.press("Alt+1")
+            page.keyboard.press("F1")
+            helpdlg = page.locator("#modal-root .help-grid")
+            step("F1 opens Help with every shortcut group",
+                 helpdlg.is_visible() and page.locator("#modal-root .help-group").count() == 6
+                 and "Vista previa en pantalla completa" in helpdlg.inner_text())
+            page.keyboard.press("Escape")
+            full = page.locator("#tp-full")
+            step("preview has a labelled fullscreen button", full.count() == 1 and full.get_attribute("aria-label") == "Pantalla completa")
+            page.keyboard.press("Shift+F")
+            page.wait_for_timeout(300)
+            step("Shift+F puts the preview in fullscreen",
+                 page.evaluate("document.fullscreenElement && document.fullscreenElement.id") == "preview"
+                 and full.get_attribute("aria-pressed") == "true")
+            shot(page, "01c-fullscreen")
+            full.click()
+            page.wait_for_timeout(300)
+            step("the button leaves fullscreen", page.evaluate("!document.fullscreenElement") and full.get_attribute("aria-pressed") == "false")
+
             # --- import through the real file input ---
             page.set_input_files("#file-input", str(media))
             asset = wait_for(lambda: next(iter(api("/api/assets")[1]), None), 60)

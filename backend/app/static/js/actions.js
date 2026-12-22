@@ -649,8 +649,7 @@ export const CLIP_COMMANDS = {
 };
 export function toggleTrackFlag(trackId, flag) { change(p => { const t = p.tracks.find(x => x.id === trackId); if (t) t[flag] = !t[flag]; }); }
 
-// Keyboard shortcuts of the menu items; each acts on the selected clip and says why when it cannot.
-export const CLIP_SHORTCUTS = { c: 'copy', v: 'paste', b: 'split', q: 'trimLeft', w: 'trimRight', f: 'freeze', m: 'mute' };
+// Runs a menu item on a clip and says why when it cannot (shortcuts.js maps keys to these names).
 export function runClipCommand(name, clip) {
   const cmd = CLIP_COMMANDS[name];
   if (!clip && name !== 'paste') return toast('Seleccioná un clip primero.');

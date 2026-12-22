@@ -1,3 +1,4 @@
+import { helpRows } from './shortcuts.js';
 import { S, change, saveSettings, openProject, newProject, projectAssets, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
 import { JOB_LABEL, observeJobs, soundEnabled, setSoundEnabled, playChime } from './notifications.js';
@@ -289,10 +290,13 @@ export function openSettings() {
 
 // ---------- ayuda ----------
 export function openHelp() {
-  const keys = [['Espacio', 'Reproducir / pausar'], ['S', 'Dividir el clip en el cursor'], ['Supr', 'Eliminar clip seleccionado'], ['Shift + Supr', 'Eliminar y cerrar el hueco'], ['Ctrl + Z / Ctrl + Y', 'Deshacer / rehacer'],
-    ['Ctrl + D', 'Duplicar clip'], ['← / →', 'Un fotograma (Shift = 1 segundo)'], ['Inicio / Fin', 'Ir al principio / final'], ['+ / −', 'Zoom de la línea de tiempo'], ['Ctrl + K', 'Buscar comandos'], ['Ctrl + S', 'Guardar'], ['Ctrl + rueda', 'Zoom con el mouse']];
-  modal({ title: 'Atajos y ayuda', body: h('div', {},
-    h('div', { class: 'list' }, keys.map(([k, d]) => h('div', { class: 'it', style: { padding: '6px 10px' } }, h('kbd', { style: { minWidth: '130px' } }, k), h('span', { class: 't' }, d)))),
+  const groups = helpRows().map(({ group, items }) => h('section', { class: 'help-group' },
+    h('h4', {}, group),
+    h('div', { class: 'list' }, items.map(({ keys, label }) => h('div', { class: 'it help-row' },
+      h('span', { class: 'help-keys' }, keys.map(k => h('kbd', {}, k))), h('span', { class: 't' }, label))))));
+  modal({ title: 'Atajos y ayuda', wide: true, body: h('div', {},
+    h('p', { class: 'hint' }, 'También podés ver el atajo de cada comando en la búsqueda (Ctrl+K). Ctrl + rueda del mouse hace zoom en la línea de tiempo.'),
+    h('div', { class: 'help-grid' }, groups),
     h('p', { class: 'hint mt' }, 'YouTube: “YouTube” descarga el video completo a Medios. “Clips desde enlace” muestra una vista previa, permite marcar tramos o pedir sugerencias con IA, y descarga solo los clips seleccionados. La IA analiza audio temporalmente. Agregalos a la línea de tiempo para editarlos, reencuadrarlos, subtitularlos o exportarlos.')), actions: [{ label: 'Cerrar', primary: true }] });
 }
 
