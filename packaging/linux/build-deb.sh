@@ -29,7 +29,7 @@ cd "$ROOT"
   --paths "$ROOT/backend" --add-data "$ROOT/backend/app/static:app/static" \
   --add-data "$ROOT/backend/app/models:app/models" --add-data "$ROOT/packaging/assets/clipforge.png:packaging/assets" \
   --add-data "$ROOT/THIRD-PARTY-NOTICES.md:." --hidden-import app.desktop --hidden-import app.main \
-  --hidden-import app.updates --hidden-import app.version --hidden-import app.av_stub \
+  --hidden-import app.updates --hidden-import app.version --hidden-import app.av_stub --hidden-import app.argos_compat --hidden-import app.packs --hidden-import app.giphy \
   --hidden-import webview --hidden-import webview.platforms.gtk --collect-all flask --collect-all waitress \
   --collect-all numpy --collect-all cv2 --collect-all faster_whisper --collect-all ctranslate2 \
   --collect-all yt_dlp --collect-all argostranslate backend/desktop_entry.py

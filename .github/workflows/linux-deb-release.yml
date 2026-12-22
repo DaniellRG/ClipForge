@@ -41,9 +41,13 @@ jobs:
         run: |
           set -euo pipefail
           package="$(find dist -maxdepth 1 -name 'ClipForgeStudio_*_amd64.deb' -print -quit)"
+          version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' backend/app/version.py)"
+          name="$(basename "$package")"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$name"
           gh release create "$GITHUB_REF_NAME" "$package" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --prerelease \
-            --title "ClipForge Studio Linux 1.0.2 (build 2)" \
-            --notes "Linux desktop package for Ubuntu/Debian amd64. Download and install with: curl -fL -o /tmp/ClipForgeStudio_1.0.2_amd64.deb https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.2-build2/ClipForgeStudio_1.0.2_amd64.deb && sudo apt install /tmp/ClipForgeStudio_1.0.2_amd64.deb"
+            --latest=false \
+            --title "ClipForge Studio Linux $version" \
+            --notes "Paquete de escritorio para Ubuntu/Debian amd64. Descargalo e instalalo con: curl -fL -o /tmp/$name $url && sudo apt install /tmp/$name"
