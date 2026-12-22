@@ -44,7 +44,8 @@ jobs:
           version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' backend/app/version.py)"
           name="$(basename "$package")"
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$name"
-          gh release create "$GITHUB_REF_NAME" "$package" \
+          (cd "$(dirname "$package")" && sha256sum "$name" > "$name.sha256")
+          gh release create "$GITHUB_REF_NAME" "$package" "$package.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --prerelease \

@@ -28,6 +28,8 @@ sudo apt install /tmp/ClipForgeStudio_1.0.6_amd64.deb
 
 Después, abre **ClipForge Studio** desde el menú de aplicaciones o ejecuta `clipforge-studio`. El paquete instala FFmpeg y las bibliotecas de GTK/WebKit que necesita. Para desinstalarlo: `sudo apt remove clipforge-studio`.
 
+Desde la 1.0.7, la app avisa sola cuando hay una versión nueva para Linux: tocás **Actualizar**, se descarga y verifica el paquete, y al elegir **Ahora** el sistema te pide tu contraseña para instalarlo y la app se vuelve a abrir.
+
 Si el paquete aún no está disponible en Releases, puedes ejecutar la versión desde el código fuente con `bash run-linux.sh`; consulta los pasos y dependencias en `packaging/linux/`.
 
 ## Qué puedes hacer

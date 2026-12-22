@@ -243,7 +243,8 @@ function showRestart(info) {
     body: [
       el('p', {}, `La versión ${info.version} ya se descargó. ClipForge Studio debe reiniciarse para aplicar los cambios.`),
       el('p', { class: 'hint' }, 'Si elegís "Después", la actualización se instala al cerrar la aplicación.'),
-    ],
+      info.platform === 'linux' ? el('p', { class: 'hint' }, 'En Linux el sistema te va a pedir tu contraseña para instalarla.') : null,
+    ].filter(Boolean),
     esc: () => applyUpdate(info, 'later'),
     buttons: [
       { label: 'Después', act: 'later', onClick: () => applyUpdate(info, 'later') },

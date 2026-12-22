@@ -1,7 +1,8 @@
 """In-app updates from GitHub Releases.
 
-The editor asks for the latest release, downloads the setup .exe as a cancellable job, verifies the
-SHA-256 published with the release and runs the installer when the user agrees. The client never picks
+The editor asks for the latest release, downloads the setup .exe (Windows) or the .deb of the newest
+linux-v* prerelease (Linux) as a cancellable job, verifies the SHA-256 published with the release and
+runs the installer when the user agrees. The client never picks
 a URL: downloads only come from the release the server itself fetched, over https from GitHub hosts.
 """
 import hashlib
@@ -26,6 +27,9 @@ from .version import __version__
 bp = Blueprint("updates", __name__)
 
 FEED_URL = "https://api.github.com/repos/DaniellRG/ClipForge/releases/latest"
+# Linux packages ship as linux-v* prereleases that never become "latest", so Linux reads the release list.
+LINUX_FEED_URL = "https://api.github.com/repos/DaniellRG/ClipForge/releases?per_page=30"
+LINUX_TAG_PREFIX = "linux-v"
 # Release assets are served from github.com and redirected to GitHub's asset CDNs.
 ALLOWED_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 FEED_HOSTS = ALLOWED_HOSTS | {"api.github.com"}
@@ -36,15 +40,25 @@ TIMEOUT = 8
 MAX_FEED_BYTES = 2 * 1024 * 1024
 MAX_NOTES_CHARS = 20000
 INSTALLER_ARGS = ["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", "/RELAUNCH=1"]
+# Linux: pkexec shows the desktop password prompt for apt; without it the package opens in the software
+# installer. "$1" is the verified .deb, passed as an argument (never interpolated into the script).
+LINUX_INSTALL = 'if command -v pkexec >/dev/null 2>&1; then pkexec apt-get install -y "$1"; else xdg-open "$1"; exit 0; fi'
+LINUX_RELAUNCH = "; setsid clipforge-studio >/dev/null 2>&1 &"
 
 _lock = threading.RLock()
 _DOWNLOAD_LOCK = threading.Lock()   # one update download at a time, without holding the render/export job lock
-_state = {"key": None, "checked": 0.0, "release": None, "ready": None, "ready_sha": None, "pending": None, "job": None}
+_state = {"key": None, "checked": 0.0, "release": None, "ready": None, "ready_sha": None, "pending": None,
+          "relaunch": False, "job": None}
 
 
 def reset_state():
     with _lock:
-        _state.update(key=None, checked=0.0, release=None, ready=None, ready_sha=None, pending=None, job=None)
+        _state.update(key=None, checked=0.0, release=None, ready=None, ready_sha=None, pending=None,
+                      relaunch=False, job=None)
+
+
+def _is_linux():
+    return sys.platform.startswith("linux")
 
 
 # ---------- versions ----------
@@ -147,23 +161,45 @@ def _open(url, timeout=TIMEOUT):
 
 
 # ---------- release feed ----------
-def _parse_release(data):
-    if not isinstance(data, dict):
+def _release_version(tag, linux):
+    tag = str(tag or "").strip()
+    if linux:
+        if not tag.lower().startswith(LINUX_TAG_PREFIX):
+            return None
+        version = tag[len(LINUX_TAG_PREFIX):]
+    else:
+        version = tag[1:] if tag[:1] in "vV" else tag
+    return version if parse_version(version) else None
+
+
+def _pick_installer(assets, linux):
+    if linux:
+        found = [a for a in assets if a["name"].lower().endswith("_amd64.deb")]
+    else:
+        found = [a for a in assets if a["name"].lower().endswith(".exe")]
+        found.sort(key=lambda a: "setup" not in a["name"].lower())
+    return found[0] if found else None
+
+
+def _parse_release(data, linux=False):
+    """The installable release for this platform. A list (GitHub's /releases) yields its newest match."""
+    if isinstance(data, list):
+        parsed = [r for r in (_parse_release(d, linux) for d in data) if r]
+        return max(parsed, key=lambda r: parse_version(r["version"]), default=None)
+    if not isinstance(data, dict) or data.get("draft"):
         return None
-    tag = str(data.get("tag_name") or "").strip()
-    version = tag[1:] if tag[:1] in "vV" else tag
-    if not parse_version(version):
+    version = _release_version(data.get("tag_name"), linux)
+    if not version:
         return None
     assets = [a for a in (data.get("assets") or []) if isinstance(a, dict) and isinstance(a.get("name"), str)]
-    exes = [a for a in assets if a["name"].lower().endswith(".exe")]
-    exes.sort(key=lambda a: "setup" not in a["name"].lower())
-    setup = exes[0] if exes else None
+    setup = _pick_installer(assets, linux)
     if not setup or not is_installable_url(setup.get("browser_download_url")):
         return None
     hash_asset = next((a for a in assets if a["name"].lower() == setup["name"].lower() + ".sha256"), None) \
         or next((a for a in assets if a["name"].lower().endswith(".sha256")), None)
     notes = str(data.get("body") or "")[:MAX_NOTES_CHARS]
     m = re.search(r"sha256:\s*([0-9a-fA-F]{64})\b", notes)
+    d = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", str(setup.get("digest") or ""))   # GitHub's own asset digest
     return {
         "version": version,
         "notes": notes,
@@ -172,6 +208,7 @@ def _parse_release(data):
         "size": int(setup["size"]) if isinstance(setup.get("size"), int) else None,
         "sha_url": hash_asset.get("browser_download_url") if hash_asset else None,
         "sha_body": m.group(1).lower() if m else None,
+        "sha_digest": d.group(1).lower() if d else None,
     }
 
 
@@ -181,29 +218,29 @@ def is_installable_url(url):
 
 def _latest_release(force=False):
     """Parsed latest release, or None when offline / not parseable. Cached briefly; failures are not cached."""
-    url = _feed_override() or FEED_URL
+    linux = _is_linux()
+    url = _feed_override() or (LINUX_FEED_URL if linux else FEED_URL)
     with _lock:
-        if not force and _state["key"] == url and time.monotonic() - _state["checked"] < CACHE_SECONDS:
+        if not force and _state["key"] == (url, linux) and time.monotonic() - _state["checked"] < CACHE_SECONDS:
             return _state["release"]
     try:
-        release = _parse_release(json.loads(_http_get(url)))
+        release = _parse_release(json.loads(_http_get(url)), linux)
     except Exception:
         return None
     with _lock:
-        _state.update(key=url, checked=time.monotonic(), release=release)
+        _state.update(key=(url, linux), checked=time.monotonic(), release=release)
     return release
 
 
 def _check(force=False):
-    if sys.platform.startswith("linux"):
-        return {"available": False, "reason": "platform", "current": __version__}, None
     if not getattr(sys, "frozen", False) and not _feed_override():
         return {"available": False, "reason": "dev", "current": __version__}, None
     release = _latest_release(force)
     if not release or not is_newer(release["version"], __version__):
         return {"available": False, "current": __version__}, None
     return {"available": True, "version": release["version"], "notes": release["notes"],
-            "size": release["size"], "current": __version__}, release
+            "size": release["size"], "current": __version__,
+            "platform": "linux" if _is_linux() else "windows"}, release
 
 
 @bp.get("/api/update/check")
@@ -233,6 +270,8 @@ def _expected_sha256(release):
             return m.group(0).lower()
     if release["sha_body"]:
         return release["sha_body"]
+    if release.get("sha_digest"):
+        return release["sha_digest"]
     raise RuntimeError("Esta versión no publica una suma SHA-256, así que no se puede verificar la descarga.")
 
 
@@ -280,7 +319,8 @@ def _download_job(release, upd):
     with _lock:
         _state["ready"] = _state["ready_sha"] = None
     safe = re.sub(r"[^0-9A-Za-z._-]", "_", release["version"])
-    final = folder / f"ClipForgeStudio-Setup-{safe}.exe"
+    final = folder / (f"ClipForgeStudio_{safe}_amd64.deb" if release["name"].lower().endswith(".deb")
+                      else f"ClipForgeStudio-Setup-{safe}.exe")
     part = final.with_name(final.name + ".part")
     try:
         if not _download_allowed(release["url"]):
@@ -317,8 +357,17 @@ def download():
 
 # ---------- apply ----------
 def _spawn(cmd):
-    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)) if os.name == "nt" else 0
-    subprocess.Popen(cmd, close_fds=True, creationflags=flags)
+    if os.name == "nt":
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(cmd, close_fds=True, creationflags=flags)
+    else:                                            # own session: survives the app exiting
+        subprocess.Popen(cmd, close_fds=True, start_new_session=True)
+
+
+def _installer_cmd(path, relaunch):
+    if str(path).lower().endswith(".deb"):
+        return ["sh", "-c", LINUX_INSTALL + (LINUX_RELAUNCH if relaunch else ""), "clipforge-update", str(path)]
+    return [str(path)] + INSTALLER_ARGS
 
 
 def _close_app():
@@ -331,6 +380,7 @@ def run_pending_installer():
     """Run the installer chosen with 'now' or 'later'. Called once the app has released its files."""
     with _lock:
         path, _state["pending"] = _state["pending"], None
+        relaunch, _state["relaunch"] = _state["relaunch"], False
         expected = _state["ready_sha"]
     if not path or _is_dry_run() or not Path(path).is_file():
         return False
@@ -339,7 +389,7 @@ def run_pending_installer():
         with _lock:
             _state["ready"] = _state["ready_sha"] = None
         return False
-    _spawn([str(path)] + INSTALLER_ARGS)
+    _spawn(_installer_cmd(path, relaunch))
     return True
 
 
@@ -356,6 +406,7 @@ def apply_update():
         return jsonify({"ok": True, "when": when, "dry_run": True})
     with _lock:
         _state["pending"] = path
+        _state["relaunch"] = when == "now"
     if when == "now" and not _close_app():
         run_pending_installer()                      # no window to wait for: the installer closes the app itself
     return jsonify({"ok": True, "when": when})

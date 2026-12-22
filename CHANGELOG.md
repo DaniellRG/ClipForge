@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+### Nuevo
+- **Actualizaciones en Linux:** la app instalada desde el paquete .deb ahora también avisa cuando hay una versión nueva, la descarga, verifica su SHA-256 y la instala con **Ahora** (el sistema pide la contraseña). Con **Después** se instala al cerrar la app.
+
 ## 1.0.6
 
 ### Nuevo

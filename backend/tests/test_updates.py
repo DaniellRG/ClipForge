@@ -56,6 +56,12 @@ class _Feed:
         self.server.server_close()
 
 
+@pytest.fixture(autouse=True)
+def windows_by_default(monkeypatch):
+    """The Windows-shaped tests below must not change meaning when the suite runs on Linux."""
+    monkeypatch.setattr(updates, "_is_linux", lambda: False)
+
+
 @pytest.fixture
 def feed(monkeypatch):
     f = _Feed()
@@ -479,3 +485,119 @@ def test_later_spawns_nothing_until_the_window_closes_and_now_waits_for_exit(cli
     assert events == ["close"]                          # asks the window to close; the spawn waits for the exit
     updates.run_pending_installer()
     assert events == ["close", "spawn"]
+
+
+# ---------- Linux (.deb from the linux-v* prerelease) ----------
+DEB = b"!<arch>\ndebian-binary-fake" * 4000
+
+
+def _linux_feed(feed, linux_tag="linux-v9.9.8", deb=DEB, digest=True, extra=()):
+    """A release list like GitHub's /releases: a Windows release, the Linux prerelease and anything extra."""
+    win = {"tag_name": "v9.9.9", "body": "Windows", "assets": [
+        {"name": "ClipForgeStudio-Setup.exe", "size": len(INSTALLER), "browser_download_url": feed.base + "/setup.exe"}]}
+    asset = {"name": "ClipForgeStudio_9.9.8_amd64.deb", "size": len(deb), "browser_download_url": feed.base + "/app.deb"}
+    if digest:
+        asset["digest"] = "sha256:" + hashlib.sha256(deb).hexdigest()
+    lin = {"tag_name": linux_tag, "prerelease": True, "body": "## Mejorado\n- Linux", "assets": [asset]}
+    feed.routes["/app.deb"] = (200, deb)
+    feed.routes["/feed"] = (200, json.dumps([win, lin, *extra]).encode())
+
+
+@pytest.fixture
+def linux(monkeypatch):
+    monkeypatch.setattr(updates, "_is_linux", lambda: True)
+
+
+def test_linux_check_offers_the_newest_linux_release(client, feed, linux):
+    old = {"tag_name": "linux-v9.0.0", "assets": [{"name": "ClipForgeStudio_9.0.0_amd64.deb", "size": 1,
+                                                  "digest": "sha256:" + "0" * 64, "browser_download_url": feed.base + "/old.deb"}]}
+    draft = {"tag_name": "linux-v99.0.0", "draft": True, "assets": [{"name": "x_amd64.deb", "size": 1,
+                                                                    "browser_download_url": feed.base + "/d.deb"}]}
+    _linux_feed(feed, extra=[old, draft])
+    data = client.get("/api/update/check").get_json()
+    assert data["available"] is True
+    assert data["version"] == "9.9.8"                         # not the Windows 9.9.9, not the draft
+    assert data["platform"] == "linux"
+    assert data["notes"].startswith("## Mejorado")
+    assert data["size"] == len(DEB)
+
+
+def test_linux_frozen_without_override_reads_the_release_list(client, monkeypatch, linux):
+    monkeypatch.delenv("CLIPFORGE_UPDATE_FEED", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    updates.reset_state()
+    asked = []
+    monkeypatch.setattr(updates, "_http_get", lambda url, **k: asked.append(url) or b"[]")
+    assert client.get("/api/update/check").get_json()["available"] is False
+    assert asked == ["https://api.github.com/repos/DaniellRG/ClipForge/releases?per_page=30"]
+
+
+def test_linux_ignores_windows_only_feed(client, feed, linux):
+    feed.release(tag="v9.9.9")
+    assert client.get("/api/update/check").get_json()["available"] is False
+
+
+def test_windows_ignores_linux_releases_in_a_list(client, feed):
+    _linux_feed(feed)
+    feed.routes["/setup.exe.sha256"] = (200, b"x")
+    data = client.get("/api/update/check").get_json()
+    assert data["version"] == "9.9.9" and data["platform"] == "windows"
+
+
+def test_linux_download_verifies_asset_digest(client, feed, linux, storage):
+    _linux_feed(feed)
+    client.get("/api/update/check")
+    job = _download(client)
+    assert job["status"] == "done", job
+    ready = updates.ready_installer()
+    assert ready.name == "ClipForgeStudio_9.9.8_amd64.deb"
+    assert ready.read_bytes() == DEB
+
+
+def test_linux_download_digest_mismatch_fails(client, feed, linux):
+    _linux_feed(feed)
+    feed.routes["/app.deb"] = (200, b"tampered")
+    client.get("/api/update/check")
+    job = _download(client)
+    assert job["status"] == "failed" and "SHA-256" in job["error"]
+    assert updates.ready_installer() is None
+
+
+def test_linux_download_without_any_hash_fails(client, feed, linux):
+    _linux_feed(feed, digest=False)
+    client.get("/api/update/check")
+    assert _download(client)["status"] == "failed"
+
+
+def _linux_ready(client, feed, monkeypatch):
+    _linux_feed(feed)
+    client.get("/api/update/check")
+    assert _download(client)["status"] == "done"
+    monkeypatch.delenv("CLIPFORGE_UPDATE_DRY_RUN", raising=False)
+    launched = []
+    monkeypatch.setattr(updates, "_spawn", lambda cmd: launched.append(cmd))
+    monkeypatch.setattr(updates, "_close_app", lambda: True)
+    return launched
+
+
+def test_linux_apply_now_installs_with_pkexec_and_relaunches(client, feed, linux, monkeypatch):
+    launched = _linux_ready(client, feed, monkeypatch)
+    assert client.post("/api/update/apply", json={"when": "now"}).status_code == 200
+    assert launched == []                                     # waits for the window to close
+    updates.run_pending_installer()
+    cmd = launched[0]
+    assert cmd[:2] == ["sh", "-c"]
+    script = cmd[2]
+    assert "pkexec apt-get install -y" in script and "xdg-open" in script
+    assert "clipforge-studio" in script                       # opens the app again afterwards
+    assert cmd[-1].endswith("ClipForgeStudio_9.9.8_amd64.deb")
+    updates.run_pending_installer()
+    assert len(launched) == 1
+
+
+def test_linux_apply_later_installs_without_relaunching(client, feed, linux, monkeypatch):
+    launched = _linux_ready(client, feed, monkeypatch)
+    client.post("/api/update/apply", json={"when": "later"})
+    updates.run_pending_installer()
+    assert "pkexec apt-get install -y" in launched[0][2]
+    assert "clipforge-studio" not in launched[0][2]
