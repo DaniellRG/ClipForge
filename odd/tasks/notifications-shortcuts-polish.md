@@ -63,3 +63,10 @@ Objective: the user's nine-part improvement request (fullscreen preview, notific
   - **Checks:** pytest 983 passed (mutex deselected), node 338 pass, e2e 143 PASS.
   - **Docs:** CHANGELOG 058fff8.
   - **Next:** user decision to publish packs-3 and release 1.0.8.
+- **L7** (2026-12-22, user, verbatim): "si dale, publica la 1.0.8 y pasala a main". Publication:
+  - **packs-3:** published as prerelease, not latest. All 22 zips match the catalog. A real download of overlay-llamas and overlay-relampago through packs.download into temp storage passed.
+  - **main:** fast-forwarded to f6db65b and pushed with tags v1.0.8 and linux-v1.0.8.
+  - **Windows:** https://github.com/DaniellRG/ClipForge/releases/tag/v1.0.8 (stable, latest). Setup is 107,065,427 B, sha256 51727214d5c7aeef6c69453279cc0769ebc604985d904612660dea295abc7376, matching the GitHub digest.
+  - **Linux:** the linux-v1.0.8 workflow succeeded. ClipForgeStudio_1.0.8_amd64.deb is 356,170,462 B, sha256 4fb678647825b3a8e65d67dfbfbb79055f5a4f9da96c4980de7e131425a8da73, with a .sha256 sidecar.
+  - **Updater:** run against the live release list, it picks 1.0.8 on both platforms.
+  - **Not done:** the installed exe was not opened, and the Linux app was not run on a desktop.
