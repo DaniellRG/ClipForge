@@ -70,3 +70,9 @@ Objective: the user's nine-part improvement request (fullscreen preview, notific
   - **Linux:** the linux-v1.0.8 workflow succeeded. ClipForgeStudio_1.0.8_amd64.deb is 356,170,462 B, sha256 4fb678647825b3a8e65d67dfbfbb79055f5a4f9da96c4980de7e131425a8da73, with a .sha256 sidecar.
   - **Updater:** run against the live release list, it picks 1.0.8 on both platforms.
   - **Not done:** the installed exe was not opened, and the Linux app was not run on a desktop.
+- **L8** (2026-12-22, user, verbatim): "mira estoy trando de ahcer clip con la IA y mira [Image #1] otra cosa a mejorar en la barra de adentro [Image #2] tan solo deja el pega el enlace ya ya no pongas mas nada vamos a mejorar esta parte [Image #3] mejor mas moderno mas intuitivo o no se tu decides". AI link jobs 118-120 failed at progress 0 with HTTP 400. 8d54463 reverted the 1.0.8 info reuse and the narrow audio selector to the 1.0.7 per-download extraction. Parallel sections and the heatmap were kept. Could not reproduce locally (YouTube bot check without the user's session). f865818 redesigned the range bar and shortened the placeholder. Checks: pytest 983 passed, node 339, e2e 143/143.
+- **L9** (2026-12-22, user, verbatim): "si dale, publica la 1.0.9 y pasala a main". Published from b0738e2:
+  - **Windows v1.0.9 (latest):** setup 107,053,627 B, sha256 42dd6495de5b2fc076d1c3cf3af995dcf8436198fbeadfd403a24eea4dfd4976.
+  - **Linux linux-v1.0.9 (prerelease):** deb 356,149,592 B, sha256 799147d9ff56e83b2553d689e841e3c604df5198d067f68a815e83a36c503e2e.
+  - **Updater:** run against the live releases, it picks 1.0.9 on both platforms.
+  - **Not done:** the installed app was not smoke-tested.
