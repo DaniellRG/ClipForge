@@ -3,6 +3,7 @@ import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } 
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
 import { seek, cssFilter } from './preview.js';
+import { SHAPE_GROUPS, SHAPE_PRESETS, shapeCss, tileSize, presetSize } from './shapes.js';
 import { FILTERS as LOOK_FILTERS, FILTER_CATEGORIES, VFX, VFX_CATEGORIES, VFX_DEFAULT_AMOUNT, vfxSpec } from './effects.js';
 import { clearBeats } from './beats.js';
 import { OVERLAY_TRACK_NAME, overlayTileState, groupOverlays, overlayTarget, overlayTrackFor, overlayVideoItem, overlaySizeText } from './overlays.js';
@@ -404,9 +405,14 @@ async function pAI() {
 }
 
 // ---------- Formas ----------
-function addShape(w, hh, color, y, op = 1, name = 'Forma') {
+function addShape(p) {
   const tr = ensureTrack('video', 'Formas');
-  addClip(newClip('shape', { track: tr.id, start: S.t, dur: 3, y, opacity: op, shape: { w, h: hh, color } }));
+  const [aw, ah] = String(S.p.aspect || '9:16').split(':').map(Number);
+  const { w, h } = presetSize(p, aw || 9, ah || 16);
+  const shape = { w, h, color: p.color };
+  if (p.kind !== 'rect') shape.kind = p.kind;      // rectangles stay kind-less so old and new projects look the same
+  if (p.stroke) shape.stroke = p.stroke;
+  addClip(newClip('shape', { track: tr.id, start: S.t, dur: 3, y: p.y, opacity: p.op ?? 1, shape }));
 }
 function pStickersTab() {
   const box = h('div');
@@ -418,10 +424,16 @@ function pStickersTab() {
   return [head('Stickers'), body(box)];
 }
 
+function shapeTile(p) {
+  const t = tileSize(p, 64, 36);
+  return h('div', {}, h('div', { class: 'preset', title: p.name, onClick: () => addShape(p) },
+    h('div', { style: { width: t.w + 'px', height: t.h + 'px', opacity: p.op ?? 1, flex: 'none', ...shapeCss(p, t.w, t.h) } })), h('div', { class: 'plabel' }, p.name));
+}
 function pShapes() {
-  const items = [['Barra', .8, .08, '#ff2e63', .86, 1], ['Cuadro', .5, .25, '#ffffff', .5, 1], ['Franja', 1, .14, '#000000', .86, .6], ['Línea', .7, .006, '#ffe14a', .8, 1], ['Marco blanco', .9, .5, '#ffffff', .5, .15], ['Barra naranja', .5, .05, '#ffa21f', .75, 1]];
-  return [head('Formas'), body(h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, items.map(([n, w, hh, c, y, op]) => h('div', {}, h('div', { class: 'preset', onClick: () => addShape(w, hh, c, y, op) }, h('div', { style: { width: Math.max(4, w * 70) + 'px', height: Math.max(2, Math.min(40, hh * 120)) + 'px', background: c, opacity: op, borderRadius: '2px' } })), h('div', { class: 'plabel' }, n)))),
-    h('p', { class: 'hint mt' }, 'Útiles como fondo de textos, barras de progreso o separadores. Se agregan en una pista “Formas” encima del video.'))];
+  const groups = SHAPE_GROUPS.map(g => [h('div', { class: 'hint mt', style: { fontWeight: '600' } }, g),
+    h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, SHAPE_PRESETS.filter(p => p.group === g).map(shapeTile))]);
+  return [head('Formas'), body(h('div', {}, ...groups.flat()),
+    h('p', { class: 'hint mt' }, 'Útiles como fondo de textos, marcos, flechas, globos o separadores. Se agregan en una pista “Formas” encima del video; el tipo de forma se cambia en el panel del clip.'))];
 }
 
 // ---------- Escenas ----------

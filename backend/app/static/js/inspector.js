@@ -2,6 +2,7 @@ import { S, on, emit, change, snapshot, touch, selClip, selectedIds, assetById, 
 import { TRANSITION_TYPES, TRANSITIONS, TRANSITION_CATEGORIES, TRANSITION_DEFAULT, previousClip, clampDuration, eligibleClips } from './transitions.js';
 import { FILTERS, VFX, vfxSpec, groupByCategory } from './effects.js';
 import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
+import { SHAPE_KINDS, kindOf, hasStroke, DEFAULT_STROKE } from './shapes.js';
 import { cropDialog, openHooks } from './dialogs.js';
 import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
 import { PRESET_IDS, PRESET_LABELS, makeRamp, rampOf, timelineDuration, curvePath, speedToY, yToSpeed, addPoint, movePoint, removePoint } from './speedramp.js';
@@ -546,7 +547,9 @@ function tabCaption(c) {
 }
 function tabShape(c) {
   const s = c.shape, set = (k, v) => apply(x => { x.shape[k] = v; });
-  return h('div', {}, color('Color', () => s.color, v => set('color', v)), slider('Ancho', .02, 1, .005, () => s.w, v => set('w', v), pct), slider('Alto', .005, 1, .005, () => s.h, v => set('h', v), pct), ...positionRows(c).slice(0, 2), slider('Opacidad', 0, 1, .01, () => c.opacity ?? 1, v => apply(k => { k.opacity = v; }), pct));
+  const kind = kindOf(s), setKind = v => { apply(x => { if (v === 'rect') delete x.shape.kind; else x.shape.kind = v; }); renderInspector(); };
+  return h('div', {}, select('Forma', SHAPE_KINDS.map(k => [k.id, k.label]), () => kindOf(s), setKind), color('Color', () => s.color, v => set('color', v)),
+    ...(hasStroke(kind) ? [slider('Grosor', .02, .5, .01, () => s.stroke ?? DEFAULT_STROKE, v => set('stroke', v), pct)] : []), slider('Ancho', .02, 1, .005, () => s.w, v => set('w', v), pct), slider('Alto', .005, 1, .005, () => s.h, v => set('h', v), pct), ...positionRows(c).slice(0, 2), slider('Opacidad', 0, 1, .01, () => c.opacity ?? 1, v => apply(k => { k.opacity = v; }), pct));
 }
 
 // ---------- panel principal ----------

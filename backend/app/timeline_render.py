@@ -37,6 +37,94 @@ def _col(h):
     return "0x" + (h if re.fullmatch(r"[0-9a-fA-F]{6}", h) else "000000")
 
 
+# ---- shapes with a "kind": a single RGBA frame masked with geq, rotated, looped for the clip's duration and overlaid ----
+SHAPE_ROUND = {"rounded": .25, "pill": .5}
+_STAR_RI = .381966
+_STAR_X = math.sin(math.radians(72))
+_STAR_H = 1 + math.cos(math.radians(36))
+_STAR_A = (_STAR_RI * math.cos(math.radians(36)), _STAR_RI * math.sin(math.radians(36)))
+_HEART_D = math.sqrt(.5)
+_HEART_X = .5 + _HEART_D / 2
+_HEART_H = _HEART_X + _HEART_D
+
+
+def _stroke_px(stroke, bw, bh):
+    try:
+        v = float(stroke)
+    except (TypeError, ValueError):
+        v = 0.0
+    v = min(.5, max(.02, v or .12))
+    return max(1, int(round(v * min(bw, bh))))
+
+
+def _shape_alpha(kind, bw, bh, stroke=None):
+    """FFmpeg geq expression (0/1) for the shape's coverage at pixel (X,Y), or None for a plain rectangle."""
+    if not isinstance(kind, str):
+        return None
+    fx, fy = f"((X+0.5)/{bw})", f"((Y+0.5)/{bh})"
+    u, v = f"(2*{fx}-1)", f"(2*{fy}-1)"
+    if kind in SHAPE_ROUND:
+        r = SHAPE_ROUND[kind] * min(bw, bh)
+        return (f"lt(pow(max(abs(X+0.5-{bw / 2:.4f})-{bw / 2 - r:.4f},0),2)+pow(max(abs(Y+0.5-{bh / 2:.4f})-{bh / 2 - r:.4f},0),2),{r * r:.4f})")
+    if kind == "ellipse":
+        return f"lt(pow({u},2)+pow({v},2),1)"
+    if kind in ("ring", "outline"):
+        sp = _stroke_px(stroke, bw, bh)
+        ax, ay = max(.02, 1 - 2 * sp / bw), max(.02, 1 - 2 * sp / bh)
+        if kind == "ring":
+            return f"lt(pow({u},2)+pow({v},2),1)*gte(pow({u}/{ax:.6f},2)+pow({v}/{ay:.6f},2),1)"
+        return f"1-lt(abs({u}),{ax:.6f})*lt(abs({v}),{ay:.6f})"
+    if kind == "triangle":
+        return f"lt(abs({u}),{fy})"
+    if kind == "diamond":
+        return f"lt(abs({u})+abs({v}),1)"
+    if kind == "star":
+        px, py = f"({u}*{_STAR_X:.6f})", f"(-1+{fy}*{_STAR_H:.6f})"
+        psi = f"mod(atan2(abs({px}),-{py}),{2 * math.pi / 5:.6f})"
+        phi = f"min({psi},{2 * math.pi / 5:.6f}-{psi})"
+        nx, ny = _STAR_A[1], 1 - _STAR_A[0]          # outward normal of the edge between an outer and an inner vertex (folded sector)
+        return f"lt(hypot({px},{py})*({nx:.6f}*cos({phi})+{ny:.6f}*sin({phi})),{nx:.6f})"
+    if kind == "heart":
+        hx, hy = f"(({fx}-0.5)*{2 * _HEART_X:.6f})", f"({fy}*{_HEART_H:.6f}-{_HEART_X:.6f})"
+        c = _HEART_D / 2
+        return (f"gt(lt(abs({hx})+abs({hy}),{_HEART_D:.6f})+lt(pow({hx}+{c:.6f},2)+pow({hy}+{c:.6f},2),.25)"
+                f"+lt(pow({hx}-{c:.6f},2)+pow({hy}+{c:.6f},2),.25),0)")
+    if kind == "arrow":
+        return f"gt(lt({fx},.6)*lt(abs({fy}-.5),.15)+gte({fx},.6)*lt(abs({fy}-.5),.5*(1-{fx})/.4),0)"
+    if kind == "bubble":
+        body_h = .8 * bh
+        r = .25 * min(bw, body_h)
+        body = (f"lt(pow(max(abs(X+0.5-{bw / 2:.4f})-{bw / 2 - r:.4f},0),2)+pow(max(abs(Y+0.5-{body_h / 2:.4f})-{body_h / 2 - r:.4f},0),2),{r * r:.4f})"
+                f"*lt(Y+0.5,{body_h:.4f})")
+        t = f"(({fy}-.78)/.22)"
+        tail = f"gte({fy},.8)*gt({fx},.15-.03*{t})*lt({fx},.35-.23*{t})"
+        return f"gt({body}+{tail},0)"
+    return None
+
+
+def _shape_source(sh, alpha, bw, bh, fps, c, s0, dur, label):
+    """One-frame RGBA source with the shape's mask, rotated, looped to the clip's length and shifted to its start time."""
+    col = _col(sh.get("color", "#ffffff"))[2:]
+    r, g, b = (int(col[i:i + 2], 16) for i in (0, 2, 4))
+    f = [f"color=c={_col(sh.get('color', '#ffffff'))}:s={bw}x{bh}:r={fps}:d=0.001", "format=rgba",
+         f"geq=r={r}:g={g}:b={b}:a='255*({alpha})'"]
+    try:
+        rot = float(c.get("rot") or 0)
+    except (TypeError, ValueError):
+        rot = 0.0
+    if rot % 360:
+        a = f"{math.radians(rot):.6f}"
+        f.append(f"rotate=a={a}:c=none:ow='rotw({a})':oh='roth({a})'")
+    try:
+        op = min(1.0, max(0.0, float(c.get("opacity", 1))))
+    except (TypeError, ValueError):
+        op = 1.0
+    if op < 1:
+        f.append(f"colorchannelmixer=aa={op:.2f}")
+    f += ["loop=loop=-1:size=1:start=0", f"trim=duration={dur:.3f}", f"setpts=PTS-STARTPTS+{s0:.3f}/TB"]
+    return ",".join(f) + f"[{label}]"
+
+
 def _atempo(sp):
     chain = []
     while sp > 2.0:
@@ -792,8 +880,14 @@ def build_command(proj, assets, W, H, fps, window=None):
                 bw, bh = _even(W * float(sh.get("w", .5)) * c.get("scale", 1)), _even(H * float(sh.get("h", .1)) * c.get("scale", 1))
                 x, y = int(W * c.get("x", .5) - bw / 2), int(H * c.get("y", .5) - bh / 2)
                 seq += 1
-                fc.append(f"[{cur}]drawbox=x={x}:y={y}:w={bw}:h={bh}:color={_col(sh.get('color', '#ffffff'))}@{float(c.get('opacity', 1)):.2f}"
-                          f":t=fill:enable='between(t,{s0:.3f},{e0:.3f})'[o{seq}]")
+                alpha = _shape_alpha(sh.get("kind"), bw, bh, sh.get("stroke"))
+                if alpha is None:                     # plain rectangle (also every pre-"kind" project): the original drawbox, unchanged
+                    fc.append(f"[{cur}]drawbox=x={x}:y={y}:w={bw}:h={bh}:color={_col(sh.get('color', '#ffffff'))}@{float(c.get('opacity', 1)):.2f}"
+                              f":t=fill:enable='between(t,{s0:.3f},{e0:.3f})'[o{seq}]")
+                else:
+                    fc.append(_shape_source(sh, alpha, bw, bh, fps, c, s0, dur, f"shp{seq}"))
+                    fc.append(f"[{cur}][shp{seq}]overlay=x='{W * c.get('x', .5):.2f}-w/2':y='{H * c.get('y', .5):.2f}-h/2':eof_action=pass:format=auto"
+                              f":enable='between(t,{s0:.3f},{e0:.3f})'[o{seq}]")
                 cur = f"o{seq}"
                 continue
             if typ not in ("video", "image", "audio"):

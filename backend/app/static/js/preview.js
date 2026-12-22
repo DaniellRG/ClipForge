@@ -3,6 +3,7 @@ import { rampOf, clipOffset, clipSpeedAt } from './speedramp.js';
 import { S, on, emit, endOf, duration, srcSpan, assetById, canvasDims, trackById, select, change, snapshot, touch, clipById, fps, volumeAt, projectVersion } from './store.js';
 import { $, clamp, h, toast } from './util.js';
 import { textAnimState, revealText } from './textanim.js';
+import { shapeCss } from './shapes.js';
 import { transitionMap, transitionState, clipCss } from './transitions.js';
 import { vfxSpec, vfxState } from './effects.js';
 import { cssBlend } from './blendmodes.js';
@@ -265,7 +266,7 @@ function updateVisual(n, c, tr, t, active, z, tin = null, tout = null) {
 function updateShape(n, c, tr, t, active, z) {
   const el = n.el, s = c.shape || {};
   const w = SW * (s.w ?? .5) * (c.scale || 1), hh = SH * (s.h ?? .1) * (c.scale || 1);
-  Object.assign(el.style, { display: active && !tr.hidden ? 'block' : 'none', zIndex: z, width: w + 'px', height: hh + 'px', left: (c.x * SW - w / 2) + 'px', top: (c.y * SH - hh / 2) + 'px', background: s.color || '#fff', opacity: c.opacity ?? 1, transform: `rotate(${c.rot || 0}deg)` });
+  Object.assign(el.style, { display: active && !tr.hidden ? 'block' : 'none', zIndex: z, width: w + 'px', height: hh + 'px', left: (c.x * SW - w / 2) + 'px', top: (c.y * SH - hh / 2) + 'px', ...shapeCss(s, w, hh), opacity: c.opacity ?? 1, transform: `rotate(${c.rot || 0}deg)` });
 }
 
 function updateText(n, c, tr, t, active, z) {
