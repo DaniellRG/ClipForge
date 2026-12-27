@@ -110,7 +110,9 @@ jobs:
               sleep 1
               for port in $(ss -ltnH 'src 127.0.0.1' | awk '{split($4, a, ":"); print a[2]}'); do
                 if curl -fsS "http://127.0.0.1:$port/api/health" > /dev/null 2>&1; then
-                  curl -fsS "http://127.0.0.1:$port/api/update/check?force=1" > update-check.json && exit 0
+                  # retried while "unreachable", so one transient network error does not block a release
+                  curl -fsS "http://127.0.0.1:$port/api/update/check?force=1" > update-check.json \
+                    && ! grep -q '"reason": *"unreachable"' update-check.json && exit 0
                 fi
               done
             done
