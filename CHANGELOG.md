@@ -1,5 +1,16 @@
 # Cambios
 
+## Sin publicar
+
+### Nuevo
+- **Grabar pantalla, renovado (Windows):** botón propio en la barra de arriba (punto rojo; en verde con el tiempo mientras graba). Elegís monitor, resolución, FPS (30/60/120), micrófono, audio del sistema y codificador (usa la placa de video si hay).
+- **Atajo global para grabar:** funciona aunque estés en un juego o con la app minimizada, y el mismo atajo la detiene. Viene en **Ctrl+Alt+R**; si otro programa ya lo usa, la app elige uno libre (por ejemplo **Ctrl+Shift+F9**) y te lo muestra. Lo podés cambiar.
+- **Aviso de que está grabando:** un cartel «● REC 00:42» arriba a la derecha que no se ve en el video ni le saca el foco al juego, y un sonido al empezar y al terminar. Al terminar, el video entra solo a **Medios** y te llega una notificación.
+- En Linux y en el navegador, la grabación ahora también deja elegir resolución y FPS.
+
+### Cambiado
+- **Grabar…** ya no está en el menú de **Importar**: ahora es el botón de la barra de arriba.
+
 ## 1.0.10 (Linux)
 
 ### Nuevo
