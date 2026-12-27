@@ -4,9 +4,10 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, derive, encoders, export_names, faces, ingest, media, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, derive, encoders, export_names, faces, ingest, media, projects, sfx, ssl_certs, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
+child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
 from .asset_presence import files_exist as _asset_files_exist
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_jobs, q, recover_interrupted_jobs, restore_snapshot, save_project

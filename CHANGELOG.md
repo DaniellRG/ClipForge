@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+### Corregido
+- **Linux (Arch y otras): sacar clips e importar videos ya no falla con «FFprobe no pudo leer el archivo… libxml2.so.2».** La app les pasaba sus propias librerías al FFmpeg de tu sistema; ahora FFmpeg usa las de tu distro.
+
 ## 1.0.14
 
 ### Corregido
