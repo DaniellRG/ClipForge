@@ -8,6 +8,7 @@ import { PROPS, sliceKf } from './keyframes.js';
 import { rampOf, sliceRamp } from './speedramp.js';
 import { canAppend, insertPoint, reorderDrop } from './reorder.js';
 import { marqueeHits, toggleId, selectableIds, clampGroupDelta } from './selection.js';
+import { edgeScrollSpeed } from './autoscroll.js';
 import { beatsFor, beatSnapTargets, clipBeatTimes, loadBeats, thinMarks } from './beats.js';
 
 const HEAD = 176;
@@ -145,10 +146,8 @@ export function renderTimeline() {
     let cx = e.clientX, run = true;
     const loop = () => {
       if (!run) return;
-      const sr = scroller.getBoundingClientRect(), edge = 56;
-      let v = 0;                                   // auto-desplazamiento al llegar a los bordes
-      if (cx > sr.right - edge) v = Math.min(45, (cx - (sr.right - edge)) / 2 + 5);
-      else if (cx < sr.left + HEAD + edge) v = -Math.min(45, ((sr.left + HEAD + edge) - cx) / 2 + 5);
+      const sr = scroller.getBoundingClientRect();
+      const v = edgeScrollSpeed(cx, sr.left + HEAD, sr.right);   // auto-desplazamiento al llegar a los bordes
       if (v) scroller.scrollLeft += v;
       seek((cx - (inner.getBoundingClientRect().left + HEAD)) / S.pps);
       requestAnimationFrame(loop);
@@ -394,12 +393,27 @@ function startDrag(e, id, mode) {
   const bounds = trimBounds(c0);   // a trim never grows into the neighbouring clips
   let moved = false, insertAt = null, mouseAt = null, frame = 0, paintLine = null;
   const clipEl = e.target.closest('.clip'), grab = clipEl ? (x0 - clipEl.getBoundingClientRect().left) / S.pps : 0;   // seconds from the clip's start to the mouse
+  const scroll0 = scroller.scrollLeft;   // the timeline may scroll under the pointer during the drag (edge auto-scroll)
+  let lastEv = null, edgeFrame = 0;
   const snap = v => { if (!S.snap) return [v, false]; let best = null; for (const t of tg) if (Math.abs(t - v) < thr && (best == null || Math.abs(t - v) < Math.abs(best - v))) best = t; return best == null ? [v, false] : [best, true]; };
+  // Held near the left or right edge, the timeline keeps scrolling and the dragged clip (or trim edge) follows it.
+  const edgeLoop = () => {
+    edgeFrame = 0;
+    if (!lastEv || !moved) return;
+    const sr = scroller.getBoundingClientRect(), v = edgeScrollSpeed(lastEv.clientX, sr.left + HEAD, sr.right);
+    if (!v) return;
+    edgeFrame = requestAnimationFrame(edgeLoop);   // scheduled first so move() below does not start a second loop
+    const before = scroller.scrollLeft;
+    scroller.scrollLeft = Math.max(0, before + v);
+    if (scroller.scrollLeft !== before) move(lastEv);
+  };
   const move = ev => {
     if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return;
     if (!moved) { snapshot(); moved = true; tracksBefore = tracksWithClips(S.p); }
     const c = clipById(id); if (!c) return;
-    const dx = (ev.clientX - x0) / S.pps; let lineAt = null;
+    lastEv = { clientX: ev.clientX, clientY: ev.clientY };
+    if (!edgeFrame && mode !== 'volume' && mode !== 'volume-point') edgeFrame = requestAnimationFrame(edgeLoop);
+    const dx = (ev.clientX - x0 + scroller.scrollLeft - scroll0) / S.pps; let lineAt = null;
     if (members) {
       let ns = Math.max(0, o.start + dx);
       const [s1, h1] = snap(ns), [s2, h2] = snap(ns + o.dur);
@@ -463,6 +477,8 @@ function startDrag(e, id, mode) {
   const up = () => {
     for (const [type, fn] of [['pointermove', move], ['pointerup', up], ['pointercancel', up], ['blur', up]]) window.removeEventListener(type, fn);
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    if (edgeFrame) { cancelAnimationFrame(edgeFrame); edgeFrame = 0; }
+    lastEv = null;
     if (moved) {
       const c = clipById(id);
       // Only a moved clip lands in a free slot (or is reordered); trims were already limited to the room they have.
