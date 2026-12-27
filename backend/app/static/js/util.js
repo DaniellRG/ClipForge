@@ -44,7 +44,7 @@ const ICONS = {
   vol: 'M4 9v6h4l5 4V5L8 9z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12', volmute: 'M4 9v6h4l5 4V5L8 9z M17 9l5 6 M22 9l-5 6',
   copy: 'M8 8h12v12H8z M16 8V4H4v12h4', x: 'M6 6l12 12 M18 6L6 18',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M6 11a6 6 0 0 0 12 0 M12 17v4', record: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
-  check: 'M5 12l5 5 9-10', split: 'M12 3v18 M5 8l4 4-4 4 M19 8l-4 4 4 4', fit: 'M4 12h16 M8 8l-4 4 4 4 M16 8l4 4-4 4',
+  rec: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', check: 'M5 12l5 5 9-10', split: 'M12 3v18 M5 8l4 4-4 4 M19 8l-4 4 4 4', fit: 'M4 12h16 M8 8l-4 4 4 4 M16 8l4 4-4 4',
   ripple: 'M4 7h10 M4 12h16 M4 17h10 M17 4l3 3-3 3', yt: 'M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M10 9l5 3-5 3z',
   folder: 'M3 6h6l2 2h10v11H3z', wave: 'M3 12h2 M7 8v8 M11 5v14 M15 9v6 M19 11v2', user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M4 21a8 8 0 0 1 16 0',
   image: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9a1 1 0 1 0 0 .01', speed: 'M12 13l4-5 M4 18a9 9 0 1 1 16 0', bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
@@ -53,14 +53,16 @@ const ICONS = {
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20a2 2 0 0 0 4 0',
   fullscreen: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5', 'fullscreen-exit': 'M9 4v5H4 M15 4v5h5 M9 20v-5H4 M15 20v-5h5',
 };
+// `rec` is a ring with a filled dot inside.
+const svg = name => `<svg viewBox="0 0 24 24"><path d="${ICONS[name] || ''}"${name === 'play' ? ' fill="currentColor"' : ''}/>${name === 'rec' ? '<circle cx="12" cy="12" r="5" fill="currentColor"/>' : ''}</svg>`;
 export function icon(name) {
   const i = document.createElement('i');
   i.dataset.i = name;
-  i.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS[name] || ''}"${name === 'play' ? ' fill="currentColor"' : ''}/></svg>`;
+  i.innerHTML = svg(name);
   return i;
 }
 export function hydrate(root = document) {
-  root.querySelectorAll('i[data-i]').forEach(i => { if (!i.firstChild) i.innerHTML = `<svg viewBox="0 0 24 24"><path d="${ICONS[i.dataset.i] || ''}"${i.dataset.i === 'play' ? ' fill="currentColor"' : ''}/></svg>`; });
+  root.querySelectorAll('i[data-i]').forEach(i => { if (!i.firstChild) i.innerHTML = svg(i.dataset.i); });
 }
 
 export function fmtDur(t) {

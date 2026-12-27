@@ -3,7 +3,7 @@
 // combos use canonical names: modifiers in the order Ctrl, Alt, Shift, then the key ("Ctrl+Shift+F", "Space").
 // `typing: true` keeps the shortcut active inside text fields (save, palette).
 
-export const GROUPS = ['General', 'Reproducción', 'Edición', 'Clip seleccionado', 'Línea de tiempo', 'Paneles'];
+export const GROUPS = ['General', 'Grabación', 'Reproducción', 'Edición', 'Clip seleccionado', 'Línea de tiempo', 'Paneles'];
 
 export const SHORTCUTS = [
   // General
@@ -16,6 +16,8 @@ export const SHORTCUTS = [
   { id: 'jobs', combos: ['Ctrl+J'], label: 'Trabajos en segundo plano', group: 'General' },
   { id: 'settings', combos: ['Ctrl+,'], label: 'Ajustes', group: 'General' },
   { id: 'help', combos: ['F1', 'Shift+?'], label: 'Ayuda y atajos', group: 'General' },
+  // Screen recording. Its hotkey is configurable and, on Windows, global: see setRecordShortcut.
+  { id: 'record', combos: ['Ctrl+Alt+R'], label: 'Grabar pantalla (empezar o detener)', group: 'Grabación', typing: true, external: true },
   // Playback
   { id: 'play', combos: ['Space', 'K'], label: 'Reproducir / pausar', group: 'Reproducción' },
   { id: 'frameBack', combos: ['ArrowLeft'], label: 'Fotograma anterior', group: 'Reproducción' },
@@ -81,9 +83,20 @@ export function comboOf(e) {
 }
 
 const BY_COMBO = new Map();
-for (const s of SHORTCUTS) for (const c of s.combos) {
+for (const s of SHORTCUTS) for (const c of s.external ? [] : s.combos) {
   if (BY_COMBO.has(c)) throw new Error(`Shortcut ${c} is assigned twice`);
   BY_COMBO.set(c, s);
+}
+
+// The recording hotkey comes from the settings. `inPage` is true only for the browser fallback: on Windows the
+// backend registers it globally, so dispatching it here too would toggle twice. An `external` entry is listed
+// in Help but never dispatched. A combo already taken by another shortcut is never stolen.
+export function setRecordShortcut(combo, inPage) {
+  const s = shortcutById('record');
+  if (BY_COMBO.get(s.combos[0]) === s) BY_COMBO.delete(s.combos[0]);
+  s.combos = [combo];
+  s.external = !inPage;
+  if (inPage && !BY_COMBO.has(combo)) BY_COMBO.set(combo, s);
 }
 
 // The shortcut a key event triggers, or null. Inside text fields only `typing` shortcuts count.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SHORTCUTS, GROUPS, comboOf, findShortcut, keyLabel, prettyCombo, helpRows } from '../../app/static/js/shortcuts.js';
+import { SHORTCUTS, GROUPS, comboOf, findShortcut, keyLabel, prettyCombo, helpRows, setRecordShortcut } from '../../app/static/js/shortcuts.js';
 
 const ev = (key, mods = {}) => ({ key, code: mods.code || '', ctrlKey: !!mods.ctrl, metaKey: !!mods.meta, altKey: !!mods.alt, shiftKey: !!mods.shift });
 
@@ -79,4 +79,20 @@ test('labels for tooltips and the Help dialog', () => {
   assert.deepEqual(rows.map(r => r.group), GROUPS);
   assert.ok(rows.every(r => r.items.length > 0));
   assert.deepEqual(rows.find(r => r.group === 'Edición').items.find(i => i.label === 'Rehacer').keys, ['Ctrl+Shift+Z', 'Ctrl+Y']);
+});
+
+test('recording row: shown in Help, dispatched in the page only when asked to', () => {
+  const press = () => findShortcut(ev('r', { ctrl: true, alt: true }), { typing: true });
+  const keys = () => helpRows().find(r => r.group === 'Grabación').items[0].keys;
+  assert.equal(press(), null);                       // Windows: the backend owns the global hotkey
+  assert.deepEqual(keys(), ['Ctrl+Alt+R']);
+  setRecordShortcut('Ctrl+Shift+F9', false);
+  assert.deepEqual(keys(), ['Ctrl+Shift+F9']);
+  assert.equal(findShortcut(ev('F9', { ctrl: true, shift: true })), null);
+  setRecordShortcut('Ctrl+Alt+R', true);             // browser fallback: the page handles it
+  assert.equal(press().id, 'record');
+  setRecordShortcut('Ctrl+S', true);                 // never steals an existing shortcut
+  assert.equal(findShortcut(ev('s', { ctrl: true })).id, 'save');
+  assert.equal(press(), null);
+  setRecordShortcut('Ctrl+Alt+R', false);
 });

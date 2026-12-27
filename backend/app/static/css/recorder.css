@@ -1,0 +1,20 @@
+/* Top-bar record button and recorder dialog (js/recorder.js). */
+#top #btn-rec{padding:0 9px;font-weight:600;font-variant-numeric:tabular-nums}
+#btn-rec i[data-i]{width:18px;height:18px;color:#ff4d4d;animation:rec-pulse 2.4s ease-in-out infinite}
+#top #btn-rec[data-state=recording]{background:var(--ok);color:#052b17;border-radius:999px;padding:0 13px 0 10px;font-weight:700}
+#top #btn-rec[data-state=recording]:hover{filter:brightness(1.08)}
+#btn-rec[data-state=recording] i[data-i]{color:inherit;animation:rec-blink 1s steps(2,jump-none) infinite}
+#top #btn-rec[data-state=starting],#top #btn-rec[data-state=stopping]{background:var(--panel3);color:var(--text);border-radius:999px;cursor:progress}
+#btn-rec[data-state=starting] i[data-i],#btn-rec[data-state=stopping] i[data-i]{color:var(--accent);animation-duration:.8s}
+#btn-rec .rec-label[hidden]{display:none}
+@keyframes rec-pulse{50%{opacity:.4}}
+@keyframes rec-blink{from{opacity:1}to{opacity:.2}}
+@media (prefers-reduced-motion:reduce){#btn-rec i[data-i],#btn-rec[data-state] i[data-i]{animation:none}}
+
+.rec-form{width:min(80vw,440px)}
+.rec-form .rec-sw{margin:0 0 9px 104px}
+.rec-hotkey{width:100%;font-variant-numeric:tabular-nums}
+.rec-hotkey.capturing{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.rec-error{margin:-3px 0 9px 104px;color:var(--danger);font-size:12px}
+.rec-error[hidden]{display:none}
+.rec-hint{margin:12px 0 0}

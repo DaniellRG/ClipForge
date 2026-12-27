@@ -9,6 +9,7 @@ import { buildRail, renderLibrary, setTab } from './library.js';
 import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJobsBadge, openProjects, openStyles, openSettings, openHelp, openPalette } from './dialogs.js';
 import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand } from './actions.js';
 import { findShortcut, keyLabel } from './shortcuts.js';
+import { toggleRecording } from './recorder.js';
 
 async function init() {
   hydrate(document);
@@ -83,6 +84,7 @@ const HANDLERS = {
   start: () => seek(0), end: () => seek(duration()), fullscreen: toggleFullscreen, guides: clickEl('#tp-guides'),
   undo, redo, selectAll, deselect: () => select(null), split: splitAtPlayhead, delete: () => deleteSel(false), rippleDelete: () => deleteSel(true),
   captions: () => autoCaptions(),
+  record: toggleRecording,
   'clip:copy': () => { const c = selClip(); if (!c) return false; runClipCommand('copy', c); },   // nothing selected: the browser copies text
   'clip:paste': clip('paste'), 'clip:duplicate': () => { if (S.sel) duplicateClip(S.sel); else toast('Seleccioná un clip primero.'); },
   'clip:trimLeft': clip('trimLeft'), 'clip:trimRight': clip('trimRight'), 'clip:join': clip('join'), 'clip:freeze': clip('freeze'),

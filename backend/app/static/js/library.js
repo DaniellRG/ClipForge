@@ -8,7 +8,7 @@ import { FILTERS as LOOK_FILTERS, FILTER_CATEGORIES, VFX, VFX_CATEGORIES, VFX_DE
 import { clearBeats } from './beats.js';
 import { OVERLAY_TRACK_NAME, overlayTileState, groupOverlays, overlayTarget, overlayTrackFor, overlayVideoItem, overlaySizeText } from './overlays.js';
 import { captionPicker, captionPlacement, captionFineControls, searchBox, groupedItems } from './inspector.js';
-import { openYoutube, openYoutubeClips, openRecord, openHooks, openStyles } from './dialogs.js';
+import { openYoutube, openYoutubeClips, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
 import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
@@ -66,7 +66,6 @@ function importMenuItems(others) {
     { label: 'Archivos del equipo…', run: () => emit('import-files') },
     { label: 'YouTube…', run: openYoutube },
     { label: 'Clips desde enlace (YouTube, Twitch, Kick)…', run: openYoutubeClips },
-    { label: 'Grabar…', run: () => openRecord(f => importMany([f], true)) },
     { label: 'Lista de cortes…', run: pickCutList },
     ...(others.length ? [{ separator: true }, { label: `Medios de otros proyectos (${others.length})…`, run: openOtherMedia }] : []),
   ];

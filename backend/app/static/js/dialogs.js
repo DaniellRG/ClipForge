@@ -749,38 +749,6 @@ export function openYoutubeClips() {
   });
 }
 
-// ---------- grabar pantalla ----------
-export function openRecord(onFile) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('Tu navegador no permite grabar pantalla.', 'err');
-  let mic = true, sys = true, rec = null, chunks = [], streams = [];
-  const status = h('p', { class: 'hint' }, 'Elegí qué grabar y tocá Empezar. Se guarda en tu biblioteca.');
-  const tog = (label, get, set) => { const flip = () => { set(!get()); t.classList.toggle('on', get()); t.setAttribute('aria-checked', String(get())); }; const t = h('div', { class: 'tog' + (get() ? ' on' : ''), role: 'switch', tabindex: '0', 'aria-checked': String(get()), 'aria-label': label, onClick: flip, onKeydown: e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } } }); return h('div', { class: 'sw mb' }, t, label); };
-  const stop = () => { if (rec && rec.state !== 'inactive') rec.stop(); };
-  const m = modal({ title: 'Grabar pantalla', body: h('div', {}, tog('Micrófono', () => mic, v => mic = v), tog('Audio del sistema / pestaña', () => sys, v => sys = v), status), onClose: stop, actions: [{ label: 'Cancelar' },
-    { label: 'Empezar a grabar', primary: true, keepOpen: true, onClick: async (e) => {
-      try {
-        const disp = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: sys });
-        streams.push(disp);
-        const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination();
-        if (disp.getAudioTracks().length) ctx.createMediaStreamSource(new MediaStream(disp.getAudioTracks())).connect(dest);
-        if (mic) { try { const ms = await navigator.mediaDevices.getUserMedia({ audio: true }); streams.push(ms); ctx.createMediaStreamSource(ms).connect(dest); } catch (er) { toast('No pude usar el micrófono.'); } }
-        const out = new MediaStream([...disp.getVideoTracks(), ...dest.stream.getAudioTracks()]);
-        rec = new MediaRecorder(out, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm' });
-        rec.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
-        rec.onstop = async () => {
-          streams.forEach(s => s.getTracks().forEach(t => t.stop())); ctx.close();
-          const f = new File([new Blob(chunks, { type: 'video/webm' })], `grabacion_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`);
-          m.close(); onFile && onFile(f);
-        };
-        disp.getVideoTracks()[0].addEventListener('ended', stop);
-        rec.start(1000);
-        status.textContent = '● Grabando… tocá “Detener” cuando termines.';
-        e.target.textContent = 'Detener y guardar'; e.target.onclick = stop;
-      } catch (er) { toast('No se pudo empezar: ' + er.message, 'err'); }
-      return false;
-    } }] });
-}
-
 // ---------- recorte con rectángulo ----------
 // Devuelve {x,y,w,h} (fracciones del video) o null si "Omitir". `ratio` = ancho/alto de la zona donde se verá (para la opción "mantener proporción").
 export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop = false) {

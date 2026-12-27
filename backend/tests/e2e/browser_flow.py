@@ -76,6 +76,121 @@ def shot(page, name):
         page.screenshot(path=str(SHOTS / f"{name}.png"))
 
 
+REC_SETTINGS = {"monitor": 0, "resolution": "native", "fps": 60, "mic": None, "system_audio": True, "encoder": "auto", "hotkey": "Ctrl+Alt+R"}
+
+
+def mock_recorder(context, supported=True):
+    """Fake /api/record/* so the e2e never records the screen nor registers anything. Returns the mutable state."""
+    mock = {"settings": dict(REC_SETTINGS), "status": {"state": "idle", "elapsed": 0, "size_bytes": 0, "error": None, "last": None}, "calls": []}
+
+    def handle(route):
+        request = route.request
+        name = request.url.split("?")[0].rsplit("/", 1)[-1]
+        body = json.loads(request.post_data or "{}") if request.method == "POST" else None
+        if request.method == "POST":
+            mock["calls"].append((name, body))
+        if name == "options":
+            payload = {"supported": supported, "platform": "win32" if supported else "linux",
+                       "monitors": [{"index": 0, "name": "Monitor principal", "width": 2560, "height": 1440, "primary": True},
+                                    {"index": 1, "name": "Monitor 2", "width": 1920, "height": 1080, "primary": False}] if supported else [],
+                       "mics": ["Micrófono (USB Audio)"] if supported else [], "system_audio": supported,
+                       "encoders": [{"id": "h264_nvenc", "label": "NVIDIA H.264 (GPU)"}] if supported else [],
+                       "settings": mock["settings"], "hotkey_ok": True, "hotkey_error": None}
+        elif name == "settings":
+            mock["settings"].update(body)
+            payload = {"settings": mock["settings"], "hotkey_ok": True, "hotkey_error": None}
+        elif name in ("start", "stop"):
+            mock["status"]["state"] = "recording" if name == "start" else "idle"
+            payload = {"ok": True, "status": mock["status"]}
+        else:
+            payload = mock["status"]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+    context.route("**/api/record/**", handle)
+    return mock
+
+
+def recorder_steps(page, mock):
+    button = page.locator("#top #btn-rec")
+    step("the top bar has the record button with its label and hotkey",
+         button.count() == 1 and button.get_attribute("aria-label") == "Grabar pantalla" and "Ctrl+Alt+R" in (button.get_attribute("title") or ""))
+    page.locator("#library .split-arrow").click()
+    menu = [t.strip() for t in page.get_by_role("menuitem").all_inner_texts()]
+    page.keyboard.press("Escape")
+    step("the Importar menu no longer offers Grabar", menu and not any("Grabar" in t for t in menu), f"{menu}")
+    shot(page, "record-idle")
+    button.click()
+    dialog = page.locator(".modal", has_text="Grabar pantalla")
+    dialog.wait_for()
+    options = lambda label: dialog.get_by_label(label).locator("option").all_inner_texts()
+    step("the recorder dialog offers monitor, resolution, FPS, microphone and encoder",
+         options("Monitor")[0] == "Monitor principal · 2560×1440 (principal)" and options("Resolución") == ["Nativa (2560×1440)", "1440p", "1080p", "720p"]
+         and options("FPS") == ["30", "60", "120"] and options("Micrófono") == ["Sin micrófono", "Micrófono (USB Audio)"]
+         and options("Codificador")[0] == "Automático (recomendado)", f"{options('Resolución')}, {options('FPS')}")
+    dialog.get_by_label("Monitor").select_option("1")
+    step("the resolutions follow the chosen monitor", options("Resolución") == ["Nativa (1920×1080)", "1080p", "720p"], f"{options('Resolución')}")
+    dialog.get_by_label("FPS").select_option("120")
+    saved = wait_for(lambda: (page.wait_for_timeout(50), mock["settings"]["fps"] == 120 and mock["settings"]["monitor"] == 1)[1], 5)
+    step("changing an option saves it", saved, f"{mock['settings']}")
+    hotkey = dialog.locator("#rec-hotkey")
+    hotkey.click()
+    page.keyboard.press("Escape")
+    cancelled = dialog.is_visible() and hotkey.inner_text() == "Ctrl+Alt+R"
+    hotkey.click()
+    page.keyboard.press("Control+Shift+F9")
+    saved = wait_for(lambda: (page.wait_for_timeout(50), mock["settings"]["hotkey"] == "Ctrl+Shift+F9")[1], 5)
+    step("the hotkey field captures a combination and Escape cancels without closing the dialog",
+         cancelled and saved and hotkey.inner_text() == "Ctrl+Shift+F9", f"cancel={cancelled}, {mock['settings']['hotkey']}")
+    shot(page, "record-dialog")
+    dialog.get_by_role("button", name="Empezar a grabar").click()
+    started = wait_for(lambda: (page.wait_for_timeout(50), dialog.count() == 0)[1], 5)
+    mock["status"].update(state="recording", elapsed=42)
+    shown = wait_for(lambda: (page.wait_for_timeout(100), "00:42" in button.inner_text())[1], 6)
+    color = button.evaluate("e => getComputedStyle(e).backgroundColor")
+    step("while recording the button turns green and shows the elapsed time",
+         started and shown and button.get_attribute("data-state") == "recording" and color == "rgb(76, 217, 138)"
+         and any(n == "start" for n, _ in mock["calls"]), f"{button.inner_text()!r}, {color}")
+    shot(page, "record-button")
+    page.keyboard.press("F1")
+    help_dialog = page.locator(".modal", has_text="Atajos y ayuda")
+    group = help_dialog.locator(".help-group", has_text="Grabación")
+    step("Help lists the recording shortcut with the configured hotkey", group.count() == 1 and "Ctrl+Shift+F9" in group.inner_text())
+    page.keyboard.press("Escape")
+    button.click()
+    stopped = wait_for(lambda: (page.wait_for_timeout(50), button.get_attribute("data-state") == "idle")[1], 5)
+    step("clicking the button while recording stops it", stopped and any(n == "stop" for n, _ in mock["calls"]))
+    mock["status"]["last"] = {"seq": 1, "asset_id": None, "name": "grabacion_e2e"}
+    told = wait_for(lambda: (page.wait_for_timeout(100), "Grabación guardada: grabacion_e2e" in page.locator("#toast-root").inner_text())[1], 8)
+    stored = page.evaluate("JSON.parse(localStorage.getItem('cfs.notifs')||'[]').map(n => n.key)")
+    step("a finished recording is announced with a toast and a notification", told and any(k.startswith("rec:1") for k in stored), f"{stored}")
+    page.evaluate("localStorage.removeItem('cfs.notifs')")
+
+
+def recorder_fallback_steps(browser):
+    """Without native support (Linux) the page records with getDisplayMedia and handles the hotkey itself."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    mock_recorder(context, supported=False)
+    context.add_init_script("navigator.mediaDevices.getDisplayMedia = c => { window.__capture = c; return Promise.reject(new Error('cancelado en la prueba')); };")
+    page = context.new_page()
+    page.goto(BASE)
+    page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+    page.wait_for_timeout(800)
+    page.locator("#btn-rec").click()
+    dialog = page.locator(".modal", has_text="Grabar pantalla")
+    dialog.wait_for()
+    dialog.get_by_label("FPS").select_option("60")
+    dialog.get_by_label("Resolución").select_option("1080")
+    step("the browser fallback dialog offers only what applies (resolution, FPS, audio)",
+         dialog.get_by_label("Monitor").count() == 0 and dialog.get_by_label("Codificador").count() == 0 and dialog.get_by_role("switch").count() == 2)
+    shot(page, "record-dialog-fallback")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+Alt+r")
+    capture = wait_for(lambda: (page.wait_for_timeout(50), page.evaluate("window.__capture"))[1], 5)
+    step("in the fallback Ctrl+Alt+R starts a capture with the chosen FPS and height",
+         bool(capture) and capture["video"] == {"frameRate": 60, "height": 1080}, f"{capture}")
+    context.close()
+
+
 def make_media(ffmpeg, folder):
     clip = folder / "synthetic.mp4"
     subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40,drawbox=c=red:t=fill:enable='between(t,20,30)'",
@@ -107,6 +222,7 @@ def main():
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="msedge", headless=True)
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            recorder = mock_recorder(ctx)
             page = ctx.new_page()
             page.on("pageerror", lambda e: js_errors.append(f"A: {e}"))
             page.on("response", lambda r: r.status >= 400 and http_errors.append(f"{r.status} {r.request.method} {r.url.replace(BASE, '')}"))
@@ -145,6 +261,8 @@ def main():
                  page.locator("#notif-panel .notif-item").count() == 0 and page.evaluate("JSON.parse(localStorage.getItem('cfs.notifs')||'[]').length") == 0)
             page.keyboard.press("Escape")
 
+            recorder_steps(page, recorder)
+
             # --- shortcuts registry: panels, Help listing, fullscreen preview ---
             page.locator("body").click(position={"x": 5, "y": 300})
             page.keyboard.press("Alt+2")
@@ -153,7 +271,7 @@ def main():
             page.keyboard.press("F1")
             helpdlg = page.locator("#modal-root .help-grid")
             step("F1 opens Help with every shortcut group",
-                 helpdlg.is_visible() and page.locator("#modal-root .help-group").count() == 6
+                 helpdlg.is_visible() and page.locator("#modal-root .help-group").count() == 7
                  and "Vista previa en pantalla completa" in helpdlg.inner_text())
             page.keyboard.press("Escape")
             full = page.locator("#tp-full")
@@ -1377,7 +1495,7 @@ def main():
             closed_outside = page.get_by_role("menu").count() == 0
             haspopup = page.locator("#library .split-arrow").get_attribute("aria-haspopup")
             step("the Importar split button opens an accessible menu with the import paths; arrows move, Esc and an outside click close it",
-                 items[:5] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Grabar…", "Lista de cortes…"] and len(items) in (5, 6)
+                 items[:4] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Lista de cortes…"] and len(items) in (4, 5)
                  and first_focus == "Archivos del equipo…" and second_focus == "YouTube…" and closed_by_esc and focus_back and closed_outside and haspopup == "menu",
                  f"items={items}, focus={first_focus!r}/{second_focus!r}, esc={closed_by_esc}, back={focus_back}, outside={closed_outside}")
             chips_all = chip_texts()
@@ -1440,9 +1558,9 @@ def main():
             cards_back = page.locator(".card").count()
             api("/api/projects/%d" % pid1, "DELETE")
             step("projects list shows a thumbnail of what each project contains", bool(thumb_ok))
-            step("the Importar menu lists the six import paths when other projects have media",
-                 menu_labels[:5] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Grabar…", "Lista de cortes…"]
-                 and len(menu_labels) == 6 and menu_labels[5].startswith("Medios de otros proyectos (") and menu_labels[5].endswith(")…"), f"{menu_labels}")
+            step("the Importar menu lists the five import paths when other projects have media",
+                 menu_labels[:4] == ["Archivos del equipo…", "YouTube…", "Clips desde enlace (YouTube, Twitch, Kick)…", "Lista de cortes…"]
+                 and len(menu_labels) == 5 and menu_labels[4].startswith("Medios de otros proyectos (") and menu_labels[4].endswith(")…"), f"{menu_labels}")
             step("a new project starts with an empty library and can bring media in from other projects; the old project keeps its media",
                  cards0 > 0 and cards_new == 0 and offered > 0 and bool(cards_added) and cards_back == cards0,
                  f"before={cards0}, new={cards_new}, offered={offered}, added={bool(cards_added)}, back={cards_back}")
@@ -1585,6 +1703,7 @@ def main():
                  and clear_state["selected"] is None and clear_state["time"] == 0 and restored,
                  f"cancel unchanged={cancel_unchanged}, cleared={cleared}, media kept={clear_state['media'] == clear_before['media']}, undo restored={restored}")
 
+            recorder_fallback_steps(browser)
             browser.close()
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
         # Expected: the deliberate stale save (409) and media requests while the source was missing (404).
