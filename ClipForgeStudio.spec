@@ -1,5 +1,5 @@
 # PyInstaller onedir build. FFmpeg, WebView2 Runtime, and AI models are not bundled.
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 from pathlib import Path
 
 root = Path(SPECPATH)
@@ -10,7 +10,7 @@ datas = [
     (str(root / "THIRD-PARTY-NOTICES.md"), "."),
 ]
 binaries = []
-hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "app.argos_compat", "waitress", "webview", "webview.platforms.edgechromium"]
+hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "app.argos_compat", "app.recorder", "app.recorder_win", "waitress", "webview", "webview.platforms.edgechromium"]
 for package in (
     "flask", "waitress", "numpy", "cv2", "faster_whisper", "ctranslate2",
     "yt_dlp", "argostranslate", "webview", "clr_loader", "pythonnet",
@@ -19,6 +19,10 @@ for package in (
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_hiddenimports
+
+# System audio capture of the screen recorder: soundcard reads its C header (.h) at import time.
+datas += collect_data_files("soundcard")
+hiddenimports += ["soundcard", "soundcard.mediafoundation", "_cffi_backend"]
 
 a = Analysis(
     [str(root / "backend" / "desktop_entry.py")],

@@ -1679,6 +1679,10 @@ from . import giphy, packs  # noqa: E402
 packs.register(app)
 giphy.register(app)
 
+# Native screen recorder (Windows) and its global hotkey.
+from . import recorder  # noqa: E402
+recorder.register(app)
+
 
 def run(host="127.0.0.1", port=None, open_browser=False):
     port = int(port or os.getenv("CLIPFORGE_PORT") or 8000)
@@ -1697,11 +1701,14 @@ def run(host="127.0.0.1", port=None, open_browser=False):
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
     print(f"ClipForge Studio en {url}  (cerrá esta ventana para salir)")
+    recorder.start_hotkey()
     try:
         from waitress import serve
         serve(app, host=host, port=port, threads=16, max_request_body_size=20 * 1024 ** 3)
     except ImportError:
         app.run(host=host, port=port, threaded=True)
+    finally:
+        recorder.shutdown()     # a recording in progress is saved, not lost
     return 0
 
 

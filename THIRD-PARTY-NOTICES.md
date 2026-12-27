@@ -20,6 +20,8 @@ Full license texts are in each project's repository and inside the installed `_i
 | yt-dlp | Unlicense (public domain) |
 | Argos Translate | MIT |
 | pywebview | BSD-3-Clause |
+| SoundCard (system audio for screen recording) | BSD-3-Clause |
+| cffi, pycparser | MIT / BSD-3-Clause |
 | pythonnet, clr-loader | MIT |
 | PyInstaller bootloader | GPL-2.0-or-later with the PyInstaller exception, which permits distributing the built application under any license |
 | certifi | MPL-2.0 |

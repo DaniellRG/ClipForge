@@ -94,7 +94,7 @@ def run() -> int:
     from . import av_stub
     av_stub.ensure()
 
-    from . import main, updates
+    from . import main, recorder, updates
 
     updates.register(main.app)
     server = create_server(
@@ -113,6 +113,7 @@ def run() -> int:
             raise RuntimeError("ClipForge no respondió al iniciar. Reiniciá la aplicación.")
 
         main.startup_housekeeping()   # same sweeps as the browser run: jobs, caches, render dirs
+        recorder.start_hotkey()       # global record shortcut (Windows only)
 
         root = _resource_root()
         icon = root / "packaging" / "assets" / ("clipforge.ico" if sys.platform == "win32" else "clipforge.png")
@@ -130,6 +131,10 @@ def run() -> int:
         webview.start(**options)
         return 0
     finally:
+        try:
+            recorder.shutdown()   # a recording in progress is saved before the app exits
+        except Exception:
+            pass
         server.close()
         server_thread.join(timeout=5)
         _release_single_instance(lock)
