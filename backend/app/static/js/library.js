@@ -10,6 +10,7 @@ import { OVERLAY_TRACK_NAME, overlayTileState, groupOverlays, overlayTarget, ove
 import { captionPicker, captionPlacement, captionFineControls, searchBox, groupedItems } from './inspector.js';
 import { openYoutube, openYoutubeClips, openHooks, openStyles } from './dialogs.js';
 import { openMenu } from './ctxmenu.js';
+import { clickSelect, marqueeCards, mergeHits, selectAll, pruneSelection } from './mediaselect.js';
 import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
 import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
@@ -30,7 +31,7 @@ const sec = (t, ...k) => h('div', { class: 'sec' }, h('h4', {}, t), ...k);
 
 // ---------- Medios ----------
 // State of the Medios panel that survives its re-renders (the typed search; filter and sort persist in settings).
-const mediaUi = { query: '' };
+const mediaUi = { query: '', selection: { ids: [], anchor: null }, order: [] };
 const peaksCache = new Map();   // asset id -> Promise of the 0..99 peak list (empty when there is no waveform)
 const scenesCache = new Map();
 function loadPeaks(id) {
@@ -71,7 +72,7 @@ function importMenuItems(others) {
   ];
 }
 function mediaCard(a) {
-  const card = h('div', { class: 'card', draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
+  const card = h('div', { class: 'card', tabindex: '-1', 'data-id': String(a.id), draggable: a.missing ? 'false' : 'true', title: a.missing ? 'Falta el archivo de origen' : 'Arrastrá a la línea de tiempo · doble clic para agregar' },
     h('div', { class: 'im', style: a.kind === 'audio' ? {} : { backgroundImage: `url(/api/assets/${a.id}/thumb)` } }, a.kind === 'audio' ? [icon('wave'), waveThumb(a)] : null),
     h('span', { class: 'du' }, a.missing ? 'Falta el archivo' : (a.kind === 'image' ? 'IMG' : fmtDur(a.duration_ms / 1000))), a.transcribed ? h('span', { class: 'tag' }, 'TXT') : null,
     h('button', { class: 'add', disabled: !!a.missing, title: 'Agregar a la línea de tiempo', 'aria-label': `Agregar ${a.name} a la línea de tiempo`, onClick: e => { e.stopPropagation(); addAssetClip(a); } }, icon('plus')),
@@ -100,12 +101,91 @@ function mediaCard(a) {
       } }, icon('x')),
     h('div', { class: 'nm' }, a.name));
   card.querySelector('.del').classList.add('reveal');
+  card.addEventListener('click', e => {
+    if (e.target.closest('button,input')) return;
+    mediaUi.selection = clickSelect(mediaUi.selection, a.id, mediaUi.order, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
+    card.focus({ preventScroll: true });
+    paintSelection();
+  });
   if (!a.missing) {
     card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-cf-asset', String(a.id)); e.dataTransfer.effectAllowed = 'copy'; });
     card.addEventListener('dblclick', () => addAssetClip(a));
   }
   return card;
 }
+// ---------- Medios: multi-selection ----------
+// Selecting only repaints classes and the toolbar: re-rendering would break drags and lose focus.
+function paintSelection() {
+  const ids = new Set(mediaUi.selection.ids);
+  root.querySelectorAll('.card[data-id]').forEach(card => {
+    const on = ids.has(+card.dataset.id);
+    card.classList.toggle('selected', on);
+    card.setAttribute('aria-selected', String(on));
+  });
+  const del = root.querySelector('.mp-del');
+  if (del) { del.hidden = !ids.size; del.textContent = `Eliminar (${ids.size})`; }
+}
+function clearSelection() { mediaUi.selection = { ids: [], anchor: null }; paintSelection(); }
+let deletingSelection = false;
+async function deleteSelection() {
+  const ids = [...mediaUi.selection.ids], n = ids.length;
+  if (!n || deletingSelection) return;
+  deletingSelection = true;
+  try {
+    const many = n === 1 ? '1 medio' : `${n} medios`;
+    if (!await confirmBox(`Eliminar ${many}`, `${n === 1 ? 'Se quitará' : 'Se quitarán'} ${many} de la biblioteca.`, 'Eliminar')) return;
+    let failed = 0;
+    for (const id of ids) {
+      // Same rule as the single delete: media used by the open project (maybe not saved yet) stays.
+      if (S.p.clips.some(c => c.asset === id)) { failed++; continue; }
+      try { await api('/api/assets/' + id, { method: 'DELETE' }); }
+      catch { failed++; }
+    }
+    try { await loadAssets(); }
+    catch (error) { toast(error.message, 'err'); }
+    if (failed) toast(`${failed === 1 ? 'No se pudo eliminar 1 medio' : `No se pudieron eliminar ${failed} medios`}: puede que ${failed === 1 ? 'esté' : 'estén'} en uso en algún proyecto.`, 'err', 6000);
+  } finally { deletingSelection = false; }
+}
+// Rubber band over empty space. Coordinates are relative to the panel's content, so wheel scrolling keeps the origin.
+function startMarquee(panel, down) {
+  if (down.button !== 0 || down.target.closest('.card,.mp-head,.mp-chips,.drop,button,input,select,a,label')) return;
+  const bounds = panel.getBoundingClientRect();
+  if (down.clientX - bounds.left >= panel.clientWidth) return;   // the scrollbar
+  down.preventDefault();
+  panel.focus({ preventScroll: true });
+  const additive = down.ctrlKey || down.metaKey || down.shiftKey, base = [...mediaUi.selection.ids];
+  const point = e => { const r = panel.getBoundingClientRect(); return { x: e.clientX - r.left + panel.scrollLeft, y: e.clientY - r.top + panel.scrollTop }; };
+  const from = point(down);
+  let box = null, last = down;
+  const move = e => {
+    last = e;
+    const to = point(e);
+    if (!box && Math.hypot(to.x - from.x, to.y - from.y) < 4) return;
+    if (!box) { box = h('div', { class: 'marquee' }); panel.append(box); }
+    Object.assign(box.style, { left: `${Math.min(from.x, to.x)}px`, top: `${Math.min(from.y, to.y)}px`, width: `${Math.abs(to.x - from.x)}px`, height: `${Math.abs(to.y - from.y)}px` });
+    const r = panel.getBoundingClientRect(), dx = panel.scrollLeft - r.left, dy = panel.scrollTop - r.top;
+    const cards = [...panel.querySelectorAll('.card[data-id]')].map(card => { const c = card.getBoundingClientRect(); return { id: +card.dataset.id, left: c.left + dx, right: c.right + dx, top: c.top + dy, bottom: c.bottom + dy }; });
+    mediaUi.selection = { ids: mergeHits(base, marqueeCards({ x0: from.x, y0: from.y, x1: to.x, y1: to.y }, cards), additive), anchor: mediaUi.selection.anchor };
+    paintSelection();
+  };
+  const scroll = () => move(last);
+  const end = () => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    panel.removeEventListener('scroll', scroll);
+    if (box) box.remove();
+    else if (!additive) clearSelection();   // a plain click on empty space
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  panel.addEventListener('scroll', scroll);
+}
+// Runs before the editor's global shortcuts, so these keys don't also act on the timeline.
+root.addEventListener('keydown', e => {
+  if (S.tab !== 'media' || !mediaUi.selection.ids.length || e.target.closest('input,textarea,select')) return;
+  if (e.key === 'Escape') clearSelection();
+  else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
 function pMedia() {
   const mine = projectAssets(), others = otherAssets().filter(a => !a.missing);
   const counts = countByCategory(mine), filter = effectiveFilter(S.settings.mediaFilter, counts), sort = SORTS.some(s => s[0] === S.settings.mediaSort) ? S.settings.mediaSort : 'recent';
@@ -115,6 +195,9 @@ function pMedia() {
   const drawGrid = () => {
     const list = visibleAssets(mine, { filter, sort, query: mediaUi.query });
     grid.replaceChildren(...list.map(mediaCard));
+    mediaUi.order = list.map(a => a.id);
+    mediaUi.selection = pruneSelection(mediaUi.selection, mediaUi.order);   // never delete what is filtered out of sight
+    queueMicrotask(paintSelection);   // the first draw happens before the panel is in the document
     empty.textContent = list.length ? '' : (mediaUi.query.trim() ? `Ningún medio coincide con “${mediaUi.query.trim()}”.` : 'No hay medios en este filtro.');
     empty.hidden = !!list.length;
   };
@@ -131,8 +214,15 @@ function pMedia() {
       FILTERS.find(f => f[0] === k)[1], h('span', { class: 'n' }, String(counts[k])))));
   const search = searchable ? h('input', { type: 'search', class: 'mp-search', placeholder: 'Buscar medios…', 'aria-label': 'Buscar medios', value: mediaUi.query, onInput: e => { mediaUi.query = e.target.value; drawGrid(); } }) : null;
   const drop = h('div', { class: 'drop', onClick: () => emit('import-files') }, 'Soltá archivos acá o tocá para importar', h('br'), h('span', { class: 'small' }, 'Video · audio · imágenes'));
-  return [head('Medios'), body(h('div', { class: 'mp-head' }, split, mine.length > 1 ? sortBtn : null),
-    mine.length ? [chips, search, empty, grid] : drop)];
+  const selectionBar = h('div', { class: 'mp-selbar' },
+    h('button', { class: 'btn sm mp-selall', type: 'button', onClick: () => { mediaUi.selection = selectAll(mediaUi.order); paintSelection(); } }, 'Seleccionar todo'),
+    h('button', { class: 'btn sm mp-del', type: 'button', hidden: true, onClick: deleteSelection }));
+  const panel = body(h('div', { class: 'mp-head' }, split, mine.length > 1 ? sortBtn : null),
+    mine.length ? [chips, search, selectionBar, empty, grid] : drop);
+  panel.classList.add('mp-body');
+  panel.tabIndex = -1;
+  panel.addEventListener('pointerdown', e => startMarquee(panel, e));
+  return [head('Medios'), panel];
 }
 // Media imported in other projects: picking one adds it to this project's library (nothing is copied or re-imported).
 function openOtherMedia() {

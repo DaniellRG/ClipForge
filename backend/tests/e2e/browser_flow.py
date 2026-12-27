@@ -1529,6 +1529,72 @@ def main():
             page.evaluate("import('/js/store.js').then(m => { delete m.S.settings.mediaFilter; delete m.S.settings.mediaSort; m.saveSettings(); })")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
+            # --- Medios panel: multi-selection (click, Ctrl/Shift, marquee, select all) and deleting the selection ---
+            for i, extra in enumerate(("uno", "dos")):   # images: no waveform to fetch
+                still = scratch / f"{extra}.png"
+                subprocess.run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={('blue', 'green')[i]}:s=320x200", "-frames:v", "1", str(still)], check=True)
+                page.set_input_files("#file-input", str(still))
+                wait_for(lambda: page.locator("#library .card").count() == 2 + i, 30)
+                page.evaluate(STORE + "m.undo())")   # importing also put it on the timeline
+            page.evaluate(STORE + "m.saveNow())")
+            card_of = lambda name: page.locator("#library .card", has=page.locator(".nm", has_text=name))
+            picked = lambda: sorted(page.locator("#library .card.selected .nm").all_inner_texts())
+            delete_btn = page.locator("#library .mp-del")
+            hidden_at_zero = delete_btn.is_hidden()
+            names = page.locator("#library .card .nm").all_inner_texts()
+            card_of(names[0]).locator(".nm").click()
+            one = picked()
+            card_of(names[2]).locator(".nm").click(modifiers=["Shift"])
+            ranged = picked()
+            card_of(names[1]).locator(".nm").click(modifiers=["Control"])
+            toggled = picked()
+            page.keyboard.press("Escape")
+            escaped = picked()
+            step("library cards: click selects one, Shift+click a range, Ctrl+click toggles, Escape clears",
+                 hidden_at_zero and one == [names[0]] and ranged == sorted(names) and toggled == sorted([names[0], names[2]]) and escaped == [] and delete_btn.is_hidden(),
+                 f"{one} {ranged} {toggled} {escaped}")
+            grid = page.locator("#library .grid").bounding_box()
+            page.mouse.move(grid["x"] + grid["width"] - 2, grid["y"] + grid["height"] + 30)
+            page.mouse.down()
+            page.mouse.move(grid["x"] + 4, grid["y"] + 4, steps=8)
+            band_shown = page.locator("#library .marquee").count() == 1
+            shot(page, "media-marquee")
+            page.mouse.up()
+            banded, label = picked(), delete_btn.inner_text()
+            page.mouse.click(grid["x"] + grid["width"] - 2, grid["y"] + grid["height"] + 30)
+            emptied = picked()
+            box = card_of("uno").bounding_box()
+            page.mouse.move(box["x"] + 30, box["y"] + 20)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 60, box["y"] + 40, steps=5)
+            no_band_on_card = page.locator("#library .marquee").count() == 0
+            page.mouse.up()
+            page.locator("#library .mp-selall").click()
+            everything = picked()
+            step("a rubber band from empty space selects the cards it touches, an empty click clears, a drag on a card starts no band, and Seleccionar todo takes all",
+                 band_shown and banded == sorted(names) and label == "Eliminar (3)" and emptied == [] and no_band_on_card and everything == sorted(names)
+                 and page.locator("#library .marquee").count() == 0, f"{banded} {label!r} {emptied} {everything}")
+            page.keyboard.press("Escape")
+            card_of("uno").locator(".nm").click()
+            card_of("dos").locator(".nm").click(modifiers=["Control"])
+            shot(page, "media-selected")
+            timeline_before = page.evaluate(STORE + "(m.select(m.S.p.clips[0].id), m.S.p.clips.length))")
+            card_of("dos").focus()
+            page.keyboard.press("Delete")
+            confirm = page.locator(".modal", has_text="Eliminar 2 medios")
+            confirm.wait_for()
+            asked = "Se quitarán 2 medios de la biblioteca." in confirm.inner_text()
+            confirm.get_by_role("button", name="Cancelar").click()
+            kept = len(api("/api/assets")[1]) == 3
+            delete_btn.click()
+            page.locator(".modal", has_text="Eliminar 2 medios").get_by_role("button", name="Eliminar", exact=True).click()
+            gone = wait_for(lambda: page.locator("#library .card .nm").all_inner_texts() == ["synthetic"], 10)
+            left = [a["name"] for a in api("/api/assets")[1]]
+            timeline_after = page.evaluate(STORE + "m.S.p.clips.length)")
+            step("deleting the selection asks once, removes those media from the library and leaves the timeline alone",
+                 asked and kept and bool(gone) and left == ["synthetic"] and timeline_after == timeline_before and delete_btn.is_hidden(),
+                 f"asked={asked}, kept on cancel={kept}, left={left}, clips {timeline_before}->{timeline_after}")
+
             # --- per-project library and project thumbnails ---
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
             pid0 = page.evaluate(STORE + "m.S.pid)")
