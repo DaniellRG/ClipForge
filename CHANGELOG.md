@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.0.11
 
 ### Nuevo
 - **Grabar pantalla, renovado (Windows):** botón propio en la barra de arriba (punto rojo; en verde con el tiempo mientras graba). Elegís monitor, resolución, FPS (30/60/120), micrófono, audio del sistema y codificador (usa la placa de video si hay).
