@@ -114,6 +114,12 @@ jobs:
                   # retried while "unreachable", so one transient network error does not block a release
                   # importing a file makes the app run the distro's ffprobe, which must not load the bundle's libraries
                   [ -s upload.code ] || curl -sS -o upload.json -w '%{http_code}' -F "file=@tone.wav" "http://127.0.0.1:$port/api/assets/upload" > upload.code
+                  # the import (ffprobe) runs as a job: wait until it has finished, one way or the other
+                  jid="$(grep -o '"job_id": *[0-9]*' upload.json 2>/dev/null | grep -o '[0-9]*$' || true)"
+                  if [ -n "$jid" ] && ! grep -qE '"status": *"(done|failed|cancelled)"' upload-job.json 2>/dev/null; then
+                    curl -fsS "http://127.0.0.1:$port/api/jobs/$jid" > upload-job.json || true
+                    grep -qE '"status": *"(done|failed|cancelled)"' upload-job.json || continue
+                  fi
                   curl -fsS "http://127.0.0.1:$port/api/update/check?force=1" > update-check.json \
                     && ! grep -q '"reason": *"unreachable"' update-check.json && exit 0
                 fi
@@ -132,7 +138,8 @@ jobs:
             exit 1
           fi
           echo "upload from the running app: HTTP $(cat upload.code 2>/dev/null || echo none) $(cat upload.json 2>/dev/null)"
-          if [ "$(cat upload.code 2>/dev/null)" != "200" ]; then
+          echo "import job: $(cat upload-job.json 2>/dev/null || echo none)"
+          if [ "$(cat upload.code 2>/dev/null)" != "200" ] || ! grep -qE '"status": *"done"' upload-job.json 2>/dev/null; then
             echo "The app on Arch Linux could not import a file with the distro's FFmpeg" >&2
             exit 1
           fi
