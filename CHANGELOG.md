@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.0.13
 
 ### Nuevo
 - **La línea de tiempo se desplaza sola al arrastrar:** si llevás un clip (o su borde) hacia el costado derecho o izquierdo, la línea de tiempo se mueve y el clip la sigue.
