@@ -113,7 +113,7 @@ jobs:
                 if curl -fsS "http://127.0.0.1:$port/api/health" > /dev/null 2>&1; then
                   # retried while "unreachable", so one transient network error does not block a release
                   # importing a file makes the app run the distro's ffprobe, which must not load the bundle's libraries
-                  [ -s upload.json ] || curl -sS -F "file=@tone.wav" "http://127.0.0.1:$port/api/assets/upload" > upload.json
+                  [ -s upload.code ] || curl -sS -o upload.json -w '%{http_code}' -F "file=@tone.wav" "http://127.0.0.1:$port/api/assets/upload" > upload.code
                   curl -fsS "http://127.0.0.1:$port/api/update/check?force=1" > update-check.json \
                     && ! grep -q '"reason": *"unreachable"' update-check.json && exit 0
                 fi
@@ -131,8 +131,8 @@ jobs:
             echo "The app exited on Arch Linux with code $code before the smoke timeout" >&2
             exit 1
           fi
-          echo "upload from the running app: $(cat upload.json 2>/dev/null || echo none)"
-          if [ ! -s upload.json ] || grep -q '"error"' upload.json; then
+          echo "upload from the running app: HTTP $(cat upload.code 2>/dev/null || echo none) $(cat upload.json 2>/dev/null)"
+          if [ "$(cat upload.code 2>/dev/null)" != "200" ]; then
             echo "The app on Arch Linux could not import a file with the distro's FFmpeg" >&2
             exit 1
           fi
