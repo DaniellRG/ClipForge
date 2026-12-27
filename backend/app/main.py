@@ -706,22 +706,52 @@ def youtube_clips_manual():
     return jsonify({"job_id": start_job("youtube-clips", lambda upd: _youtube_manual_job(url, ranges, upd, browser, platform))})
 
 
+_CLIP_COUNT_ERROR = "Elegí entre 1 y 20 sugerencias."
+_CLIP_SECONDS_ERROR = "La duración debe estar entre 5 segundos y 30 minutos."
+
+
+def _clip_seconds(value):
+    if isinstance(value, bool):
+        raise ValueError(_CLIP_SECONDS_ERROR)
+    seconds = float(value)
+    if not 5 <= seconds <= 1800:
+        raise ValueError(_CLIP_SECONDS_ERROR)
+    return seconds
+
+
+def _clip_lengths(value):
+    """Optional [{count, seconds}, ...]: several clip lengths in one request, 20 clips in total."""
+    if not isinstance(value, list) or not value or not all(isinstance(item, dict) for item in value):
+        raise ValueError("Indicá al menos una duración con su cantidad de clips.")
+    lengths = []
+    for item in value:
+        count = item.get("count")
+        if type(count) is not int or count < 1:
+            raise ValueError(_CLIP_COUNT_ERROR)
+        if item.get("seconds") is None:
+            raise ValueError(_CLIP_SECONDS_ERROR)
+        lengths.append((count, _clip_seconds(item["seconds"])))
+    if sum(count for count, _ in lengths) > 20:
+        raise ValueError(_CLIP_COUNT_ERROR)
+    return lengths
+
+
 @app.post("/api/youtube/clips/ai")
 def youtube_clips_ai():
     body = json_object()
     try:
         platform, url = ingest.normalize_clip_url(body.get("url"))
         browser = ingest.normalize_youtube_browser(body.get("browser")) if platform == "youtube" else None
-        if isinstance(body.get("count", 5), bool):
-            raise ValueError("Elegí entre 1 y 20 sugerencias.")
-        count = int(body.get("count", 5))
-        if not 1 <= count <= 20:
-            raise ValueError("Elegí entre 1 y 20 sugerencias.")
-        if isinstance(body.get("duration", 45), bool):
-            raise ValueError("La duración debe estar entre 5 segundos y 30 minutos.")
-        duration_seconds = float(body.get("duration", 45))
-        if not 5 <= duration_seconds <= 1800:
-            raise ValueError("La duración debe estar entre 5 segundos y 30 minutos.")
+        count, duration_seconds, extra = None, None, {}
+        if body.get("lengths") is not None:
+            extra = {"lengths": _clip_lengths(body["lengths"])}
+        else:
+            if isinstance(body.get("count", 5), bool):
+                raise ValueError(_CLIP_COUNT_ERROR)
+            count = int(body.get("count", 5))
+            if not 1 <= count <= 20:
+                raise ValueError(_CLIP_COUNT_ERROR)
+            duration_seconds = _clip_seconds(body.get("duration", 45))
     except (ValueError, TypeError, OverflowError) as e:
         return err(str(e))
     language = body.get("language")
@@ -730,7 +760,7 @@ def youtube_clips_ai():
     model = body.get("model") or WHISPER_MODEL
     if not isinstance(model, str) or model not in {"tiny", "base", "small", "medium"}:
         return err("El modelo de transcripción no es compatible.")
-    return jsonify({"job_id": start_job("youtube-clips-ai", lambda upd: _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser, platform))})
+    return jsonify({"job_id": start_job("youtube-clips-ai", lambda upd: _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser, platform, **extra))})
 
 
 @app.patch("/api/assets/<int:aid>")
@@ -1078,7 +1108,7 @@ def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
         return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
 
 
-def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None, platform="youtube"):
+def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None, platform="youtube", lengths=None):
     temp_asset_id = None
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
         try:
@@ -1087,11 +1117,12 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
             temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
             ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
                           language=language, model=model)
-            target = float(duration_seconds)
-            tmin, tmax = max(5, target - 1), target + 1
-            _score_asset(temp_asset_id, count, tmin, tmax,
-                         lambda progress=None, message=None: upd(73 + (progress or 0) * .07, message or "Buscando los mejores momentos…"),
-                         heatmap=source_info.get("heatmap"))
+            # Longest first: long windows are the hardest to place; later lengths avoid what is already chosen.
+            targets = sorted(lengths or [(count, float(duration_seconds))], key=lambda t: -t[1])
+            for index, (wanted, target) in enumerate(targets):
+                _score_asset(temp_asset_id, wanted, max(5, target - 1), target + 1,
+                             lambda progress=None, message=None: upd(73 + (progress or 0) * .07, message or "Buscando los mejores momentos…"),
+                             replace=index == 0, heatmap=source_info.get("heatmap"))
             rows = q("SELECT * FROM ai_clips WHERE asset_id=? ORDER BY total DESC", (temp_asset_id,))
             suggestions = [_aiclip(row) for row in rows]
             if not suggestions:

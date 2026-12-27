@@ -8,6 +8,7 @@ import { h, icon, hydrate, modal, toast, confirmBox, fmtSize, fmtDur, clamp, tas
 import { formatClock, parseClock } from './timefmt.js';
 import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
 import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
+import { clipLengthsRequest } from './aiclips_lengths.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -373,9 +374,9 @@ export function openYoutubeClips() {
   const barBox = h('div', { class: 'clip-link-bar' });
   const rangeList = h('div', { class: 'list mt' });
   const outputList = h('div', { class: 'list mt' });
-  const count = h('input', { type: 'number', min: '1', max: '20', value: '5', style: { width: '76px' } });
-  const duration = h('input', { type: 'number', min: '5', max: '1800', step: '1', value: '45', style: { width: '76px' }, title: 'Duración objetivo de cada clip' });
-  const durationUnit = h('select', { style: { width: '110px' } }, h('option', { value: 'seconds' }, 'segundos'), h('option', { value: 'minutes' }, 'minutos'));
+  const lengthRows = [];
+  const lengthList = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+  const addLengthButton = h('button', { class: 'btn sm', title: 'Pedir además clips de otra duración', onClick: () => addLengthRow('1') }, 'Agregar duración');
   const browser = h('select', { style: { width: '150px' }, 'aria-label': 'Navegador con sesión de YouTube' },
     h('option', { value: '', selected: true }, 'Sin sesión'),
     h('option', { value: 'chrome' }, 'Google Chrome'), h('option', { value: 'edge' }, 'Microsoft Edge'),
@@ -413,9 +414,7 @@ export function openYoutubeClips() {
           rangeList, createManual),
         h('section', { class: 'clip-card clip-link-ai' },
           h('div', { class: 'clip-link-ai-head' }, icon('sparkle'), h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.')),
-          h('div', { class: 'clip-link-ai-controls' },
-            h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Cantidad'), count),
-            h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Duración'), duration, durationUnit)),
+          lengthList, h('div', { class: 'row' }, addLengthButton),
           analyze, aiNote))),
     outputList,
     h('p', { class: 'hint clip-link-foot' }, 'Los clips no llevan subtítulos automáticos: podés agregarlos al editarlos. Usá solo videos tuyos o con permiso; el video completo no se descarga en este flujo.'));
@@ -488,17 +487,41 @@ export function openYoutubeClips() {
     busy = value;
     url.disabled = value; previewButton.disabled = value; browser.disabled = value;
     setMarking(!value && !!(player || video));
-    createManual.disabled = value || !ranges.length; analyze.disabled = value; count.disabled = value; duration.disabled = value; durationUnit.disabled = value;
+    createManual.disabled = value || !ranges.length; analyze.disabled = value; addLengthButton.disabled = value;
+    for (const r of lengthRows) for (const el of [r.count, r.duration, r.unit, r.remove]) el.disabled = value;
   }
-  durationUnit.addEventListener('change', () => {
-    if (durationUnit.value === 'minutes') {
-      duration.value = (Number(duration.value || 45) / 60).toFixed(1);
-      duration.min = '0.1'; duration.max = '30'; duration.step = '0.1';
-    } else {
-      duration.value = String(Math.round(Number(duration.value || .8) * 60));
-      duration.min = '5'; duration.max = '1800'; duration.step = '1';
-    }
-  });
+  function addLengthRow(initialCount) {
+    const count = h('input', { type: 'number', min: '1', max: '20', value: initialCount, style: { width: '76px' } });
+    const duration = h('input', { type: 'number', min: '5', max: '1800', step: '1', value: '45', style: { width: '76px' }, title: 'Duración objetivo de cada clip' });
+    const unit = h('select', { style: { width: '110px' } }, h('option', { value: 'seconds' }, 'segundos'), h('option', { value: 'minutes' }, 'minutos'));
+    const row = { count, duration, unit };
+    row.remove = h('button', { class: 'btn sm', onClick: () => {
+      lengthRows.splice(lengthRows.indexOf(row), 1);
+      row.el.remove();
+      syncLengthRows();
+    } }, 'Quitar');
+    row.el = h('div', { class: 'clip-link-ai-controls' },
+      h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Cantidad'), count),
+      h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Duración'), duration, unit),
+      row.remove);
+    unit.addEventListener('change', () => {
+      if (unit.value === 'minutes') {
+        duration.value = (Number(duration.value || 45) / 60).toFixed(1);
+        duration.min = '0.1'; duration.max = '30'; duration.step = '0.1';
+      } else {
+        duration.value = String(Math.round(Number(duration.value || .8) * 60));
+        duration.min = '5'; duration.max = '1800'; duration.step = '1';
+      }
+    });
+    lengthRows.push(row);
+    lengthList.append(row.el);
+    syncLengthRows();
+  }
+  // The only row cannot be removed, so it has no remove button.
+  function syncLengthRows() {
+    for (const r of lengthRows) r.remove.style.display = lengthRows.length > 1 ? '' : 'none';
+  }
+  addLengthRow('5');
   function timeField(i, key, label) {
     const input = h('input', { type: 'text', class: 'clip-time', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', 'aria-label': label, title: label + ' del clip (m:ss, h:mm:ss o segundos)' });
     const show = () => { input.value = formatClock(ranges[i][key]); input.dataset.seconds = String(ranges[i][key]); input.classList.remove('bad'); input.removeAttribute('aria-invalid'); };
@@ -720,16 +743,14 @@ export function openYoutubeClips() {
   }
   async function analyzeVideo() {
     if (busy) return;
-    const n = Number(count.value);
     if (!meta || !videoId) return toast('Cargá primero la vista previa del video.', 'err');
-    if (!Number.isInteger(n) || n < 1 || n > 20) return toast('Elegí entre 1 y 20 sugerencias.', 'err');
-    const clipDuration = Number(duration.value) * (durationUnit.value === 'minutes' ? 60 : 1);
-    if (!Number.isFinite(clipDuration) || clipDuration < 5 || clipDuration > 1800) return toast('La duración debe estar entre 5 segundos y 30 minutos.', 'err');
+    const request = clipLengthsRequest(lengthRows.map(r => ({ count: r.count.value, duration: r.duration.value, unit: r.unit.value })));
+    if (request.error) return toast(request.error, 'err');
     setBusy(true);
     outputs = []; selected.clear(); outputList.replaceChildren();
     try {
-      const result = await runJob('Analizando audio y descargando clips…', '/api/youtube/clips/ai', { url: url.value.trim(), count: n,
-        duration: clipDuration, language: S.settings.lang || null, model: S.settings.whisper, browser: browser.value || null });
+      const result = await runJob('Analizando audio y descargando clips…', '/api/youtube/clips/ai', { url: url.value.trim(), ...request.body,
+        language: S.settings.lang || null, model: S.settings.whisper, browser: browser.value || null });
       await showOutputs(result, 'ai');
       toast(result.warning ? `La IA guardó ${result.clips.length} clips; algunos tramos no se pudieron descargar.` : 'La IA preparó los clips editables y se eliminó el video fuente temporal.', result.warning ? 'err' : 'ok');
     } catch { /* runJob ya muestra el error */ } finally { setBusy(false); }
