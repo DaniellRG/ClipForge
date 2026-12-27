@@ -27,9 +27,15 @@ def clean(value):
     return s
 
 
-def unique(folder, stem):
-    """`stem.mp4`, or `stem (2).mp4`, `stem (3).mp4`… when it already exists in `folder`."""
-    name, n = f"{stem}.mp4", 2
-    while (folder / name).exists():
-        name, n = f"{stem} ({n}).mp4", n + 1
-    return name
+def reserve(folder, stem):
+    """Claim `stem.mp4` (or `stem (2).mp4`, `stem (3).mp4`…) in `folder` by creating it empty and exclusively,
+    so an export still rendering keeps its name and a second one never gets the same file.
+    The caller replaces it with the finished video, or deletes it if the export fails."""
+    n = 1
+    while True:
+        name = f"{stem}.mp4" if n == 1 else f"{stem} ({n}).mp4"
+        try:
+            with open(folder / name, "x"):
+                return name
+        except FileExistsError:
+            n += 1

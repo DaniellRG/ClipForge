@@ -1390,7 +1390,7 @@ def _do_export(pid, proj, opts, upd):
     res = str(opts.get("resolution", "1080"))
     typed = export_names.clean(opts.get("filename"))   # the name typed in the export dialog
     if typed:
-        name = export_names.unique(EXPORTS, typed)
+        name = export_names.reserve(EXPORTS, typed)   # an empty placeholder holds the name until the video replaces it
         out = EXPORTS / name
     else:
         base_name = f"{safe(proj.get('name'))}_{pid}_{res}p_{int(time.time())}.mp4"
@@ -1410,7 +1410,7 @@ def _do_export(pid, proj, opts, upd):
                     VALUES(?,?,?,?,?,?,?,?,?)""",
                  (pid, name, str(out), r["width"], r["height"], r["fps"], r["duration_ms"], out.stat().st_size, r["warning"]))
     except Exception:
-        for path in (partial, out if published else None):
+        for path in (partial, out if published or typed else None):   # a reserved placeholder goes too
             if path:
                 try:
                     path.unlink(missing_ok=True)

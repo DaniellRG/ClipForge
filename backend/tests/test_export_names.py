@@ -77,3 +77,19 @@ def test_batch_export_of_ai_clips_names_each_file_after_its_clip(client, fake_re
     assert job["status"] == "done", job
     names = [e["name"] for e in json.loads(job["result"])["exports"]]
     assert names == ["El mejor momento.mp4", "Otro clip.mp4", "El mejor momento (2).mp4"]
+
+
+def test_a_name_picked_for_a_running_export_is_not_given_to_a_second_one(tmp_path):
+    from app import export_names
+    first = export_names.reserve(tmp_path, "Clip")        # export 1 still rendering: nothing published yet
+    second = export_names.reserve(tmp_path, "Clip")
+    assert (first, second) == ("Clip.mp4", "Clip (2).mp4")
+
+
+def test_a_failed_export_leaves_no_reserved_file(client, pid, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("render failed")
+    monkeypatch.setattr(main, "render_project", boom)
+    r = client.post(f"/api/projects/{pid}/export", json={"data": CLIPS, "filename": "Roto"})
+    assert wait_job(r.get_json()["job_id"])["status"] == "failed"
+    assert not (main.EXPORTS / "Roto.mp4").exists()
