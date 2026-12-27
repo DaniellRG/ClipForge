@@ -15,13 +15,13 @@ Platform decision (user, 2026-12-27): full version on Windows; Linux/other keep 
 - **S6** Result: when recording stops, the video becomes a library asset (Medios) and a notification says it was saved.
 
 ## Tasks
-- [ ] T1 S1,S2,S5,S6: backend recorder module.
+- [x] T1 S1,S2,S5,S6: backend recorder module.
   - Contents: FFmpeg ddagrab capture with gdigrab fallback, WASAPI loopback via soundcard, mic via dshow, encoder probe, global hotkey, Win32 overlay, sounds, API, tests.
   - Route: delegated writer A (parallel units, disjoint surfaces).
-- [ ] T2 S1,S3,S4,S6: frontend.
+- [x] T2 S1,S3,S4,S6: frontend.
   - Contents: top-bar record button, recorder dialog, hotkey field, status polling, removing it from the Importar menu, browser fallback, tests.
   - Route: delegated writer B (parallel).
-- [ ] T3 all: integration.
+- [x] T3 all: integration.
   - Contents: e2e, a real short recording on this machine, CHANGELOG and docs.
   - Route: inline.
 
@@ -32,3 +32,15 @@ Platform decision (user, 2026-12-27): full version on Windows; Linux/other keep 
   - The current recorder (dialogs.js openRecord) uses getDisplayMedia, which needs a user gesture and the OS picker, so it cannot be hotkey-driven.
   - The system FFmpeg (Gyan 9.1 via winget) has ddagrab, gfxcapture, gdigrab and dshow.
   - soundcard 0.4.6 (BSD-3) lists WASAPI loopback devices here.
+- **L4** (2026-12-27) Integration:
+  - **Seam test (real server + Edge UI):** the button recorded 720p30 with system audio and imported it. The global hotkey (simulated with keybd_event) started and stopped a recording and imported it.
+  - **Taken default:** Ctrl+Alt+R is owned by another app on this machine. Added a fallback through DEFAULT_HOTKEYS (picked Ctrl+Shift+F9), and the hotkey is stored only when the user chooses one.
+  - **Overlay:** REC and "Guardado ✓" checked visually.
+  - **Checks:** e2e 155/155, and the dry-run build bundles soundcard and _cffi_backend.
+- **L5** (2026-12-27) Concurrency verifier (Risk item 4). S1-S5 PASS; S6 FAIL with 3 blockers:
+  - shutdown while starting;
+  - a late `_idle.set` after a new start;
+  - a cleanup error deleting an asset already imported.
+
+  A slow loopback device was also reported as started. All four were fixed with the verifier's probes as regression tests; recorder tests 60 passed, full 1048 passed, node 345.
+- **L6** (2026-12-27, user, verbatim): "si dale, publica la 1.0.11 y pasala a main".

@@ -250,9 +250,10 @@ class SystemAudio:
         self._thread = threading.Thread(target=self._run, args=(port,), name="clipforge-loopback", daemon=True)
         self._thread.start()
         self._ready.wait(5)
-        if not self._ok:
-            self.stop()
-        return self._ok
+        ok = self._ok
+        if not ok:
+            self.stop()          # a device that opens late is stopped too, so FFmpeg is never left waiting
+        return ok and not self._stop.is_set()
 
     def stop(self):
         self._stop.set()
@@ -484,7 +485,10 @@ class Recorder:
                         _quietly(self._indicator.failed)
 
     def shutdown(self):
-        """Save a running recording before the app exits."""
+        """Save a running recording before the app exits (one still starting is let start, then stopped)."""
+        deadline = time.monotonic() + 15
+        while self.state == "starting" and time.monotonic() < deadline:
+            time.sleep(0.05)
         try:
             self.stop()
         except RecorderError:
@@ -521,8 +525,9 @@ class Recorder:
                 self.last = {"seq": seq, "asset_id": asset["asset_id"], "name": name}
             if crashed:
                 error = "La grabación se cortó: " + (_last_line(session.logfile) or "FFmpeg se cerró solo.")
-            session.mkv.unlink(missing_ok=True)
-            session.logfile.unlink(missing_ok=True)
+            # the asset is in the library now: a locked temp file must not make it look failed
+            _quietly(session.mkv.unlink, True)
+            _quietly(session.logfile.unlink, True)
             if session.indicator:
                 _quietly(session.indicator.saved)
         except Exception as e:
@@ -538,7 +543,7 @@ class Recorder:
                 self.error = error
                 self.state = "error" if error else "idle"
                 self._session = None
-            self._idle.set()
+                self._idle.set()     # under the lock: a start right after must not see this late set
 
     @staticmethod
     def _quit(proc):

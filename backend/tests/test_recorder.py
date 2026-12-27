@@ -1,5 +1,8 @@
 """Native screen recorder: command shapes, settings, state machine and routes. No real capture, no network."""
 import json
+import sys
+import time
+import types
 import io
 import threading
 from pathlib import Path
@@ -447,3 +450,101 @@ def test_changing_other_settings_keeps_the_hotkey_on_automatic(client, monkeypat
     assert data["settings"]["fps"] == 60
     assert data["settings"]["hotkey"] == recorder.DEFAULT_HOTKEYS[1] and data["hotkey_ok"] is True
     assert "hotkey" not in json.loads(recorder.settings_path().read_text(encoding="utf-8"))
+
+
+# ---- regressions found by the concurrency review ----
+def test_shutdown_while_starting_saves_the_recording(env, monkeypatch):
+    rec = recorder.Recorder()
+    entered, release = threading.Event(), threading.Event()
+    real = rec._launch
+
+    def slow(s, m):
+        entered.set()
+        release.wait(5)
+        return real(s, m)
+    monkeypatch.setattr(rec, "_launch", slow)
+    real_wait = rec.wait_idle
+    monkeypatch.setattr(rec, "wait_idle", lambda t=None: real_wait(3))
+    a = threading.Thread(target=rec.start)
+    a.start()
+    entered.wait(5)
+    b = threading.Thread(target=rec.shutdown)
+    b.start()
+    time.sleep(0.2)
+    release.set()
+    a.join(10)
+    b.join(10)
+    try:
+        assert rec.state == "idle"
+        assert env.registered
+    finally:
+        if rec.state == "recording":
+            rec.stop()
+
+
+def test_late_idle_set_does_not_mark_a_new_recording_idle(env, monkeypatch):
+    rec = recorder.Recorder()
+    rec.start()
+    reached, release = threading.Event(), threading.Event()
+    real_set = rec._idle.set
+
+    def gated():
+        if threading.current_thread().name == "clipforge-recorder-save" and not reached.is_set():
+            reached.set()
+            release.wait(2)
+        real_set()
+    monkeypatch.setattr(rec._idle, "set", gated)
+    a = threading.Thread(target=rec.stop)
+    a.start()
+    assert reached.wait(5)
+    started = threading.Event()
+    b = threading.Thread(target=lambda: (rec.start(), started.set()))
+    b.start()
+    started.wait(1)
+    release.set()
+    a.join(10)
+    b.join(10)
+    try:
+        assert rec.state == "recording"
+        assert not rec._idle.is_set()
+    finally:
+        rec.stop()
+
+
+def test_cleanup_failure_after_register_keeps_the_library_file(env, monkeypatch):
+    rec = recorder.Recorder()
+    rec.start()
+    real = Path.unlink
+
+    def locked(self, missing_ok=False):
+        if self.suffix == ".mkv":
+            raise PermissionError(32, "used by another process")
+        return real(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", locked)
+    rec.stop()
+    rec.wait_idle(5)
+    assert env.registered
+    assert env.registered[0][1].exists()
+
+
+def test_system_audio_slow_device_is_not_reported_as_started(monkeypatch):
+    gate = threading.Event()
+
+    class Stream:
+        def __enter__(self):
+            gate.wait(3)
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def flush(self):
+            pass
+    fake = types.SimpleNamespace(default_speaker=lambda: types.SimpleNamespace(id=1),
+                                 get_microphone=lambda *a, **k: types.SimpleNamespace(recorder=lambda **k: Stream()))
+    monkeypatch.setitem(sys.modules, "soundcard", fake)
+    audio = recorder.SystemAudio()
+    real_wait = audio._ready.wait
+    monkeypatch.setattr(audio._ready, "wait", lambda t=None: real_wait(0.2))   # 5 s in production
+    threading.Timer(0.6, gate.set).start()
+    assert audio.start(recorder._free_port()) is False
