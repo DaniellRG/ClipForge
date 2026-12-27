@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, derive, encoders, faces, ingest, media, projects, sfx, titles, tts
+from . import ai, beats, derive, encoders, export_names, faces, ingest, media, projects, sfx, titles, tts
 from .asset_presence import files_exist as _asset_files_exist
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
 from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_jobs, q, recover_interrupted_jobs, restore_snapshot, save_project
@@ -1256,7 +1256,7 @@ def _run_ai_batch(b, upd):
         upd(base, f"Clip {i + 1} de {len(ids)}: preparando…")
         p = _project_from_aiclip(c, b)
         pid = ex("INSERT INTO projects(name,data) VALUES(?,?)", (p["name"], json.dumps(p)))
-        result = _do_export(pid, p, b, lambda pr=None, m=None: upd(base + (pr or 0) * span / 100, f"Clip {i + 1} de {len(ids)}: {m or 'renderizando'}"))
+        result = _do_export(pid, p, {**b, "filename": c["title"] or b.get("filename")}, lambda pr=None, m=None: upd(base + (pr or 0) * span / 100, f"Clip {i + 1} de {len(ids)}: {m or 'renderizando'}"))
         out.append(result)
         remaining = [item for item in ids[i + 1:] if one("SELECT id FROM ai_clips WHERE id=?", (item,))]
         set_retry_data(upd.job_id, {"kind": "aibatch", "options": {**b, "ids": remaining}})
@@ -1388,13 +1388,18 @@ def snapshot_delete(pid, sid):
 def _do_export(pid, proj, opts, upd):
     amap = asset_map()
     res = str(opts.get("resolution", "1080"))
-    base_name = f"{safe(proj.get('name'))}_{pid}_{res}p_{int(time.time())}.mp4"
-    name, suffix = base_name, 1
-    out = EXPORTS / name
-    while out.exists():
-        name = f"{base_name[:-4]}_{suffix}.mp4"
-        suffix += 1
+    typed = export_names.clean(opts.get("filename"))   # the name typed in the export dialog
+    if typed:
+        name = export_names.unique(EXPORTS, typed)
         out = EXPORTS / name
+    else:
+        base_name = f"{safe(proj.get('name'))}_{pid}_{res}p_{int(time.time())}.mp4"
+        name, suffix = base_name, 1
+        out = EXPORTS / name
+        while out.exists():
+            name = f"{base_name[:-4]}_{suffix}.mp4"
+            suffix += 1
+            out = EXPORTS / name
     partial = EXPORTS / f".{name[:-4]}.{time.time_ns()}.partial.mp4"
     published = False
     try:
@@ -1433,6 +1438,7 @@ def export(pid):
     opts = {k: v for k, v in b.items() if k != "data"}
     try:
         opts.update(encoders.validate_export_options(opts))     # allow-lists for codec, resolution, fps, hardware
+        export_names.validate(opts.get("filename"))
     except ValueError as e:
         raise InvalidRequest(str(e))
     retry = {"kind": "export", "project_id": pid, "project": proj, "options": opts}

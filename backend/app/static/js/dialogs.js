@@ -9,6 +9,7 @@ import { formatClock, parseClock } from './timefmt.js';
 import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
 import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
 import { clipLengthsRequest } from './aiclips_lengths.js';
+import { defaultExportName } from './exportname.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -73,7 +74,11 @@ export function openExport() {
     hwBox.checked = o.hardware;
   };
   api('/api/encoders').then(r => { if (!closed && r.codecs && r.codecs.length) { codecs = r.codecs; drawCodecs(); } }).catch(() => {});
+  // The file is saved with this name (the main clip's media name by default) instead of the project's.
+  const nameIn = h('input', { type: 'text', maxlength: 120, value: defaultExportName(S.p, S.assets), spellcheck: false, 'aria-describedby': 'exp-name-hint' });
   const body = h('div', {},
+    field('Nombre del archivo', nameIn),
+    h('p', { class: 'hint', id: 'exp-name-hint' }, 'Se guarda como .mp4 en tu carpeta de exportaciones. Si ya existe uno con ese nombre, se le agrega (2), (3)…'),
     field('Calidad', sel([['480', '480p'], ['720', '720p'], ['1080', '1080p (recomendado)'], ['1440', '1440p'], ['2160', '4K (2160p)']], o.resolution, v => { o.resolution = v; S.settings.res = v; saveSettings(); })),
     field('Fotogramas', sel([['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], o.fps, v => { o.fps = v; S.settings.fps = v; saveSettings(); })),
     field('Códec', codecSel), codecNotes, hwRow,
@@ -90,7 +95,7 @@ export function openExport() {
       prog.style.display = 'block'; out.replaceChildren();
       try {
         await saveNow();
-        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, hardware: !!o.hardware, data: S.p } });
+        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, hardware: !!o.hardware, filename: nameIn.value.trim(), data: S.p } });
         const stop = h('button', { class: 'btn sm', onClick: () => { stop.disabled = true; cancelJob(job_id).catch(er => toast(er.message, 'err')); } }, 'Cancelar exportación');
         out.replaceChildren(stop);
         const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
@@ -414,6 +419,7 @@ export function openYoutubeClips() {
           rangeList, createManual),
         h('section', { class: 'clip-card clip-link-ai' },
           h('div', { class: 'clip-link-ai-head' }, icon('sparkle'), h('b', {}, 'Sugerencias con IA'), h('span', { class: 'small muted' }, 'Analiza el audio temporalmente; descarga solo los clips.')),
+          h('div', { class: 'small muted', style: { display: 'flex', gap: '6px' } }, h('span', {}, 'Cantidad'), h('span', {}, '·'), h('span', {}, 'Duración')),
           lengthList, h('div', { class: 'row' }, addLengthButton),
           analyze, aiNote))),
     outputList,
@@ -491,19 +497,19 @@ export function openYoutubeClips() {
     for (const r of lengthRows) for (const el of [r.count, r.duration, r.unit, r.remove]) el.disabled = value;
   }
   function addLengthRow(initialCount) {
-    const count = h('input', { type: 'number', min: '1', max: '20', value: initialCount, style: { width: '76px' } });
-    const duration = h('input', { type: 'number', min: '5', max: '1800', step: '1', value: '45', style: { width: '76px' }, title: 'Duración objetivo de cada clip' });
-    const unit = h('select', { style: { width: '110px' } }, h('option', { value: 'seconds' }, 'segundos'), h('option', { value: 'minutes' }, 'minutos'));
+    const count = h('input', { type: 'number', min: '1', max: '20', value: initialCount, 'aria-label': 'Cantidad de clips', style: { width: '58px' } });
+    const duration = h('input', { type: 'number', min: '5', max: '1800', step: '1', value: '45', 'aria-label': 'Duración de cada clip', style: { width: '64px' }, title: 'Duración objetivo de cada clip' });
+    const unit = h('select', { 'aria-label': 'Unidad', style: { width: '76px' } }, h('option', { value: 'seconds' }, 'seg'), h('option', { value: 'minutes' }, 'min'));
     const row = { count, duration, unit };
     row.remove = h('button', { class: 'btn sm', onClick: () => {
       lengthRows.splice(lengthRows.indexOf(row), 1);
       row.el.remove();
       syncLengthRows();
-    } }, 'Quitar');
-    row.el = h('div', { class: 'clip-link-ai-controls' },
-      h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Cantidad'), count),
-      h('label', { class: 'clip-link-field' }, h('span', { class: 'small muted' }, 'Duración'), duration, unit),
-      row.remove);
+    } }, '✕');
+    row.remove.setAttribute('aria-label', 'Quitar esta duración'); row.remove.title = 'Quitar esta duración';
+    // One compact line per length: "[2] × [20] [seg] ✕"
+    row.el = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap', alignItems: 'center' } },
+      count, h('span', { class: 'muted', 'aria-hidden': 'true' }, '×'), duration, unit, row.remove);
     unit.addEventListener('change', () => {
       if (unit.value === 'minutes') {
         duration.value = (Number(duration.value || 45) / 60).toFixed(1);
