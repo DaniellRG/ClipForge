@@ -36,3 +36,8 @@ Branch: feat/editing-quality · Delivery: ask-on-risk · Runners: pytest (backen
   - Known gaps:
     - S4 was not run against a real YouTube analysis; it is covered by mocks only.
     - The peaks race from L3 is still open.
+- **L5** Native review (4 lenses, lineage review-e24b590182dba591) of the 4 commits:
+  - It found R4-001 (CRITICAL): two overlapping exports with the same name could pick the same file.
+  - Corrected in 63871fd: `export_names.reserve` claims the name by creating it exclusively, and a failed export deletes its placeholder. Tests 48 passed.
+  - Validator approved. Acknowledged, authority burned.
+  - Advisory WARNING and SUGGESTION findings are non-blocking follow-ups.
