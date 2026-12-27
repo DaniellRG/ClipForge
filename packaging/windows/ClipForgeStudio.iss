@@ -53,12 +53,74 @@ begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
+// A ClipForge Studio still running from the install folder keeps ClipForgeStudio.exe locked and the copy fails with
+// "DeleteFile falló; código 5". Only processes started from the install folder count, never another installation.
+function AppProcessScript(Action: String): String;
+var
+  Dir: String;
+begin
+  Dir := ExpandConstant('{app}');
+  StringChangeEx(Dir, '''', '''''', True);
+  Result := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$p = @(Get-Process ClipForgeStudio -ErrorAction SilentlyContinue | '
+    + 'Where-Object { $_.Path -and $_.Path.StartsWith(''' + Dir + '\'', [StringComparison]::OrdinalIgnoreCase) }); ' + Action + '"';
+end;
+
+function AppRunning: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec('powershell.exe', AppProcessScript('if ($p.Count) { exit 1 }; exit 0'), '', SW_HIDE, ewWaitUntilTerminated, Code)
+    and (Code = 1);
+end;
+
+procedure StopApp;
+var
+  Code: Integer;
+begin
+  Exec('powershell.exe', AppProcessScript('$p | Stop-Process -Force -ErrorAction SilentlyContinue'), '', SW_HIDE,
+    ewWaitUntilTerminated, Code);
+end;
+
+function EnsureAppClosed: String;
+var
+  I, Waits: Integer;
+begin
+  Result := '';
+  if not AppRunning then
+    Exit;
+  // An in-app update starts this setup while the app is still exiting: give it time first.
+  if WizardSilent then Waits := 30 else Waits := 4;
+  for I := 1 to Waits do
+  begin
+    Sleep(500);
+    if not AppRunning then
+      Exit;
+  end;
+  if not WizardSilent then
+    if MsgBox('ClipForge Studio sigue abierto. Guardá tu trabajo y tocá Aceptar para cerrarlo y seguir con la instalación.',
+      mbConfirmation, MB_OKCANCEL) <> IDOK then
+    begin
+      Result := 'Cerrá ClipForge Studio y volvé a ejecutar el instalador.';
+      Exit;
+    end;
+  StopApp;
+  for I := 1 to 10 do
+  begin
+    Sleep(500);
+    if not AppRunning then
+      Exit;
+  end;
+  Result := 'No se pudo cerrar ClipForge Studio. Cerralo desde el Administrador de tareas y volvé a ejecutar el instalador.';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   ProbeResult: Integer;
 begin
-  Result := '';
+  Result := EnsureAppClosed;
+  if Result <> '' then
+    Exit;
   if Exec(ExpandConstant('{cmd}'), '/C where ffmpeg >nul 2>nul', '', SW_HIDE,
     ewWaitUntilTerminated, ProbeResult) and (ProbeResult = 0) then
     Exit;

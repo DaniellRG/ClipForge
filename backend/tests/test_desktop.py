@@ -149,6 +149,35 @@ def test_desktop_runs_the_chosen_update_installer_after_the_server_stopped(monke
     assert order == ["window closed", "server closed", "lock released", "installer"]
 
 
+def test_desktop_exits_at_once_after_launching_the_update_installer(monkeypatch):
+    """Nothing may keep ClipForgeStudio.exe locked while the installer replaces it (DeleteFile error 5)."""
+    import sys
+    import waitress
+    import app.desktop as desktop
+    from app import db, updates
+
+    exits = []
+    monkeypatch.setattr(desktop, "_acquire_single_instance", lambda: object())
+    monkeypatch.setattr(desktop, "_release_single_instance", lambda lock: None)
+    monkeypatch.setattr(waitress, "create_server", lambda app, **kwargs: _Server())
+    monkeypatch.setattr(desktop, "_wait_until_ready", lambda url, **kwargs: True)
+    monkeypatch.setattr(db, "recover_interrupted_jobs", lambda: None)
+    monkeypatch.setattr(desktop.sys, "platform", "win32")
+    monkeypatch.setattr(desktop.os, "_exit", lambda code: exits.append(code))
+
+    class Webview:
+        create_window = staticmethod(lambda *a, **k: None)
+        start = staticmethod(lambda **k: None)
+
+    monkeypatch.setitem(sys.modules, "webview", Webview)
+    monkeypatch.setattr(updates, "run_pending_installer", lambda: False)
+    desktop.run()
+    assert exits == []                                   # no update chosen: a normal exit
+    monkeypatch.setattr(updates, "run_pending_installer", lambda: True)
+    desktop.run()
+    assert exits == [0]
+
+
 def test_request_shutdown_closes_the_window(monkeypatch):
     import sys
     import app.desktop as desktop

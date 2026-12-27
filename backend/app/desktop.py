@@ -141,6 +141,10 @@ def run() -> int:
         # The installer chosen in the update dialog needs the app's files released first.
         if sys.platform == "win32":
             try:
-                updates.run_pending_installer()
+                launched = updates.run_pending_installer()
             except Exception:
-                pass
+                launched = False
+            if launched:
+                # Leftover threads must not keep ClipForgeStudio.exe locked while the installer replaces it
+                # (Inno Setup's "DeleteFile falló; código 5"). Projects and recordings are already saved.
+                os._exit(0)
