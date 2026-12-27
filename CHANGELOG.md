@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 1.0.14
 
 ### Corregido
 - **Linux (Arch, Fedora y otras): ahora se encuentran las actualizaciones.** El paquete universal no encontraba los certificados de seguridad de esas distros, así que no podía conectarse a GitHub y nunca avisaba que había una versión nueva.
