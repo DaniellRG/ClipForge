@@ -103,7 +103,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 input[type=text],input[type=number],input[type=search],textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:7px;padding:6px 9px;outline:none;user-select:text}
 input:focus,textarea:focus,select:focus{border-color:var(--accent)}
 textarea{resize:vertical;min-height:62px}
-select{padding-right:4px}
+/* Own look for selects: WebKitGTK (Linux) ignores the dark background of native ones and draws a light button with unreadable text. */
+select{-webkit-appearance:none;appearance:none;padding-right:26px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a0a0a0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;background-size:10px 6px;cursor:pointer}
+select option{background:var(--panel2);color:var(--text)}
+:root{color-scheme:dark}
 input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);border:1px solid var(--line2);border-radius:7px;cursor:pointer}
 .sw{display:flex;align-items:center;gap:8px}
 .tog{width:34px;height:19px;border-radius:10px;background:#3a3a3a;position:relative;cursor:pointer;flex:none}

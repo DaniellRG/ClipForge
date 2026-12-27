@@ -682,3 +682,16 @@ def test_tarball_apply_later_reinstalls_without_relaunching(client, feed, tarbal
     client.post("/api/update/apply", json={"when": "later"})
     updates.run_pending_installer()
     assert "install.sh" in launched[0][2] and "ClipForgeStudio\"" not in launched[0][2]
+
+
+def test_check_that_cannot_reach_the_feed_says_so(client, monkeypatch):
+    monkeypatch.setenv("CLIPFORGE_UPDATE_FEED", "http://127.0.0.1:9/feed")   # nothing listens here
+    updates.reset_state()
+    body = client.get("/api/update/check?force=1").get_json()
+    assert body["available"] is False and body["reason"] == "unreachable" and body["current"] == __version__
+
+
+def test_check_up_to_date_has_no_failure_reason(client, feed):
+    feed.release(tag="v" + __version__)
+    body = client.get("/api/update/check").get_json()
+    assert body == {"available": False, "current": __version__}

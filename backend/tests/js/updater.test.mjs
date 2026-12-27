@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupNotes, cleanInline, formatMB, isDismissed, dismiss } from '../../app/static/js/updater.js';
+import { groupNotes, cleanInline, formatMB, isDismissed, dismiss, manualCheckMessage } from '../../app/static/js/updater.js';
 
 const NOTES = `Esta versión mejora mucho.
 
@@ -63,4 +63,24 @@ test('a dismissed version is remembered, another version is not', () => {
   dismiss('1.2.0');
   assert.equal(isDismissed('1.2.0'), true);
   assert.equal(isDismissed('1.3.0'), false);
+});
+
+test('a manual check that is up to date says so, with the version', () => {
+  assert.deepEqual(manualCheckMessage({ available: false, current: '1.0.13' }),
+    { title: 'Tenés la última versión', text: 'ClipForge Studio 1.0.13 está al día.' });
+});
+
+test('a manual check that cannot reach the server says it could not check', () => {
+  const m = manualCheckMessage({ available: false, reason: 'unreachable', current: '1.0.12' });
+  assert.equal(m.title, 'No se pudo buscar actualizaciones');
+  assert.match(m.text, /conexión/);
+});
+
+test('a manual check in a development copy explains there is no updater', () => {
+  assert.equal(manualCheckMessage({ available: false, reason: 'dev', current: '1.0.13' }).title, 'Actualizaciones desactivadas');
+});
+
+test('no message when an update is available or the request failed', () => {
+  assert.equal(manualCheckMessage({ available: true, version: '9.9.9' }), null);
+  assert.equal(manualCheckMessage(null).title, 'No se pudo buscar actualizaciones');
 });

@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'linux-v*'
+  workflow_dispatch:   # build and smoke-test a branch without publishing anything
 
 permissions:
   contents: write
@@ -95,25 +96,45 @@ jobs:
       - name: Install on Arch Linux and keep the window open
         run: |
           set -euo pipefail
-          pacman -Syu --noconfirm --needed ffmpeg gtk3 webkit2gtk-4.1 gobject-introspection-runtime xorg-server-xvfb xorg-xauth dbus ttf-dejavu
+          pacman -Syu --noconfirm --needed ffmpeg gtk3 webkit2gtk-4.1 gobject-introspection-runtime xorg-server-xvfb xorg-xauth dbus ttf-dejavu curl iproute2
           tarball="$(find dist -maxdepth 1 -name 'ClipForgeStudio-*-linux-x86_64.tar.gz' -print -quit)"
           work="$(mktemp -d)"
           tar -xzf "$tarball" -C "$work"
           sh "$work/ClipForgeStudio-linux/install.sh"
           # containers have no user namespaces for WebKit's sandbox; desktops do
           export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+          # While the window is open, ask the running app to check for updates: the bundled OpenSSL comes from
+          # the build distro, and on Arch it must still reach GitHub over HTTPS (reason "unreachable" means it cannot).
+          (
+            for _ in $(seq 1 40); do
+              sleep 1
+              for port in $(ss -ltnH 'src 127.0.0.1' | awk '{split($4, a, ":"); print a[2]}'); do
+                if curl -fsS "http://127.0.0.1:$port/api/health" > /dev/null 2>&1; then
+                  curl -fsS "http://127.0.0.1:$port/api/update/check?force=1" > update-check.json && exit 0
+                fi
+              done
+            done
+          ) &
+          probe=$!
           set +e
           timeout 45 dbus-run-session -- xvfb-run -a "$HOME/.local/bin/clipforge-studio" > app.log 2>&1
           code=$?
+          wait "$probe"
           set -e
           cat app.log
           if [ "$code" -ne 124 ]; then
             echo "The app exited on Arch Linux with code $code before the smoke timeout" >&2
             exit 1
           fi
+          echo "update check from the running app: $(cat update-check.json 2>/dev/null || echo none)"
+          if [ ! -s update-check.json ] || grep -q '"reason": *"unreachable"' update-check.json; then
+            echo "The app on Arch Linux could not check for updates over HTTPS" >&2
+            exit 1
+          fi
 
   publish:
     needs: [linux-deb, arch-smoke]
+    if: startsWith(github.ref, 'refs/tags/linux-v')   # a manual run on a branch never publishes
     runs-on: ubuntu-24.04
     steps:
       - name: Check out tagged source

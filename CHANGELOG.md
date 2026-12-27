@@ -1,5 +1,12 @@
 # Cambios
 
+## Sin publicar
+
+### Corregido
+- **Linux (Arch, Fedora y otras): ahora se encuentran las actualizaciones.** El paquete universal no encontraba los certificados de seguridad de esas distros, así que no podía conectarse a GitHub y nunca avisaba que había una versión nueva.
+- **«Buscar actualizaciones» siempre responde:** te dice si ya tenés la última versión o si no se pudo conectar, en vez de no mostrar nada.
+- **Linux: las listas desplegables se leen bien:** «Formato», «FPS» y las demás ya no aparecen blancas con el texto invisible.
+
 ## 1.0.13
 
 ### Nuevo

@@ -234,8 +234,12 @@ def is_installable_url(url):
     return isinstance(url, str) and _download_allowed(url)
 
 
+UNREACHABLE = object()   # the feed could not be fetched or read (distinct from "no newer release")
+
+
 def _latest_release(force=False):
-    """Parsed latest release, or None when offline / not parseable. Cached briefly; failures are not cached."""
+    """Parsed latest release, None when there is none for this platform, or UNREACHABLE when the feed
+    could not be fetched or parsed. Cached briefly; failures are not cached."""
     linux = _is_linux()
     tarball = _tarball_install_dir() is not None
     url = _feed_override() or (LINUX_FEED_URL if linux else FEED_URL)
@@ -246,7 +250,7 @@ def _latest_release(force=False):
     try:
         release = _parse_release(json.loads(_http_get(url)), linux, tarball)
     except Exception:
-        return None
+        return UNREACHABLE
     with _lock:
         _state.update(key=key, checked=time.monotonic(), release=release)
     return release
@@ -256,6 +260,8 @@ def _check(force=False):
     if not getattr(sys, "frozen", False) and not _feed_override():
         return {"available": False, "reason": "dev", "current": __version__}, None
     release = _latest_release(force)
+    if release is UNREACHABLE:   # offline, blocked, or HTTPS failing: not "up to date"
+        return {"available": False, "reason": "unreachable", "current": __version__}, None
     if not release or not is_newer(release["version"], __version__):
         return {"available": False, "current": __version__}, None
     return {"available": True, "version": release["version"], "notes": release["notes"],

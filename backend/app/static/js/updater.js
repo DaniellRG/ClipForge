@@ -253,13 +253,29 @@ function showRestart(info) {
   });
 }
 
+// What a manual "Buscar actualizaciones" tells the user when there is nothing to install (null: an update is shown instead).
+export function manualCheckMessage(info) {
+  if (info && info.available) return null;
+  if (!info || info.reason === 'unreachable') {
+    return { title: 'No se pudo buscar actualizaciones', text: 'No hubo conexión con el servidor de actualizaciones. Revisá tu conexión a internet y volvé a intentarlo.' };
+  }
+  if (info.reason === 'dev') return { title: 'Actualizaciones desactivadas', text: 'Esta copia se ejecuta desde el código fuente: actualizala con git.' };
+  return { title: 'Tenés la última versión', text: `ClipForge Studio ${info.current} está al día.` };
+}
+
+function showManualResult(info) {
+  const m = manualCheckMessage(info);
+  if (!m) return;
+  show({ title: m.title, body: [el('p', {}, m.text)], esc: closeDialog, buttons: [{ label: 'Aceptar', act: 'close', primary: true, onClick: closeDialog }] });
+}
+
 // ---------- entry points ----------
 // Asks the server for a newer release. `manual` also reports "up to date" and ignores a dismissed version.
 export async function checkForUpdates({ manual = false } = {}) {
   let info;
-  try { info = await call('/api/update/check' + (manual ? '?force=1' : '')); } catch (e) { return null; }
+  try { info = await call('/api/update/check' + (manual ? '?force=1' : '')); } catch (e) { if (manual) showManualResult(null); return null; }
   if (info && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('clipforge:update-info', { detail: info }));   // the notification bell listens
-  if (!info || !info.available) return info;
+  if (!info || !info.available) { if (manual) showManualResult(info); return info; }
   if (!manual && isDismissed(info.version)) return info;
   showNotes(info);
   return info;
