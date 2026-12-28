@@ -19,12 +19,17 @@ class FakeCapture:
     def isOpened(self):
         return True
 
+    nominal_fps = FPS       # what the container claims; frames are really FPS apart
+
     def get(self, prop):
-        return {3: W, 4: H, 5: FPS, cv2.CAP_PROP_POS_MSEC: self.pos * 1000 / FPS,
+        # Like OpenCV: after a grab, POS_MSEC is the grabbed frame's timestamp; after a seek, the next frame's.
+        shown = self.cur if getattr(self, "cur", None) is not None and self.cur == self.pos - 1 else self.pos
+        return {3: W, 4: H, 5: self.nominal_fps, cv2.CAP_PROP_POS_MSEC: shown * 1000 / FPS,
                 cv2.CAP_PROP_POS_FRAMES: self.pos}.get(prop, 0)
 
     def set(self, prop, value):
         self.seeks += 1
+        self.cur = None
         self.pos = math.ceil(value * FPS / 1000 - 1e-9) if prop == cv2.CAP_PROP_POS_MSEC else int(value)
         return True
 
@@ -82,3 +87,14 @@ def test_analysis_of_a_later_range_starts_there(monkeypatch, tmp_path):
     data = faces.analyze("clip.mp4", 4, 6, 1)
     assert data["n"] == 8
     assert {s[4] for s in data["persons"][0]["s"]} == {3.0}
+
+
+def test_variable_frame_rate_video_keeps_samples_on_time(monkeypatch, tmp_path):
+    """A phone clip that claims 60 fps but really has 25: timestamps, not the nominal rate, place the samples."""
+    monkeypatch.setattr(faces, "load_cv2", _fake_cv2)
+    monkeypatch.setattr(faces, "THUMBS", tmp_path)
+    monkeypatch.setattr(FakeCapture, "nominal_fps", 60.0)
+    data = faces.analyze("clip.mp4", 0, 9, 1)
+    [person] = data["persons"]
+    assert [s[0] for s in person["s"]] == list(range(36))
+    assert {s[4] for s in person["s"]} == {3.0}

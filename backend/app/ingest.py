@@ -453,7 +453,9 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     return outputs
 
 
-AI_CLIP_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"   # best ≤1080p, else whatever exists
+# Best stream whose smaller side is ≤1080 ("res" = smaller dimension, so vertical 1080x1920 counts as 1080p);
+# yt-dlp still takes a bigger one when nothing smaller exists.
+AI_CLIP_SORT = ["res:1080"]
 
 
 def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
@@ -478,7 +480,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
         upd(progress, f"Descargando clip {number} de {total}…")
 
     # AI clips end up as 1080p-or-smaller shorts: a 4K/1440p source only makes the download and every re-encode slower.
-    opts = _yt_opts(youtube=platform == "youtube", format=AI_CLIP_FORMAT,
+    opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b", format_sort=AI_CLIP_SORT,
                     outtmpl=str(work_dir / "clip_%(section_number)03d.%(ext)s"),
                     merge_output_format="mp4", download_ranges=lambda _info, _ydl: sections,
                     force_keyframes_at_cuts=True, progress_hooks=[report_progress],

@@ -509,7 +509,6 @@ def test_references_with_spaces_or_control_characters_are_dropped(client, proxy)
     assert segments == ["0.ts"]
 
 
-AI_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
 
 
 @pytest.mark.parametrize("url", [KICK, TWITCH, YOUTUBE])
@@ -521,4 +520,21 @@ def test_ai_clip_sections_download_at_most_1080p(fake_ydl, tmp_path, url):
     except Exception:
         pass    # only the request matters here
     download = [c for c in fake_ydl.calls if c["download"]][0]
-    assert download["opts"]["format"] == AI_FORMAT
+    # "res" is the smaller side, so a vertical 1080x1920 source still comes at 1080p; bigger only when nothing smaller exists.
+    assert download["opts"]["format"] == "bv*+ba/b"
+    assert download["opts"]["format_sort"] == ["res:1080"]
+
+
+def test_ai_cap_keeps_vertical_1080p_and_falls_back_to_bigger():
+    import yt_dlp
+    fmt = lambda fid, w, h: {"format_id": fid, "width": w, "height": h, "vcodec": "avc1", "acodec": "none",
+                             "ext": "mp4", "url": "https://x/" + fid, "protocol": "https", "tbr": w * h / 1000}
+    def pick(formats):
+        ydl = yt_dlp.YoutubeDL({"format": "bv*", "format_sort": ingest.AI_CLIP_SORT, "quiet": True})
+        info = {"id": "x", "title": "t", "extractor": "generic", "extractor_key": "Generic", "webpage_url": "https://x",
+                "formats": formats}
+        return ydl.process_ie_result(info, download=False)["format_id"]
+    vertical = [fmt("480", 480, 854), fmt("720", 720, 1280), fmt("1080", 1080, 1920), fmt("4k", 2160, 3840)]
+    assert pick(vertical) == "1080"
+    assert pick([fmt("1080", 1920, 1080), fmt("2160", 3840, 2160)]) == "1080"
+    assert pick([fmt("2160", 3840, 2160)]) == "2160"

@@ -59,19 +59,25 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
     fps = cap.get(5) or 0
     if fps > 0:
         cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000)
-        t0 = (cap.get(cv2.CAP_PROP_POS_MSEC) or start_s * 1000) / 1000
-        decoded = 0
+        last = {"t": None, "frame": None}
 
         def grab(sec):          # first decoded frame at or after `sec`
-            nonlocal decoded
-            while t0 + decoded / fps < sec - 1e-6:
+            # Each frame's own timestamp places it: phone and screen recordings have a variable frame rate, so
+            # counting frames at the nominal fps would drift. The nominal rate only fills in a missing timestamp.
+            while last["t"] is None or last["t"] < sec - 1e-6:
                 if not cap.grab():
                     return None, None
-                decoded += 1
-            ok = cap.grab()
-            decoded += 1
-            ok, f = cap.retrieve() if ok else (False, None)
-            return (f, small(f)) if ok else (None, None)
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                prev = last["t"]
+                if prev is not None and t <= prev:
+                    t = prev + 1 / fps
+                last.update(t=t, frame=None)
+            if last["frame"] is None:
+                ok, f = cap.retrieve()
+                if not ok:
+                    return None, None
+                last["frame"] = (f, small(f))
+            return last["frame"]
 
     persons, n = [], int((end_s - start_s) * HZ)
     for i in range(n):
