@@ -42,12 +42,36 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
     fw, fh = cap.get(3), cap.get(4)
     sc = 480 / fw
 
-    def grab(sec):
+    def small(f):
+        return cv2.cvtColor(cv2.resize(f, (480, int(fh * sc))), cv2.COLOR_BGR2GRAY)
+
+    def seek_grab(sec):
         cap.set(cv2.CAP_PROP_POS_MSEC, sec * 1000)
         ok, f = cap.read()
         if not ok:
             return None, None
-        return f, cv2.cvtColor(cv2.resize(f, (480, int(fh * sc))), cv2.COLOR_BGR2GRAY)
+        return f, small(f)
+
+    grab = seek_grab
+
+    # Samples only move forward, so seek once and decode in order: a seek per sample re-decodes from the last
+    # keyframe every time (42 s for a 60 s clip in the 2026-12 benchmark).
+    fps = cap.get(5) or 0
+    if fps > 0:
+        cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000)
+        t0 = (cap.get(cv2.CAP_PROP_POS_MSEC) or start_s * 1000) / 1000
+        decoded = 0
+
+        def grab(sec):          # first decoded frame at or after `sec`
+            nonlocal decoded
+            while t0 + decoded / fps < sec - 1e-6:
+                if not cap.grab():
+                    return None, None
+                decoded += 1
+            ok = cap.grab()
+            decoded += 1
+            ok, f = cap.retrieve() if ok else (False, None)
+            return (f, small(f)) if ok else (None, None)
 
     persons, n = [], int((end_s - start_s) * HZ)
     for i in range(n):
@@ -89,7 +113,7 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
     for p in out:
         p["pct"] = round(100 * p["talk"] / tot)
     # imagen con las personas numeradas (para elegir)
-    f, _ = grab(start_s + (end_s - start_s) / 2)
+    f, _ = seek_grab(start_s + (end_s - start_s) / 2)
     if f is not None:
         sc2 = 640 / fw; img = cv2.resize(f, (640, int(fh * sc2)))
         for p in out:
