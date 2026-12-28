@@ -51,6 +51,7 @@ const ICONS = {
   crop: 'M7 3v14h14 M3 7h14v14', file: 'M6 3h8l4 4v14H6z M14 3v4h4', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   film2: 'M3 6h18v12H3z M7 6v12 M17 6v12',
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20a2 2 0 0 0 4 0',
+  pencil: 'M4 20h4L19 9l-4-4L4 16z M14 6l4 4',
   fullscreen: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5', 'fullscreen-exit': 'M9 4v5H4 M15 4v5h5 M9 20v-5H4 M15 20v-5h5',
 };
 // `rec` is a ring with a filled dot inside.
@@ -96,6 +97,7 @@ export function modal({ title, body, actions = [], wide = false, onClose } = {})
   const FOCUSABLE = 'button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,a[href],[tabindex="0"]';
   const esc = e => {
     if (root.lastElementChild !== mask) return;  // only the top dialog reacts
+    if (e.key === 'Escape' && e.target.closest && e.target.closest('[data-own-escape]')) return;  // an inline editor cancels itself
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
     if (e.key === 'Tab') {  // keep keyboard focus inside the dialog
       const items = [...m.querySelectorAll(FOCUSABLE)].filter(x => x.offsetParent !== null);

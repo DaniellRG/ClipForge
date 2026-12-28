@@ -418,3 +418,33 @@ input[type=color]{width:100%;height:28px;padding:2px;background:var(--panel2);bo
 .mp-selbar [hidden]{display:none}
 .card.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .card.selected .nm{background:var(--accent-soft)}
+
+/* lists in the projects, versions and exports dialogs */
+.list-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 8px}
+.list .day{margin:14px 2px 6px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.list .day:first-child,.list .list-bar+.day{margin-top:4px}
+.list .it{transition:border-color .12s,background .12s;padding:9px 10px}
+.list .it:hover{border-color:var(--line2);background:#262626}
+.list .it.current{border-color:var(--accent)}
+.list .it.gone .it-ico,.list .it.gone .t b{opacity:.55}
+.list .it .acts{display:flex;gap:6px;align-items:center;flex:none}
+.it-ico{flex:none;width:34px;height:34px;border-radius:8px;background:var(--panel3);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.it-ico.manual{color:var(--accent);background:var(--accent-soft)}
+.it-ico.restore{color:var(--ok)}
+.pill{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;background:var(--panel3);color:var(--muted);font-size:11px;font-weight:500;margin-right:6px;white-space:nowrap}
+.pill.accent{background:var(--accent-soft);color:var(--accent)}
+.pill.warn{background:rgba(255,93,93,.12);color:var(--danger)}
+.meta{display:flex;align-items:center;flex-wrap:wrap;margin-top:3px}
+.name-line{display:flex;align-items:center;gap:8px;min-width:0}
+.name-btn{background:none;border:0;color:var(--text);font:inherit;font-weight:500;cursor:text;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding:1px 5px;margin-left:-5px;border-radius:5px;text-align:left}
+.name-btn:hover{background:var(--panel3)}
+.inline-name{flex:1;min-width:0;height:26px;font-weight:500}
+.btn.sm.icon{width:26px;padding:0}
+.proj-thumb.clickable{cursor:pointer}
+.save-card{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);margin-bottom:6px}
+.save-card label{white-space:nowrap;color:var(--muted);font-size:12px}
+.save-card input{flex:1;min-width:0}
+.save-card .btn{white-space:nowrap;flex:none}
+.list .empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 12px;text-align:center;color:var(--muted);font-size:13px}
+.list .empty i[data-i]{width:30px;height:30px;opacity:.6}
+.list a.btn{text-decoration:none;color:var(--text)}

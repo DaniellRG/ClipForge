@@ -10,6 +10,7 @@ import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.j
 import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
 import { clipLengthsRequest } from './aiclips_lengths.js';
 import { defaultExportName, useHardware } from './exportname.js';
+import { parseUtc, clockTime, ago, dayLabel } from './when.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -114,16 +115,42 @@ export function openExport() {
 }
 
 // ---------- descargas ----------
+// Header above a list: how many items there are and one button that removes them all.
+const listBar = (text, onClearAll) => h('div', { class: 'list-bar' }, h('span', { class: 'small muted' }, text),
+  onClearAll ? h('button', { class: 'btn sm danger', onClick: onClearAll }, icon('trash'), 'Eliminar todo') : null);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 export async function openDownloads() {
   const list = h('div', { class: 'list' }, h('p', { class: 'hint' }, 'Cargando…'));
   modal({ title: 'Videos exportados', wide: true, body: list, actions: [{ label: 'Abrir carpeta', keepOpen: true, onClick: () => { api('/api/open-exports-folder', { body: {} }).catch(e => toast(e.message, 'err')); return false; } }, { label: 'Cerrar' }] });
+  const clearAll = async () => {
+    if (!await confirmBox('Eliminar todos los videos exportados', 'Se borran del disco todos los videos de esta lista. Esta acción no se puede deshacer.', 'Eliminar todo')) return;
+    try {
+      const r = await api('/api/exports', { method: 'DELETE' });
+      if (r.busy.length) toast(`No pude borrar ${plural(r.busy.length, 'video porque está abierto', 'videos porque están abiertos')} en otro programa: ${r.busy.join(', ')}`, 'err');
+      else toast(`${plural(r.deleted, 'video eliminado', 'videos eliminados')}.`, 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    draw();
+  };
+  const exportRow = r => h('div', { class: 'it' + (r.exists ? '' : ' gone') },
+    h('div', { class: 'it-ico', 'aria-hidden': 'true' }, icon('film')),
+    h('div', { class: 't' }, h('b', { title: r.name }, r.name),
+      h('span', { class: 'small muted meta' }, r.exists ? null : h('span', { class: 'pill warn' }, 'Archivo borrado'),
+        h('span', { class: 'pill' }, `${r.width}×${r.height}`), [fmtDur(r.duration_ms / 1000), fmtSize(r.size_bytes), ago(r.created_at)].join(' · '))),
+    h('div', { class: 'acts' },
+      r.exists ? h('a', { class: 'btn sm', href: `/api/exports/${r.id}/download` }, icon('download'), 'Descargar') : null,
+      h('button', { class: 'btn sm icon danger', title: r.exists ? 'Eliminar del disco' : 'Quitar de la lista', 'aria-label': r.exists ? 'Eliminar del disco' : 'Quitar de la lista', onClick: async () => {
+        if (r.exists && !await confirmBox('Eliminar exportación', `¿Querés eliminar “${r.name}” del disco? Esta acción no se puede deshacer.`, 'Eliminar')) return;
+        try { await api('/api/exports/' + r.id, { method: 'DELETE' }); await draw(); }
+        catch (error) { toast(error.message, 'err'); }
+      } }, icon('trash'))));
   const draw = async () => {
     const [rows, retries] = await Promise.all([api('/api/exports'), api('/api/jobs/retryable')]);
     const items = [];
     if (retries.length) {
-      items.push(h('h3', { class: 'sec' }, 'Exportaciones interrumpidas'));
+      items.push(h('div', { class: 'day' }, 'Exportaciones interrumpidas'));
       items.push(...retries.map(r => h('div', { class: 'it' },
-        h('div', { class: 't' }, h('b', {}, r.message || 'Exportación fallida'), h('span', { class: 'small muted' }, `${r.created_at}${r.error ? ' · ' + r.error : ''}`)),
+        h('div', { class: 't' }, h('b', {}, r.message || 'Exportación fallida'), h('span', { class: 'small muted' }, `${ago(r.created_at)}${r.error ? ' · ' + r.error : ''}`)),
         h('button', { class: 'btn sm pri', onClick: async e => {
           e.target.disabled = true;
           const progress = task('Reintentando exportación…');
@@ -135,17 +162,11 @@ export async function openDownloads() {
         } }, 'Reintentar'))));
     }
     if (rows.length) {
-      items.push(h('h3', { class: 'sec' }, 'Videos exportados'));
-      items.push(...rows.map(r => h('div', { class: 'it' },
-        h('div', { class: 't' }, h('b', {}, r.name), h('span', { class: 'small muted' }, `${r.width}×${r.height} · ${fmtDur(r.duration_ms / 1000)} · ${fmtSize(r.size_bytes)} · ${r.created_at}`)),
-        r.exists ? h('a', { class: 'btn sm', href: `/api/exports/${r.id}/download` }, 'Descargar') : h('span', { class: 'small muted' }, 'archivo borrado'),
-        h('button', { class: 'btn sm danger', onClick: async () => {
-          if (!await confirmBox('Eliminar exportación', `¿Querés eliminar “${r.name}” del disco? Esta acción no se puede deshacer.`, 'Eliminar')) return;
-          try { await api('/api/exports/' + r.id, { method: 'DELETE' }); await draw(); }
-          catch (error) { toast(error.message, 'err'); }
-        } }, icon('trash')))));
+      const total = rows.reduce((a, r) => a + (r.exists ? r.size_bytes || 0 : 0), 0);
+      items.push(listBar(`${plural(rows.length, 'video', 'videos')} · ${fmtSize(total)} en disco`, clearAll));
+      items.push(...rows.map(exportRow));
     }
-    if (!items.length) items.push(h('p', { class: 'hint' }, 'Todavía no exportaste nada.'));
+    if (!items.length) items.push(h('p', { class: 'empty' }, icon('film'), 'Todavía no exportaste nada.'));
     list.replaceChildren(...items);
     hydrate(list);
   };
@@ -199,26 +220,48 @@ export function openJobs() {
 
 // ---------- versiones del proyecto ----------
 const SNAP_KIND = { auto: 'Copia automática', manual: 'Versión guardada', restore: 'Antes de restaurar' };
-const localTime = t => { const d = new Date(String(t).replace(' ', 'T') + 'Z'); return isNaN(d) ? t : d.toLocaleString(); };
+const SNAP_ICON = { auto: 'clock', manual: 'save', restore: 'undo' };
 
 export function openVersions() {
   if (!S.pid) return;
   const pid = S.pid;
   const list = h('div', { class: 'list' }, h('p', { class: 'hint' }, 'Cargando…'));
-  const label = h('input', { type: 'text', maxlength: 80, placeholder: 'Ej.: antes de cortar el final' });
+  const label = h('input', { type: 'text', maxlength: 80, placeholder: 'Ej.: antes de cortar el final', onKeydown: e => { if (e.key === 'Enter') saveVersion(); } });
   let m;
+  const clearAll = async () => {
+    if (!await confirmBox('Eliminar todas las versiones', 'Se borran todas las copias guardadas de este proyecto. El proyecto como está ahora no cambia.', 'Eliminar todo')) return;
+    try { const r = await api(`/api/projects/${pid}/snapshots`, { method: 'DELETE' }); toast(`${plural(r.deleted, 'versión eliminada', 'versiones eliminadas')}.`, 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+    draw();
+  };
+  const versionRow = r => {
+    const d = parseUtc(r.created_at);
+    const meta = [d ? clockTime(d) : r.created_at, r.clips != null ? plural(r.clips, 'clip', 'clips') : '', r.name && r.name !== S.p.name ? r.name : ''].filter(Boolean).join(' · ');
+    return h('div', { class: 'it' },
+      h('div', { class: 'it-ico ' + r.reason, 'aria-hidden': 'true' }, icon(SNAP_ICON[r.reason] || 'clock')),
+      h('div', { class: 't' }, h('b', {}, r.label && r.reason === 'manual' ? r.label : SNAP_KIND[r.reason] || r.reason), h('span', { class: 'small muted' }, meta)),
+      h('div', { class: 'acts' },
+        h('button', { class: 'btn sm', onClick: () => restore(r) }, 'Restaurar'),
+        h('button', { class: 'btn sm icon danger', title: 'Eliminar esta versión', 'aria-label': 'Eliminar esta versión', onClick: async () => {
+          if (!await confirmBox('Eliminar versión', 'Esta copia del proyecto se borra.', 'Eliminar')) return;
+          try { await api(`/api/projects/${pid}/snapshots/${r.id}`, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); }
+        } }, icon('trash'))));
+  };
   const draw = async () => {
     try {
       const rows = await api(`/api/projects/${pid}/snapshots`);
-      list.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'it' },
-        h('div', { class: 't' }, h('b', {}, r.label && r.reason === 'manual' ? r.label : SNAP_KIND[r.reason] || r.reason),
-          h('span', { class: 'small muted' }, [localTime(r.created_at), r.clips != null ? `${r.clips} clips` : '', r.name].filter(Boolean).join(' · '))),
-        h('button', { class: 'btn sm', onClick: () => restore(r) }, 'Restaurar'),
-        h('button', { class: 'btn sm danger', title: 'Eliminar esta versión', 'aria-label': 'Eliminar esta versión', onClick: async () => {
-          if (!await confirmBox('Eliminar versión', 'Esta copia del proyecto se borra.', 'Eliminar')) return;
-          try { await api(`/api/projects/${pid}/snapshots/${r.id}`, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); }
-        } }, icon('trash'))))
-        : [h('p', { class: 'hint' }, 'Todavía no hay versiones. Se guarda una copia automática como máximo cada 5 minutos mientras editás.')]));
+      if (!rows.length) {
+        list.replaceChildren(h('p', { class: 'empty' }, icon('clock'), 'Todavía no hay versiones. Se guarda una copia automática como máximo cada 5 minutos mientras editás.'));
+        return;
+      }
+      const items = [listBar(plural(rows.length, 'versión', 'versiones'), clearAll)];
+      let day = null;
+      for (const r of rows) {
+        const dl = dayLabel(r.created_at);
+        if (dl !== day) { day = dl; items.push(h('div', { class: 'day' }, dl)); }
+        items.push(versionRow(r));
+      }
+      list.replaceChildren(...items);
       hydrate(list);
     } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, 'No se pudo cargar: ' + e.message)); }
   };
@@ -242,25 +285,70 @@ export function openVersions() {
     catch (e) { toast(e.message, 'err'); }
   };
   m = modal({ title: 'Versiones del proyecto', wide: true,
-    body: h('div', {}, h('div', { class: 'row mb' }, labelFor('Nombre de la versión', label), label, h('button', { class: 'btn pri', onClick: saveVersion }, 'Guardar versión ahora')),
+    body: h('div', {},
+      h('div', { class: 'save-card' }, labelFor('Nombre de la versión', label), label, h('button', { class: 'btn pri', onClick: saveVersion }, icon('save'), 'Guardar versión ahora')),
       h('p', { class: 'hint' }, 'Se conservan las últimas 50 versiones con nombre y las últimas 30 copias automáticas (una cada 5 minutos como máximo mientras editás).'), list),
     actions: [{ label: 'Cerrar' }] });
   draw();
 }
 
 // ---------- proyectos ----------
+// Turns a name into a text field in place: Enter or leaving the field saves, Esc cancels.
+function editInline(nameEl, current, save) {
+  const input = h('input', { type: 'text', class: 'inline-name', value: current, maxlength: 120, 'aria-label': 'Nombre del proyecto', 'data-own-escape': '' });
+  let done = false;
+  const finish = async ok => {
+    if (done) return; done = true;
+    const n = input.value.trim();
+    if (ok && n && n !== current) { input.disabled = true; await save(n); }
+    else { input.replaceWith(nameEl); nameEl.focus(); }
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  nameEl.replaceWith(input);
+  input.focus(); input.select();
+}
+
+async function renameProject(r, n) {
+  if (r.id === S.pid) { change(p => { p.name = n; }); return; }
+  const d = await api('/api/projects/' + r.id);
+  d.data.name = n;
+  await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data, revision: d.revision } });
+}
+
 export async function openProjects() {
   const list = h('div', { class: 'list' });
   let m, asp = '9:16';
+  const openIt = async r => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } };
+  const projectRow = r => {
+    const current = r.id === S.pid;
+    const name = h('button', { class: 'name-btn', title: 'Clic para cambiar el nombre', onClick: () => rename() }, r.name);
+    const rename = () => editInline(name, r.name, async n => {
+      try { await renameProject(r, n); toast('Nombre cambiado.', 'ok'); } catch (e) { toast(e.message, 'err'); }
+      await draw(); emit('project', {});
+    });
+    return h('div', { class: 'it proj' + (current ? ' current' : '') },
+      h('div', { class: 'proj-thumb' + (current ? '' : ' clickable'), 'aria-hidden': 'true', onClick: current ? null : () => openIt(r) },
+        r.thumb_asset != null ? h('img', { src: `/api/assets/${r.thumb_asset}/thumb`, alt: '', loading: 'lazy', onError: e => e.currentTarget.remove() }) : icon('film')),
+      h('div', { class: 't' },
+        h('div', { class: 'name-line' }, name, current ? h('span', { class: 'pill accent' }, 'Abierto') : null),
+        h('span', { class: 'small muted meta' }, h('span', { class: 'pill' }, r.aspect || '—'), `${plural(r.clips, 'clip', 'clips')} · editado ${ago(r.updated_at)}`)),
+      h('div', { class: 'acts' },
+        current ? h('button', { class: 'btn sm', onClick: () => { m.close(); openVersions(); } }, icon('clock'), 'Versiones')
+          : h('button', { class: 'btn sm', onClick: () => openIt(r) }, 'Abrir'),
+        h('button', { class: 'btn sm icon', title: 'Cambiar nombre', 'aria-label': 'Cambiar nombre', onClick: () => rename() }, icon('pencil')),
+        h('button', { class: 'btn sm icon danger', title: current ? 'No podés borrar el proyecto abierto' : 'Borrar proyecto', 'aria-label': 'Borrar proyecto', disabled: current, onClick: async () => {
+          if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) {
+            try { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); }
+          } } }, icon('trash'))));
+  };
   const draw = async () => {
     const rows = await api('/api/projects');
-    list.replaceChildren(...rows.map(r => h('div', { class: 'it' },
-      h('div', { class: 'proj-thumb', 'aria-hidden': 'true' }, r.thumb_asset != null ? h('img', { src: `/api/assets/${r.thumb_asset}/thumb`, alt: '', loading: 'lazy', onError: e => e.currentTarget.remove() }) : icon('film')),
-      h('div', { class: 't' }, h('b', {}, (r.id === S.pid ? '● ' : '') + r.name), h('span', { class: 'small muted' }, `${r.aspect || ''} · ${r.clips} clips · ${r.updated_at}`)),
-      r.id === S.pid ? h('button', { class: 'btn sm', onClick: () => { m.close(); openVersions(); } }, 'Versiones')
-        : h('button', { class: 'btn sm', onClick: async () => { try { await openProject(r.id); m.close(); } catch (e) { toast(e.message, 'err'); } } }, 'Abrir'),
-      h('button', { class: 'btn sm', title: 'Renombrar', onClick: async () => { const n = prompt('Nombre', r.name); if (!n) return; if (r.id === S.pid) { change(p => { p.name = n; }); } else { try { const d = await api('/api/projects/' + r.id); d.data.name = n; await api('/api/projects/' + r.id, { method: 'PUT', body: { data: d.data, revision: d.revision } }); } catch (e) { return toast(e.message, 'err'); } } draw(); emit('project', {}); } }, 'Renombrar'),
-      h('button', { class: 'btn sm danger', onClick: async () => { if (r.id === S.pid) return toast('No podés borrar el proyecto abierto.'); if (await confirmBox('Borrar proyecto', `“${r.name}” se borra (los medios quedan en la biblioteca).`, 'Borrar')) { try { await api('/api/projects/' + r.id, { method: 'DELETE' }); draw(); } catch (e) { toast(e.message, 'err'); } } } }, icon('trash'))))); hydrate(list);
+    list.replaceChildren(...rows.map(projectRow));
+    hydrate(list);
   };
   const chips = h('div', { class: 'seg' }, Object.keys(ASPECTS).map(a => h('button', { class: 'chip' + (a === asp ? ' on' : ''), onClick: e => { asp = a; chips.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === e.currentTarget)); } }, a)));
   m = modal({ title: 'Proyectos', wide: true, body: h('div', {}, h('div', { class: 'row mb' }, chips, h('button', { class: 'btn pri', onClick: async () => { await saveNow(); await newProject('Proyecto sin título', asp); m.close(); } }, icon('plus'), 'Nuevo proyecto')), list) });

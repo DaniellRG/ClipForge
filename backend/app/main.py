@@ -1426,6 +1426,15 @@ def snapshot_restore(pid, sid):
     return jsonify({"ok": True, "revision": rev})
 
 
+@app.delete("/api/projects/<int:pid>/snapshots")
+def snapshots_delete_all(pid):
+    if not one("SELECT 1 AS x FROM projects WHERE id=?", (pid,)):
+        return err("Proyecto no encontrado", 404)
+    n = one("SELECT COUNT(*) AS n FROM project_snapshots WHERE project_id=?", (pid,))["n"]
+    ex("DELETE FROM project_snapshots WHERE project_id=?", (pid,))
+    return jsonify({"ok": True, "deleted": n})
+
+
 @app.delete("/api/projects/<int:pid>/snapshots/<int:sid>")
 def snapshot_delete(pid, sid):
     ex("DELETE FROM project_snapshots WHERE id=? AND project_id=?", (sid, pid))
@@ -1699,6 +1708,20 @@ def export_del(eid):
             return err("El video está abierto en otro programa. Cerralo y volvé a intentar.", 409)
         ex("DELETE FROM exports WHERE id=?", (eid,))
     return jsonify({"ok": True})
+
+
+@app.delete("/api/exports")
+def exports_delete_all():
+    deleted, busy = 0, []
+    for r in q("SELECT id,name,file_path FROM exports ORDER BY id"):
+        try:
+            Path(r["file_path"]).unlink(missing_ok=True)
+        except PermissionError:
+            busy.append(r["name"])   # still open in a player: keep the row so the file is not orphaned
+            continue
+        ex("DELETE FROM exports WHERE id=?", (r["id"],))
+        deleted += 1
+    return jsonify({"ok": True, "deleted": deleted, "busy": busy})
 
 
 @app.post("/api/open-exports-folder")
