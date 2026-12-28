@@ -234,3 +234,30 @@ def test_desktop_installs_the_av_stand_in_before_the_app_loads(monkeypatch):
     monkeypatch.setitem(sys.modules, "webview", Webview)
     desktop.run()
     assert calls == ["ensure"]    # /api/health imports faster_whisper, which needs `av` to be importable
+
+
+def test_linux_desktop_runs_the_chosen_update_installer_when_the_window_closes(monkeypatch):
+    """Linux: 'Reiniciar' closed the window but never started the installer, so the app stayed closed and old."""
+    import sys
+    import waitress
+    import app.desktop as desktop
+    from app import db, updates
+
+    ran, exits = [], []
+    monkeypatch.setattr(desktop, "_acquire_single_instance", lambda: object())
+    monkeypatch.setattr(desktop, "_release_single_instance", lambda lock: None)
+    monkeypatch.setattr(waitress, "create_server", lambda app, **kwargs: _Server())
+    monkeypatch.setattr(desktop, "_wait_until_ready", lambda url, **kwargs: True)
+    monkeypatch.setattr(db, "recover_interrupted_jobs", lambda: None)
+    monkeypatch.setattr(desktop.sys, "platform", "linux")
+    monkeypatch.setattr(desktop.os, "_exit", lambda code: exits.append(code))
+    monkeypatch.setattr(updates, "run_pending_installer", lambda: ran.append(True) or True)
+
+    class Webview:
+        create_window = staticmethod(lambda *a, **k: None)
+        start = staticmethod(lambda **k: None)
+
+    monkeypatch.setitem(sys.modules, "webview", Webview)
+    assert desktop.run() == 0 or exits == [0]
+    assert ran == [True]
+    assert exits == [0]

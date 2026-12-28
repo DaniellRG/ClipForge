@@ -138,13 +138,13 @@ def run() -> int:
         server.close()
         server_thread.join(timeout=5)
         _release_single_instance(lock)
-        # The installer chosen in the update dialog needs the app's files released first.
-        if sys.platform == "win32":
-            try:
-                launched = updates.run_pending_installer()
-            except Exception:
-                launched = False
-            if launched:
-                # Leftover threads must not keep ClipForgeStudio.exe locked while the installer replaces it
-                # (Inno Setup's "DeleteFile falló; código 5"). Projects and recordings are already saved.
-                os._exit(0)
+        # The installer chosen in the update dialog needs the app's files released first. This runs on every
+        # platform: on Linux the update script replaces the app folder and starts the new version itself.
+        try:
+            launched = updates.run_pending_installer()
+        except Exception:
+            launched = False
+        if launched:
+            # Leftover threads must not keep ClipForgeStudio.exe locked while the installer replaces it
+            # (Inno Setup's "DeleteFile falló; código 5"). Projects and recordings are already saved.
+            os._exit(0)
