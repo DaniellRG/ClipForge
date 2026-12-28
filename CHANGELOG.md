@@ -1,5 +1,19 @@
 # Cambios
 
+## 1.0.16
+
+### Más rápido
+
+- **Reencuadre por caras unas 13 veces más rápido:** analizar 60 segundos de video en 1080p bajó de 44 a 3,5 segundos.
+- **Exportar usa la placa de video por defecto** cuando tu PC tiene una que funciona (NVIDIA, Intel o AMD). Con una RTX, exportar 1080p tarda menos de la mitad. Si la desmarcás, la app recuerda tu elección.
+- **Clips con IA desde un link:** el video se descarga como máximo en 1080p, así que con videos en 4K la descarga y la exportación son mucho más rápidas. Los clips que marcás a mano siguen bajando en la mejor calidad.
+- **Volver a analizar el mismo link es casi instantáneo:** si pedís otras cantidades o duraciones, la app reutiliza el análisis anterior en lugar de descargar y transcribir de nuevo.
+- **Transcribir varias veces seguidas es más rápido:** el modelo de IA queda cargado unos minutos entre un trabajo y otro.
+
+### Corregido
+
+- **«Usar la placa de video» ya no se desmarca sola** cada vez que abrís el diálogo de exportar.
+
 ## 1.0.15
 
 ### Corregido

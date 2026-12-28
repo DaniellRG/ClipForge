@@ -21,7 +21,7 @@ Cuando hay una versión nueva, el programa muestra una ventana con las novedades
 ### Cualquier distro (Arch, Fedora, Ubuntu…), sin sudo
 
 ```bash
-curl -fL https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.15/ClipForgeStudio-1.0.15-linux-x86_64.tar.gz | tar -xz -C /tmp
+curl -fL https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.16/ClipForgeStudio-1.0.16-linux-x86_64.tar.gz | tar -xz -C /tmp
 sh /tmp/ClipForgeStudio-linux/install.sh
 ```
 
@@ -32,9 +32,9 @@ Las actualizaciones se instalan solas desde la app, sin pedir contraseña.
 ### Ubuntu/Debian (.deb)
 
 ```bash
-curl -fL -o /tmp/ClipForgeStudio_1.0.15_amd64.deb \
-  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.15/ClipForgeStudio_1.0.15_amd64.deb
-sudo apt install /tmp/ClipForgeStudio_1.0.15_amd64.deb
+curl -fL -o /tmp/ClipForgeStudio_1.0.16_amd64.deb \
+  https://github.com/DaniellRG/ClipForge/releases/download/linux-v1.0.16/ClipForgeStudio_1.0.16_amd64.deb
+sudo apt install /tmp/ClipForgeStudio_1.0.16_amd64.deb
 ```
 
 Después, abre **ClipForge Studio** desde el menú de aplicaciones o ejecuta `clipforge-studio`. El paquete instala FFmpeg y las bibliotecas de GTK/WebKit que necesita. Para desinstalarlo: `sudo apt remove clipforge-studio`.
