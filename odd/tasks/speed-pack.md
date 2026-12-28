@@ -14,7 +14,7 @@ Branch: `perf/speed-pack` · Delivery: `ask-on-risk` · Runner: `cd backend && .
 - [x] T1 S1 inline — faces.py sequential read (RED: 81 seeks; GREEN 2 tests; real 60 s 1080p: 44.5 s → 3.5 s)
 - [x] T2 S2 inline — dialogs.js hardware default (RED: no export; GREEN node 368; also fixes the saved choice being reset by the first drawCodecs)
 - [x] T3 S3 inline — ingest.py 1080p cap (RED 3 failed; GREEN 96 stream/link tests)
-- [ ] T4 S4 inline — link analysis cache
+- [x] T4 S4 inline — link analysis cache (RED import error; GREEN 6 tests; related suites 144 passed; cache saving is best effort)
 - [x] T5 S5 inline — Whisper model cache (RED 3 failed/4 errors; GREEN 7 tests)
 
 Route: all inline. Each unit is about 100 lines or less, so no writer trigger applies.

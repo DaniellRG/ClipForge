@@ -4,12 +4,13 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, derive, encoders, export_names, faces, ingest, media, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, derive, encoders, export_names, faces, ingest, link_cache, media, projects, sfx, ssl_certs, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
 from .asset_presence import files_exist as _asset_files_exist
 from .config import ALLOWED_EXT, CACHE, EXPORTS, IMPORTS, PROXIES, STORAGE, TEMP, THUMBS, WHISPER_MODEL, ensure_dirs
+from .db import replace_transcription as db_replace_transcription
 from .db import create_snapshot, delete_project, ex, init_db, one, prune_old_jobs, q, recover_interrupted_jobs, restore_snapshot, save_project
 from .ffmpeg_utils import check_tools, probe, run_ffmpeg, silences
 from .jobs import cancel_job, cancel_jobs_of_type, claim_retry, get_job, set_retry_data, start_job
@@ -1111,15 +1112,59 @@ def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
         return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
 
 
+def _cached_link_analysis(url, language, model):
+    """A hidden asset holding the saved transcript of this link, plus its saved info; (None, None) when not saved."""
+    data = link_cache.load(url, language, model)
+    if not data:
+        return None, None
+    aid = ex("""INSERT INTO assets(name,kind,source_type,source_url,path,duration_ms,has_audio)
+                VALUES(?,?,?,?,?,?,?)""", (str(data["info"].get("title") or "Audio temporal")[:180], "audio",
+                                          "youtube_clip_temp", url, str(TEMP / f"cached_{uuid.uuid4().hex}.m4a"),
+                                          data["duration_ms"], 1))
+    try:
+        db_replace_transcription(aid, [(aid, *r) for r in data["segments"]], [(aid, *r) for r in data["words"]],
+                                 data.get("language"))
+    except Exception:
+        ingest.delete_temporary_asset(aid)
+        return None, None
+    return aid, data["info"]
+
+
+def _save_link_analysis(url, language, model, aid, source_info):
+    try:
+        _write_link_analysis(url, language, model, aid, source_info)
+    except Exception as e:     # the saved analysis is only a shortcut: never fail the clips because of it
+        print(f"[clipforge] link analysis not saved: {e}", file=sys.stderr)
+
+
+def _write_link_analysis(url, language, model, aid, source_info):
+    segments = [[r["start_ms"], r["end_ms"], r["text"], r["confidence"]]
+                for r in q("SELECT * FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,))]
+    if not segments:
+        return          # nothing was said: the next run must look at the audio again
+    words = [[r["start_ms"], r["end_ms"], r["text"], r["prob"]]
+             for r in q("SELECT * FROM words WHERE asset_id=? ORDER BY start_ms", (aid,))]
+    asset = one("SELECT duration_ms, detected_language FROM assets WHERE id=?", (aid,))
+    info = {k: source_info.get(k) for k in ("title", "duration", "heatmap")}
+    link_cache.save(url, language, model, {"info": info, "duration_ms": int(asset["duration_ms"] or 0),
+                                           "segments": segments, "words": words, "language": asset["detected_language"]})
+
+
 def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=None, platform="youtube", lengths=None):
     temp_asset_id = None
     with tempfile.TemporaryDirectory(prefix="youtube_clip_", dir=TEMP) as work:
         try:
-            # Each download extracts for itself (signed URLs stay fresh); the audio's info also carries the heatmap.
-            source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform)
-            temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
-            ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
-                          language=language, model=model)
+            model = model or WHISPER_MODEL
+            temp_asset_id, source_info = _cached_link_analysis(url, language, model)
+            if not temp_asset_id:
+                # Each download extracts for itself (signed URLs stay fresh); the audio's info also carries the heatmap.
+                source_info, audio_path = ingest.yt_download_audio_temp(url, work, upd, 2, 24, browser=browser, platform=platform)
+                temp_asset_id, _ = ingest.register_temporary_asset(source_info.get("title") or "Audio temporal", audio_path, url)
+                ai.transcribe(temp_asset_id, lambda progress=None, message=None: upd(26 + (progress or 0) * .45, message or "Analizando audio…"),
+                              language=language, model=model)
+                _save_link_analysis(url, language, model, temp_asset_id, source_info)
+            else:
+                upd(72, "Usando el análisis guardado de este video…")
             # Longest first: long windows are the hardest to place; later lengths avoid what is already chosen.
             targets = sorted(lengths or [(count, float(duration_seconds))], key=lambda t: -t[1])
             for index, (wanted, target) in enumerate(targets):
