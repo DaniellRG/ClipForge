@@ -453,6 +453,9 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     return outputs
 
 
+AI_CLIP_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"   # best ≤1080p, else whatever exists
+
+
 def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
     """Extract video metadata once for the whole AI batch and keep completed ranges on later failure."""
     import yt_dlp
@@ -474,7 +477,8 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
         progress = progress_start + width * (number - 1 + fraction)
         upd(progress, f"Descargando clip {number} de {total}…")
 
-    opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b",
+    # AI clips end up as 1080p-or-smaller shorts: a 4K/1440p source only makes the download and every re-encode slower.
+    opts = _yt_opts(youtube=platform == "youtube", format=AI_CLIP_FORMAT,
                     outtmpl=str(work_dir / "clip_%(section_number)03d.%(ext)s"),
                     merge_output_format="mp4", download_ranges=lambda _info, _ydl: sections,
                     force_keyframes_at_cuts=True, progress_hooks=[report_progress],

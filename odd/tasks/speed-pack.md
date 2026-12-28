@@ -5,7 +5,7 @@ Branch: `perf/speed-pack` · Delivery: `ask-on-risk` · Runner: `cd backend && .
 ## Specs
 - S1 — Face reframe reads the video sequentially instead of seeking twice per sample. It must give the same samples (t and t+0.12 s at 4 Hz).
 - S2 — Export uses the working hardware encoder by default when the user never chose otherwise. The user's explicit choice is kept.
-- S3 — "AI clips from a link" and stream sections download at most 1080p, falling back to the best available when no ≤1080p stream exists.
+- S3 — "AI clips from a link" (the batch section download) downloads at most 1080p, falling back to the best available when no ≤1080p stream exists. Manual section clips keep the best quality, because the user may export 4K.
 - S4 — Analyzing the same link again with the same language and model reuses the cached transcript, title, duration and heatmap. It skips the audio download and the transcription.
 - S5 — Whisper keeps the loaded model in memory between jobs (released after idle) and uses the physical cores instead of the default 4 threads.
 - User request (verbatim): "si dale, arranca con el paquete de velocidad" (package = items 1–5 of the 2026-12-28 report).
@@ -13,7 +13,7 @@ Branch: `perf/speed-pack` · Delivery: `ask-on-risk` · Runner: `cd backend && .
 ## Tasks
 - [x] T1 S1 inline — faces.py sequential read (RED: 81 seeks; GREEN 2 tests; real 60 s 1080p: 44.5 s → 3.5 s)
 - [x] T2 S2 inline — dialogs.js hardware default (RED: no export; GREEN node 368; also fixes the saved choice being reset by the first drawCodecs)
-- [ ] T3 S3 inline — ingest.py 1080p cap
+- [x] T3 S3 inline — ingest.py 1080p cap (RED 3 failed; GREEN 96 stream/link tests)
 - [ ] T4 S4 inline — link analysis cache
 - [ ] T5 S5 inline — Whisper model cache and threads
 

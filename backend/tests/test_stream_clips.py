@@ -507,3 +507,18 @@ def test_references_with_spaces_or_control_characters_are_dropped(client, proxy)
     body = _get(client, proxy, "index.m3u8").get_data(as_text=True)
     segments = [l for l in body.split("\n") if l and not l.startswith("#")]
     assert segments == ["0.ts"]
+
+
+AI_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"
+
+
+@pytest.mark.parametrize("url", [KICK, TWITCH, YOUTUBE])
+def test_ai_clip_sections_download_at_most_1080p(fake_ydl, tmp_path, url):
+    platform, clean = ingest.normalize_clip_url(url)[:2]
+    try:
+        ingest.yt_download_ranges(clean, [{"start_ms": 0, "end_ms": 1500}], tmp_path, lambda *a: None,
+                                  batch_extract=True, platform=platform)
+    except Exception:
+        pass    # only the request matters here
+    download = [c for c in fake_ydl.calls if c["download"]][0]
+    assert download["opts"]["format"] == AI_FORMAT
