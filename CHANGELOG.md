@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.0.18
+
+### Corregido
+
+- **Linux: «Reiniciar para aplicar» ahora instala la actualización y vuelve a abrir la app.** Antes la app se cerraba sin actualizarse y al abrirla volvía a ofrecer la misma actualización. Si tenés la 1.0.17 o anterior en Linux, instalá esta versión una vez a mano (ver README); las siguientes se instalan solas.
+
 ## 1.0.17
 
 ### Mejorado
