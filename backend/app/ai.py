@@ -1,5 +1,5 @@
 """IA local: transcripción (faster-whisper), subtítulos, selección y puntuación de clips, armado de proyectos."""
-import json, math, re, sys, uuid
+import json, math, re, sys, threading, uuid
 from .config import TEMP, WHISPER_MODEL
 from .db import ex, one, q, replace_transcription
 from .ffmpeg_utils import run_ffmpeg, silences
@@ -110,6 +110,42 @@ def _whisper_model_class():
     return WhisperModel
 
 
+WHISPER_IDLE_S = 300          # keep the model loaded this long after a job, then give its RAM back
+_whisper = {"key": None, "model": None, "timer": None}
+_whisper_lock = threading.RLock()
+
+
+def release_whisper():
+    with _whisper_lock:
+        if _whisper["timer"]:
+            _whisper["timer"].cancel()
+        _whisper.update(key=None, model=None, timer=None)
+
+
+def _load_whisper(WhisperModel, name):
+    """The loaded model, reused while the same one is asked for again (loading takes seconds and hundreds of MB)."""
+    key = (WhisperModel, name)
+    with _whisper_lock:
+        if _whisper["timer"]:
+            _whisper["timer"].cancel()
+            _whisper["timer"] = None
+        if _whisper["key"] != key:
+            _whisper.update(key=None, model=None)        # free the old one before loading the next
+            # CTranslate2's default 4 threads measured fastest for "base" on a 16-thread Ryzen (8: +10-20 %, 16: +35 %).
+            _whisper.update(key=key, model=WhisperModel(name, device="cpu", compute_type="int8"))
+        return _whisper["model"]
+
+
+def _release_whisper_later():
+    with _whisper_lock:
+        if _whisper["timer"]:
+            _whisper["timer"].cancel()
+        timer = threading.Timer(WHISPER_IDLE_S, release_whisper)
+        timer.daemon = True
+        timer.start()
+        _whisper["timer"] = timer
+
+
 def transcribe(aid, upd, language=None, model=None):
     try:
         WhisperModel = _whisper_model_class()
@@ -119,7 +155,17 @@ def transcribe(aid, upd, language=None, model=None):
     upd(2, "Extrayendo audio…")
     audio = decode_audio(a["path"])
     upd(8, "Cargando modelo de IA (la primera vez se descarga)…")
-    m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
+    m = _load_whisper(WhisperModel, model or WHISPER_MODEL)
+    try:
+        segment_rows, word_rows, n, info = _run_transcription(m, audio, language, a, upd)
+    finally:
+        _release_whisper_later()
+    detected_language = getattr(info, "language", None)
+    replace_transcription(aid, segment_rows, word_rows, detected_language)
+    return {"segments": n, "language": detected_language}
+
+
+def _run_transcription(m, audio, language, a, upd):
     segs, info = m.transcribe(audio, language=language or None, vad_filter=True, beam_size=1, word_timestamps=True)
     dur = max(1, a["duration_ms"] / 1000)
     n = 0
@@ -136,9 +182,7 @@ def transcribe(aid, upd, language=None, model=None):
                 word_rows.append((aid, int(w.start * 1000), int(w.end * 1000), wt, float(w.probability or 0)))
         n += 1
         upd(10 + 90 * min(1, s.end / dur), f"Transcribiendo… {n} frases")
-    detected_language = getattr(info, "language", None)
-    replace_transcription(aid, segment_rows, word_rows, detected_language)
-    return {"segments": n, "language": detected_language}
+    return segment_rows, word_rows, n, info
 
 
 def detect_language(aid, upd, model=None):
@@ -153,8 +197,11 @@ def detect_language(aid, upd, model=None):
     upd(5, "Preparando una muestra para detectar el idioma…")
     audio = decode_audio(a["path"], start=start, seconds=30)
     upd(20, "Detectando el idioma del audio…")
-    m = WhisperModel(model or WHISPER_MODEL, device="cpu", compute_type="int8")
-    _, info = m.transcribe(audio, language=None, vad_filter=True, beam_size=1)
+    m = _load_whisper(WhisperModel, model or WHISPER_MODEL)
+    try:
+        _, info = m.transcribe(audio, language=None, vad_filter=True, beam_size=1)
+    finally:
+        _release_whisper_later()
     detected_language = getattr(info, "language", None)
     if not detected_language:
         raise RuntimeError("No pude detectar el idioma. Elegilo en Ajustes > Idioma del audio.")

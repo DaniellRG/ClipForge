@@ -7,7 +7,7 @@ Branch: `perf/speed-pack` · Delivery: `ask-on-risk` · Runner: `cd backend && .
 - S2 — Export uses the working hardware encoder by default when the user never chose otherwise. The user's explicit choice is kept.
 - S3 — "AI clips from a link" (the batch section download) downloads at most 1080p, falling back to the best available when no ≤1080p stream exists. Manual section clips keep the best quality, because the user may export 4K.
 - S4 — Analyzing the same link again with the same language and model reuses the cached transcript, title, duration and heatmap. It skips the audio download and the transcription.
-- S5 — Whisper keeps the loaded model in memory between jobs (released after idle) and uses the physical cores instead of the default 4 threads.
+- S5 — Whisper keeps the loaded model in memory between jobs and releases it after 5 minutes idle. The thread count stays at the CTranslate2 default (see L3).
 - User request (verbatim): "si dale, arranca con el paquete de velocidad" (package = items 1–5 of the 2026-12-28 report).
 
 ## Tasks
@@ -15,10 +15,11 @@ Branch: `perf/speed-pack` · Delivery: `ask-on-risk` · Runner: `cd backend && .
 - [x] T2 S2 inline — dialogs.js hardware default (RED: no export; GREEN node 368; also fixes the saved choice being reset by the first drawCodecs)
 - [x] T3 S3 inline — ingest.py 1080p cap (RED 3 failed; GREEN 96 stream/link tests)
 - [ ] T4 S4 inline — link analysis cache
-- [ ] T5 S5 inline — Whisper model cache and threads
+- [x] T5 S5 inline — Whisper model cache (RED 3 failed/4 errors; GREEN 7 tests)
 
 Route: all inline. Each unit is about 100 lines or less, so no writer trigger applies.
 
 ## Log
 - L1 (2026-12-28) user: "bueno vamos a optimizar a mejorar organiza agilizar todo para que el programa se vea bien se cienta rapido no consuma tanto recursos etc" → chose "Exportar e IA", plus a review and research. The report was delivered, then: "si dale, arranca con el paquete de velocidad".
 - L2 — CUDA Whisper is out of scope: CTranslate2 needs cuBLAS/cuDNN DLLs (a large download), and the bundle doesn't ship them. Only CPU threads and the model cache are in scope.
+- L3 — Real Whisper "base" on 80 s of TTS speech (Ryzen 5700G, 16 threads), transcribe only: 4 threads 22.1–22.8 s, 6 threads 21.8 s, 8 threads 24.0–32.4 s, 16 threads 29.7 s. More threads are slower, so the thread change was dropped. The model load (0.6–1.2 s for base, more for small) is what the cache saves.
