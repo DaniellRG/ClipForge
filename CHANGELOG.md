@@ -1,5 +1,20 @@
 # Cambios
 
+## 1.0.17
+
+### Mejorado
+
+- **Cambiar el nombre de un proyecto es directo:** hacé clic en el nombre (o en el lápiz) y escribí ahí mismo. Enter guarda, Esc cancela.
+- **Proyectos más claros:** el proyecto abierto se marca con «Abierto», y la fecha dice «editado hace 5 min» o «ayer, 16:40». Tocá la miniatura para abrir un proyecto.
+- **Versiones agrupadas por día** («Hoy», «Ayer»…) y con un ícono para cada tipo. Nuevo botón **Eliminar todo**.
+- **Videos exportados:** muestra cuántos hay y cuánto ocupan, marca los archivos que ya no existen y suma el botón **Eliminar todo**. Si algún video está abierto en otro programa, lo deja y te avisa.
+- **La app se adapta mejor a pantallas chicas y bajas:** la barra de arriba ya no corta «Exportar», y la línea de tiempo se achica para que la vista previa no quede diminuta.
+
+### Corregido
+
+- **La vista previa de un clip de IA muestra solo ese tramo** (por ejemplo, del 0:40 al 1:20) en lugar del video completo.
+- **Las tarjetas de resultados de la IA ya no se ven aplastadas** en paneles angostos, el anillo del puntaje se dibuja y la forma de onda se ve entera.
+
 ## 1.0.16
 
 ### Más rápido
