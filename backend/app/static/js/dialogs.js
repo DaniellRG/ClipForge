@@ -9,7 +9,7 @@ import { formatClock, parseClock } from './timefmt.js';
 import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
 import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
 import { clipLengthsRequest } from './aiclips_lengths.js';
-import { defaultExportName } from './exportname.js';
+import { defaultExportName, useHardware } from './exportname.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
 const sel = (opts, val, fn) => { const s = h('select', { onChange: e => fn(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(v) === String(val) }, l))); return s; };
@@ -24,7 +24,7 @@ export function openAspect() {
 // ---------- exportar ----------
 export function openExport() {
   if (!S.p.clips.length) return toast('La línea de tiempo está vacía.');
-  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', hardware: !!S.settings.hw };
+  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', hardware: false };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
   // 15 s preview: starts by itself when the dialog opens; temporary file on the server, deleted when the dialog closes.
@@ -70,7 +70,7 @@ export function openExport() {
     const cur = codecs.find(c => c.id === o.codec);
     hwRow.style.display = cur && cur.hardware ? 'flex' : 'none';
     hwLabel.textContent = cur && cur.hardware ? `Usar la placa de video (${cur.hardware})` : 'Usar la placa de video';
-    if (!(cur && cur.hardware)) o.hardware = false;          // never ask for hardware the PC cannot do
+    o.hardware = useHardware(cur, S.settings.hw);           // never ask for hardware the PC cannot do
     hwBox.checked = o.hardware;
   };
   api('/api/encoders').then(r => { if (!closed && r.codecs && r.codecs.length) { codecs = r.codecs; drawCodecs(); } }).catch(() => {});
