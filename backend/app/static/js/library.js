@@ -1,4 +1,6 @@
 import { S, on, emit, change, tracksWithClips, dropEmptiedTracks, selClip, assetById, loadAssets, projectAssets, otherAssets, bringMedia, addAssetClip, addClip, newClip, ensureTrack, addTrack, placeAssetClip, srcToTimeline, cutRange, isVertical, openProject, saveNow, saveSettings, endOf, trackEnd } from './store.js';
+import { downsampleMax } from './bars.js';
+import { clipPlayer } from './clipplayer.js';
 import { $, h, icon, hydrate, fmtDur, toast, confirmBox, modal, uid, labelFor } from './util.js';
 import { spaceCuts } from './scenes.js';
 import { api, runJob, pollJob } from './api.js';
@@ -372,30 +374,36 @@ async function pAI() {
     }
     const evidence = await Promise.all([loadPeaks(aiState.asset).catch(() => []), loadSceneTimes(aiState.asset)]);
     if (aiState.asset !== asset.id) return;
-    const peaks = evidence[0], scenes = evidence[1];
+    const peaks = downsampleMax(evidence[0], 72), scenes = evidence[1];
     res.replaceChildren(...(aiState.clips.length ? aiState.clips.map(c => {
       const col = c.total >= 75 ? 'var(--ok)' : c.total >= 55 ? 'var(--accent)' : '#888';
       const duration = Math.max(1, (asset.duration_ms || 1) / 1000);
       const left = Math.max(0, Math.min(100, c.start_ms / 10 / duration));
       const width = Math.max(.5, Math.min(100 - left, (c.end_ms - c.start_ms) / 10 / duration));
-      return h('div', { class: 'it' }, h('input', { type: 'checkbox', checked: aiState.picked.has(c.id), onChange: e => { e.target.checked ? aiState.picked.add(c.id) : aiState.picked.delete(c.id); updBtn(); } }),
-        h('div', { class: 'score', style: { '--p': c.total, '--c': col } }, h('span', {}, c.total)),
-        h('div', { class: 't' }, h('b', { title: c.title, ondblclick: async () => { const n = prompt('Título', c.title); if (n) { await api('/api/ai-clips/' + c.id, { method: 'PATCH', body: { title: n } }); load(); } } }, c.title),
-          h('span', { class: 'small muted' }, `${Math.round((c.end_ms - c.start_ms) / 1000)}s · ${c.label}`),
-          h('div', { class: 'ai-evidence-track', title: 'Forma de onda, cambios de escena y rango sugerido dentro del video' },
-            peaks.map(v => h('i', { class: 'ai-evidence-peak', style: { height: `${Math.max(3, Number(v) * .28)}px` }, title: 'Nivel de audio' })),
-            scenes.map(t => h('i', { class: 'ai-evidence-scene', style: { left: `${t / duration * 100}%` }, title: `Cambio de escena · ${fmtDur(t)}` })),
-            h('span', { class: 'ai-evidence-range', style: { left: `${left}%`, width: `${width}%` } }),
-            h('span', { class: 'ai-evidence-label' }, `${fmtDur(c.start_ms / 1000)} — ${fmtDur(c.end_ms / 1000)} · transcripción · ${scenes.filter(t => t * 1000 >= c.start_ms && t * 1000 <= c.end_ms).length} escenas`)),
-          h('div', { class: 'row mt', style: { gap: '6px', flexWrap: 'nowrap' } },
-            h('label', { class: 'small muted' }, 'Inicio', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.start_ms / 1000).toFixed(1), 'aria-label': `Inicio de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, e.target.value, null); } } })),
-            h('label', { class: 'small muted' }, 'Final', h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (c.end_ms / 1000).toFixed(1), 'aria-label': `Final de ${c.title}`, style: { width: '82px', marginLeft: '4px' }, onChange: e => { e.target.dataset.changed = '1'; }, onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; updateRange(c, null, e.target.value); } } }))),
-          h('span', { class: 'small muted', style: { display: 'block', whiteSpace: 'normal' } }, (c.reasons || []).slice(0, 2).join(' · '))),
-          h('div', { class: 'col', style: { gap: '4px' } }, h('button', { class: 'btn sm', onClick: () => preview(c) }, '▶'),
-          h('button', { class: 'btn sm', title: aiState.picked.has(c.id) ? 'Quitar de la selección para exportar' : 'Aceptar para exportar', onClick: () => { aiState.picked.has(c.id) ? aiState.picked.delete(c.id) : aiState.picked.add(c.id); load(false); } }, aiState.picked.has(c.id) ? '✓ Aceptado' : 'Aceptar'),
-          h('button', { class: 'btn sm danger', title: 'Descartar esta sugerencia', onClick: async () => { if (await confirmBox('Descartar sugerencia', 'Se quitará esta sugerencia de la lista.', 'Descartar')) { await api('/api/ai-clips/' + c.id, { method: 'DELETE' }); aiState.picked.delete(c.id); await load(); } } }, 'Descartar'),
+      const picked = aiState.picked.has(c.id);
+      const timeField = (label, value, which) => h('label', { class: 'ai-time' }, h('span', { class: 'small muted' }, label),
+        h('input', { type: 'number', min: 0, max: (asset.duration_ms / 1000).toFixed(1), step: .1, value: (value / 1000).toFixed(1), 'aria-label': `${label} de ${c.title}`,
+          onChange: e => { e.target.dataset.changed = '1'; },
+          onBlur: e => { if (e.target.dataset.changed) { delete e.target.dataset.changed; which === 'start' ? updateRange(c, e.target.value, null) : updateRange(c, null, e.target.value); } } }));
+      return h('div', { class: 'it ai-res' + (picked ? ' picked' : '') },
+        h('div', { class: 'ai-res-head' },
+          h('input', { type: 'checkbox', checked: picked, 'aria-label': `Elegir ${c.title}`, onChange: e => { e.target.checked ? aiState.picked.add(c.id) : aiState.picked.delete(c.id); updBtn(); } }),
+          h('div', { class: 'score', style: { '--p': c.total, '--c': col }, title: `Puntaje ${c.total} de 100` }, h('span', {}, c.total)),
+          h('div', { class: 't' }, h('b', { title: c.title + ' · doble clic para cambiar el título', ondblclick: async () => { const n = prompt('Título', c.title); if (n) { await api('/api/ai-clips/' + c.id, { method: 'PATCH', body: { title: n } }); load(); } } }, c.title),
+            h('span', { class: 'small muted' }, `${Math.round((c.end_ms - c.start_ms) / 1000)}s · ${c.label}`)),
+          h('button', { class: 'btn sm icon', title: 'Ver este momento', 'aria-label': 'Ver este momento', onClick: () => preview(c) }, icon('play'))),
+        h('div', { class: 'ai-evidence-track', title: 'Forma de onda, cambios de escena y rango sugerido dentro del video' },
+          peaks.map(v => h('i', { class: 'ai-evidence-peak', style: { height: `${Math.max(3, Number(v) * .28)}px` }, title: 'Nivel de audio' })),
+          scenes.map(t => h('i', { class: 'ai-evidence-scene', style: { left: `${t / duration * 100}%` }, title: `Cambio de escena · ${fmtDur(t)}` })),
+          h('span', { class: 'ai-evidence-range', style: { left: `${left}%`, width: `${width}%` } }),
+          h('span', { class: 'ai-evidence-label' }, `${fmtDur(c.start_ms / 1000)} — ${fmtDur(c.end_ms / 1000)} · ${scenes.filter(t => t * 1000 >= c.start_ms && t * 1000 <= c.end_ms).length} escenas`)),
+        h('div', { class: 'ai-times' }, timeField('Inicio', c.start_ms, 'start'), timeField('Final', c.end_ms, 'end')),
+        (c.reasons || []).length ? h('p', { class: 'ai-reasons small muted' }, (c.reasons || []).slice(0, 2).join(' · ')) : null,
+        h('div', { class: 'ai-actions' },
+          h('button', { class: 'btn sm' + (picked ? ' on' : ''), title: picked ? 'Quitar de la selección para exportar' : 'Aceptar para exportar', onClick: () => { picked ? aiState.picked.delete(c.id) : aiState.picked.add(c.id); load(false); } }, picked ? '✓ Aceptado' : 'Aceptar'),
           h('button', { class: 'btn sm', title: 'Abrir el editor para corregir el clip y sus subtítulos', onClick: () => editClip(c) }, 'Editar clip'),
-          h('button', { class: 'btn sm', title: 'Agregar a este proyecto', onClick: () => addToTimeline(c) }, '＋')));
+          h('button', { class: 'btn sm', title: 'Agregar a este proyecto', 'aria-label': 'Agregar a este proyecto', onClick: () => addToTimeline(c) }, icon('plus'), 'Agregar'),
+          h('button', { class: 'btn sm icon danger', title: 'Descartar esta sugerencia', 'aria-label': 'Descartar esta sugerencia', onClick: async () => { if (await confirmBox('Descartar sugerencia', 'Se quitará esta sugerencia de la lista.', 'Descartar')) { await api('/api/ai-clips/' + c.id, { method: 'DELETE' }); aiState.picked.delete(c.id); await load(); } } }, icon('trash'))));
     }) : [h('p', { class: 'hint ai-empty' }, icon('sparkle'), 'Todavía no hay resultados para este video. Tocá “Buscar mejores clips” y van a aparecer acá, ordenados por puntaje.')]));
     hydrate(res); updBtn();
   };
@@ -487,9 +495,10 @@ async function pAI() {
     } catch (e) { /* aviso mostrado */ }
   }
   function preview(c) {
-    const v = h('video', { src: `/api/assets/${c.asset_id}/media#t=${c.start_ms / 1000},${c.end_ms / 1000}`, controls: true, autoplay: true, style: { maxWidth: '100%', maxHeight: '60vh', borderRadius: '8px', background: '#000' } });
-    v.addEventListener('timeupdate', () => { if (v.currentTime >= c.end_ms / 1000) v.pause(); });
-    modal({ title: c.title, body: h('div', {}, v, h('p', { class: 'hint mt' }, c.text || '')) , onClose: () => v.pause() });
+    const player = clipPlayer(`/api/assets/${c.asset_id}/media`, c.start_ms / 1000, c.end_ms / 1000);
+    modal({ title: c.title, wide: true, body: h('div', {}, player.el,
+      h('p', { class: 'hint mt' }, `Del ${fmtDur(c.start_ms / 1000)} al ${fmtDur(c.end_ms / 1000)} del video · ${Math.round((c.end_ms - c.start_ms) / 1000)} s`),
+      c.text ? h('p', { class: 'hint' }, c.text) : null), onClose: player.stop });
   }
 }
 
