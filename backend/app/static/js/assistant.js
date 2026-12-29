@@ -7,7 +7,8 @@ import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory } from '.
 
 let ui = null;
 let cfg = null;
-const history = [];   // {role, content}; only replies that arrived are kept
+const conversations = new Map();
+let active = null;
 let busy = false;
 
 const providerOf = id => (cfg && cfg.providers.find(p => p.id === id)) || null;
@@ -18,12 +19,44 @@ async function loadConfig() {
   return cfg;
 }
 
+function updateClearButton() {
+  ui.clear.disabled = busy || (!ui.log.children.length && !ui.input.value);
+}
+
 function setPrivacy() {
   const p = current();
   if (!p) return;
+  const destination = [p.id, cfg.base_url || p.base_url];
+  const id = JSON.stringify(destination);
+  if (active?.id !== id) {
+    if (active) {
+      active.draft = ui.input.value;
+      active.frames = ui.frames.checked;
+      active.nodes = Array.from(ui.log.children);
+    }
+    if (!conversations.has(id)) conversations.set(id, { id, destination, history: [], nodes: [], draft: '', frames: false });
+    active = conversations.get(id);
+    ui.log.replaceChildren(...active.nodes);
+    ui.input.value = active.draft;
+    ui.frames.checked = active.frames;
+    ui.empty.hidden = ui.log.children.length > 0;
+    ui.log.scrollTop = ui.log.scrollHeight;
+    updateClearButton();
+  }
   ui.who.textContent = p.label + (cfg.model ? ` · ${cfg.model}` : '');
   ui.privacy.textContent = privacyLine({ private: p.private, label: p.label });
   ui.privacy.classList.toggle('cloud', !p.private);
+}
+
+async function clearChat() {
+  const chat = active;
+  if (!chat || busy || !(await confirmBox('¿Limpiar conversación?',
+    'Se borrarán los mensajes y el borrador de este chat. Los otros chats se conservarán.', 'Limpiar'))) return;
+  if (chat !== active || busy) return;
+  conversations.delete(chat.id);
+  active = null;
+  setPrivacy();
+  ui.input.focus();
 }
 
 function bubble(role, text, meta) {
@@ -40,7 +73,7 @@ function bubble(role, text, meta) {
 
 async function askConsent(label) {
   return confirmBox(`¿Mandar datos a ${label}?`,
-    `Para responder, ${label} necesita tu pedido, la transcripción de los clips y, si lo marcás, hasta 3 cuadros. `
+    `Para responder, ${label} necesita tu pedido, el historial reciente de este chat, la transcripción de los clips y, si lo marcas, hasta 3 cuadros. `
     + 'Eso sale de tu PC hacia sus servidores y puede tener costo en tu cuenta. Te lo pregunto una sola vez; '
     + 'el aviso queda siempre arriba del chat. Con Ollama o LM Studio en tu PC no sale nada.', 'Sí, enviar');
 }
@@ -51,13 +84,15 @@ async function send(text) {
   const p = current();
   if (!p) return;
   if (!cfg.model) { openSettingsView(); return toast('Elegí un modelo antes de preguntar.', 'err'); }
-  busy = true; ui.send.disabled = true;
+  busy = true;
+  ui.gear.disabled = ui.clear.disabled = ui.send.disabled = true;
   const mine = bubble('user', text);
   ui.input.value = '';
   const wait = h('div', { class: 'ai-msg assistant pending' }, h('div', { class: 'ai-text' }, 'Pensando…'));
   ui.log.append(wait); ui.log.scrollTop = ui.log.scrollHeight;
   const body = {
-    messages: trimHistory([...history, { role: 'user', content: text }]),
+    destination: active.destination,
+    messages: trimHistory([...active.history, { role: 'user', content: text }]),
     clips: chatClips(S.p ? S.p.clips : [], S.sel),
     include_frames: ui.frames.checked,
   };
@@ -73,24 +108,29 @@ async function send(text) {
       out = await api('/api/assistant/chat', { body });
     }
     wait.remove();
-    history.push({ role: 'user', content: text }, { role: 'assistant', content: out.reply });
+    active.history = trimHistory([...body.messages, { role: 'assistant', content: out.reply }]);
     const sent = out.sent && out.sent.clips ? ` · ${out.sent.clips} clip${out.sent.clips > 1 ? 's' : ''}` + (out.sent.frames ? `, ${out.sent.frames} cuadros` : '') : '';
     bubble('assistant', out.reply || '(sin respuesta)', costLabel(out) + sent);
   } catch (e) {
     wait.remove();
     bubble('error', e.message);
   } finally {
-    busy = false; ui.send.disabled = false; ui.input.focus();
+    busy = false;
+    ui.gear.disabled = ui.send.disabled = false;
+    updateClearButton();
+    if (!ui.panel.hidden) ui.input.focus();
   }
 }
 
 // ---------- settings view ----------
 function openSettingsView() {
+  ui.clear.hidden = true;
   ui.chat.hidden = true; ui.settings.hidden = false;
   renderSettings();
 }
 
 function closeSettingsView() {
+  ui.clear.hidden = false;
   ui.settings.hidden = true; ui.chat.hidden = false;
   setPrivacy();
   ui.input.focus();
@@ -165,13 +205,16 @@ function renderSettings(note = null) {
 // ---------- panel ----------
 function build() {
   const btn = document.getElementById('btn-assistant');
+  const clear = h('button', { class: 'x', type: 'button', id: 'ai-clear', title: 'Limpiar conversación',
+    'aria-label': 'Limpiar conversación', onClick: clearChat }, icon('trash'));
   const close = h('button', { class: 'x', type: 'button', title: 'Cerrar', 'aria-label': 'Cerrar', onClick: () => toggle(false) }, icon('x'));
   const gear = h('button', { class: 'x', type: 'button', id: 'ai-gear', title: 'Configurar proveedor', 'aria-label': 'Configurar proveedor', onClick: () => (ui.settings.hidden ? openSettingsView() : closeSettingsView()) }, icon('gear'));
   const who = h('span', { class: 'small muted ai-who' });
   const privacy = h('p', { class: 'ai-privacy small' });
   const log = h('div', { class: 'ai-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversación' });
-  const empty = h('p', { class: 'hint ai-empty' }, 'Preguntá sobre tus clips. Si hay uno seleccionado, hablo de ese; si no, de todos los de la línea de tiempo.');
+  const empty = h('p', { class: 'hint ai-empty' }, 'Pregunta por el clip seleccionado o por los primeros 12 videos de la línea de tiempo.');
   const input = h('textarea', { id: 'ai-input', rows: '2', maxlength: '8000', placeholder: 'Escribí tu pregunta…', 'aria-label': 'Tu pregunta',
+    onInput: updateClearButton,
     onKeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input.value); } } });
   const frames = h('input', { type: 'checkbox', id: 'ai-frames' });
   const sendBtn = h('button', { class: 'btn pri', type: 'button', id: 'ai-send', title: 'Enviar (Enter)', 'aria-label': 'Enviar', onClick: () => send(input.value) }, icon('send'));
@@ -181,11 +224,11 @@ function build() {
     h('label', { class: 'row small', for: 'ai-frames' }, frames, h('span', {}, 'Incluir 3 cuadros del clip (el modelo tiene que ver imágenes)')));
   const settings = h('div', { class: 'ai-settings', hidden: true });
   const panel = h('div', { id: 'ai-chat', class: 'ai-panel', role: 'dialog', 'aria-label': 'Asistente IA', hidden: true },
-    h('div', { class: 'ai-head' }, icon('chat'), h('b', {}, 'Asistente'), who, h('span', { class: 'spacer' }), gear, close),
+    h('div', { class: 'ai-head' }, icon('chat'), h('b', {}, 'Asistente'), who, h('span', { class: 'spacer' }), clear, gear, close),
     privacy, chat, settings);
   document.body.append(panel);
   hydrate(panel);
-  ui = { btn, panel, who, privacy, log, empty, input, frames, send: sendBtn, chat, settings };
+  ui = { btn, panel, who, privacy, log, empty, input, frames, send: sendBtn, chat, settings, clear, gear };
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); toggle(false); } });
 }
 
@@ -193,7 +236,9 @@ export async function toggle(open) {
   if (!ui) build();
   const show = open == null ? ui.panel.hidden : open;
   if (!show) { ui.panel.hidden = true; ui.btn.setAttribute('aria-expanded', 'false'); ui.btn.focus(); return; }
-  try { await loadConfig(); } catch (e) { return toast(e.message, 'err'); }
+  if (!busy) {
+    try { await loadConfig(); } catch (e) { return toast(e.message, 'err'); }
+  }
   ui.panel.hidden = false; ui.btn.setAttribute('aria-expanded', 'true');
   setPrivacy();
   const p = current();

@@ -21,6 +21,7 @@ test('costLabel shows the price, free or only the tokens', () => {
   assert.equal(costLabel({ cost: 0.0123, free: false, usage: { input: 1000, output: 200 } }), '≈ US$ 0.0123 · 1200 tokens');
   assert.equal(costLabel({ cost: 0.00001, free: false, usage: { input: 10, output: 5 } }), '≈ US$ 0.0001 o menos · 15 tokens');
   assert.equal(costLabel({ cost: 0, free: true, usage: { input: 10, output: 5 } }), 'Gratis, en tu PC · 15 tokens');
+  assert.equal(costLabel({ free: true, private: false, usage: { input: 10, output: 5 } }), 'Servidor en red · 15 tokens');
   assert.equal(costLabel({ cost: null, free: false, usage: { input: 10, output: 5 } }), '15 tokens (el precio depende del modelo)');
 });
 

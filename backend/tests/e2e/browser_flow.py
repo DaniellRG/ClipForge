@@ -1890,9 +1890,13 @@ def main():
                  and body0.get("messages", [{}])[-1].get("role") == "user" and len(body0.get("clips", [])) >= 1,
                  f"privacy={private_line!r} meta={reply_meta!r} clips={len(body0.get('clips', []))}")
             shot(page, "assistant-chat-local")
+            chat_panel.locator("#ai-input").fill("borrador local")
+            chat_panel.locator("#ai-frames").check()
             page.unroute("**/api/assistant/chat")
 
+            cloud_bodies = []
             def cloud_chat(route):
+                cloud_bodies.append(route.request.post_data_json)
                 if "claude" not in api("/api/assistant/config")[1]["cloud_ok"]:
                     return route.continue_()   # the real server refuses without consent (409)
                 route.fulfill(status=200, content_type="application/json", body=json.dumps({
@@ -1902,18 +1906,24 @@ def main():
             api("/api/assistant/config", "PUT", {"provider": "claude", "model": "claude-opus-5-6"})
             page.click("#btn-assistant"); page.click("#btn-assistant")   # reopen to pick up the new provider
             chat_panel.locator("#ai-input").wait_for(state="visible", timeout=5000)
+            step("switching providers hides local history, draft and frame choice",
+                 not chat_panel.locator(".ai-msg").count() and not chat_panel.locator("#ai-input").input_value()
+                 and not chat_panel.locator("#ai-frames").is_checked())
             chat_panel.locator("#ai-input").fill("¿Qué clip conviene más?")
+            chat_panel.locator("#ai-clear").click(timeout=2500)
+            page.locator(".modal").get_by_role("button", name="Cancelar").click()
+            step("canceling clear keeps a draft even before the first question",
+                 chat_panel.locator("#ai-input").input_value() == "¿Qué clip conviene más?")
             chat_panel.locator("#ai-input").press("Enter")
             consent = page.locator(".modal", has_text="¿Mandar datos a Claude?")
             consent.wait_for(timeout=5000)
             shot(page, "assistant-consent")
             consent.get_by_role("button", name="Cancelar").click()
-            declined_ok = (api("/api/assistant/config")[1]["cloud_ok"] == [] and chat_panel.locator(".ai-msg.assistant").count() == 1
-                           and chat_panel.locator(".ai-msg.user").count() == 1
+            declined_ok = (api("/api/assistant/config")[1]["cloud_ok"] == [] and not chat_panel.locator(".ai-msg").count()
                            and chat_panel.locator("#ai-input").input_value() == "¿Qué clip conviene más?")
             chat_panel.locator("#ai-input").press("Enter")
             page.locator(".modal", has_text="¿Mandar datos a Claude?").get_by_role("button", name="Sí, enviar").click()
-            cloud_reply = wait_for(lambda: chat_panel.locator(".ai-msg.assistant:not(.pending)").count() == 2, 10)
+            cloud_reply = wait_for(lambda: chat_panel.locator(".ai-msg.assistant:not(.pending)").count() == 1, 10)
             cloud_meta = chat_panel.locator(".ai-msg.assistant .ai-meta").last.inner_text() if cloud_reply else ""
             cloud_line = chat_panel.locator(".ai-privacy").inner_text()
             step("sending to the cloud asks once, a no sends nothing, and the reply shows its cost",
@@ -1921,7 +1931,22 @@ def main():
                  and "US$ 0.0080" in cloud_meta and "Claude" in cloud_line,
                  f"declined_ok={declined_ok} meta={cloud_meta!r} line={cloud_line!r}")
             shot(page, "assistant-chat-cloud")
+            step("cloud receives only its own conversation",
+                 bool(cloud_bodies) and all(b["messages"] == [{"role": "user", "content": "¿Qué clip conviene más?"}]
+                                            and not b["include_frames"] for b in cloud_bodies))
+            chat_panel.locator("#ai-clear").click(timeout=2500)
+            page.locator(".modal").get_by_role("button", name="Limpiar").click()
+            step("clearing empties only the visible conversation", not chat_panel.locator(".ai-msg").count())
+            chat_panel.locator("#ai-input").fill("otra pregunta")
+            chat_panel.locator("#ai-input").press("Enter")
+            chat_panel.locator(".ai-msg.assistant:not(.pending)").wait_for(timeout=5000)
+            step("cleared history is not resent", cloud_bodies[-1]["messages"] == [{"role": "user", "content": "otra pregunta"}])
             page.unroute("**/api/assistant/chat")
+            api("/api/assistant/config", "PUT", {"provider": "ollama", "model": "llama3"})
+            page.click("#btn-assistant"); page.click("#btn-assistant")
+            chat_panel.locator("#ai-input").wait_for(state="visible", timeout=5000)
+            step("returning restores the other chat and draft", "jefe final" in chat_panel.locator(".ai-log").inner_text()
+                 and chat_panel.locator("#ai-input").input_value() == "borrador local")
             chat_panel.locator("#ai-input").press("Escape")
             step("Escape closes the assistant panel", wait_for(lambda: not chat_panel.is_visible(), 5))
             api("/api/assistant/key?provider=claude", "DELETE")

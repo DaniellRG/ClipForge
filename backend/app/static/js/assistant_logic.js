@@ -22,7 +22,7 @@ export function chatClips(clips, selId) {
 export function costLabel(out) {
   const u = (out && out.usage) || {};
   const tokens = `${(u.input || 0) + (u.output || 0)} tokens`;
-  if (out && out.free) return `Gratis, en tu PC · ${tokens}`;
+  if (out && out.free) return out.private === false ? `Servidor en red · ${tokens}` : `Gratis, en tu PC · ${tokens}`;
   if (!out || out.cost == null) return `${tokens} (el precio depende del modelo)`;
   if (out.cost < 0.0001) return `≈ US$ 0.0001 o menos · ${tokens}`;
   return `≈ US$ ${out.cost.toFixed(4)} · ${tokens}`;
@@ -31,7 +31,7 @@ export function costLabel(out) {
 export function privacyLine({ private: priv, label }) {
   return priv
     ? `Con ${label} no sale nada de tu PC.`
-    : `Se envía a ${label}: tu pedido, las transcripciones de los clips y, si lo marcás, hasta 3 cuadros.`;
+    : `Se envía a ${label} tu pedido, el historial reciente de este chat, las transcripciones y, si lo marcas, hasta 3 cuadros.`;
 }
 
 // The newest messages that fit, starting with a user turn (what the server expects).

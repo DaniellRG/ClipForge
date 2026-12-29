@@ -1287,6 +1287,9 @@ def assistant_chat():
             raise InvalidRequest("Un mensaje de la conversación no es válido.")
     msgs = [{"role": m["role"], "content": m["content"]} for m in msgs]
     cfg, pid, custom, key = _assistant_provider({})
+    # The selected provider can change in another window between turns.
+    if "destination" in b and b["destination"] != [pid, custom]:
+        return jsonify({"error": "Cambió el destino del chat. Cierra y abre el asistente para continuar."}), 409
     private = assistant.is_private(pid, custom)
     provider = next(p for p in assistant.catalog() if p["id"] == pid)
     label = provider["label"]

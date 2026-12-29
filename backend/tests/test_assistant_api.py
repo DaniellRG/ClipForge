@@ -182,6 +182,20 @@ def test_cloud_still_needs_a_key_after_consent(client, calls):
     assert r.status_code == 400 and "Falta la clave" in r.get_json()["error"] and not calls
 
 
+@pytest.mark.parametrize("destination", [
+    ["lmstudio", "http://localhost:1234/v1"],
+    ["ollama", "http://192.168.0.9:11434/v1"],
+])
+def test_chat_rejects_history_for_a_different_destination(client, calls, destination):
+    put_config(client, provider="ollama", model="llama3")
+    body = {"messages": [{"role": "user", "content": "hola"}], "destination": destination}
+    r = client.post("/api/assistant/chat", json=body)
+    assert r.status_code == 409 and not r.get_json().get("consent_required") and not calls
+    body["destination"] = ["ollama", "http://localhost:11434/v1"]
+    assert client.post("/api/assistant/chat", json=body).status_code == 200
+    assert len(calls) == 1
+
+
 def test_chat_rejects_bad_messages(client, calls):
     put_config(client, provider="ollama", model="llama3")
     for body in ({}, {"messages": []}, {"messages": "x"}, {"messages": [{"role": "user", "content": "x" * 9000}]},

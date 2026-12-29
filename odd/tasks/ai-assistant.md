@@ -11,7 +11,12 @@ Objective: a chat panel opened from a top icon that talks to the AI provider the
 - **S5 What it does.** Plan: "ideas, títulos, ganchos, qué cortar y qué clip conviene más. Muestra el gasto aproximado por consulta." Assumption: the cost is shown only where the price is known (Claude, from Anthropic's price table) and as "gratis" for local providers; elsewhere the tokens used are shown.
 - **S6 Tests.** Plan: "Con un proveedor falso, sin red: cómo se arma el pedido, cómo se manejan los errores (clave inválida, sin saldo, sin conexión) y que la clave no aparezca en ninguna respuesta ni archivo." and "Una prueba real con tu clave, si querés, y solo cuando lo autorices."
 
+- **S7 Local preview.** "si dale arregla todo y dejame probarlo antes de subirlo a github". Resolve the blocked LAN and long/empty chat turns, isolate conversations by provider, add a clear control and prepare local 1.0.23. No publishing.
+
 ## Tasks
+
+- [ ] T6 — S2, S4, S6, S7. Inline, 74933d8. RED two LAN and two history cases; GREEN 17 API and 8 JS. Risk: item 2 (provider credential guard). Targeted validation blocked by Claude quota.
+- [x] T7 — S1, S4, S6, S7. Inline. Separate chat context, clear the active conversation and prepare a local preview. Risk: item 2 (privacy), item 5 (local launcher). RED: stale endpoints accepted, local draft/history leaked in Edge, clear unavailable. GREEN: 19 API, 393 JS, 190 Edge steps. Commit: fix(assistant): isolate chats and prepare a local desktop preview.
 
 - [x] T1 — S3: secure key store (Windows DPAPI via ctypes, Linux Secret Service via `secret-tool`, no plain text) + tests. Route: inline. Commit: feat(assistant): keep AI provider keys in the system secure store. GREEN: test_secret_store 10. Risk: item 2 (credentials).
 - [x] T2 — S2, S5, S6: provider clients (Claude SDK, Chat Completions over urllib), error messages, cost, test connection + fake-provider tests. Route: inline. Commit: feat(assistant): talk to Claude, GPT, Gemini, OpenRouter and local models. GREEN: test_assistant 28. Risk: item 2 (keys only in headers, scrubbed from errors; cloud hosts fixed).
@@ -20,6 +25,9 @@ Objective: a chat panel opened from a top icon that talks to the AI provider the
 - [x] T5 — packaging (requirements, PyInstaller spec, notices), full suites. Route: inline. Commit: build(assistant): package the Anthropic SDK and recommend libsecret-tools. GREEN: pytest 1272, node 391, e2e 184/184. Risk: item 5 (dependencies, installer).
 
 ## Log
+
+- L8 (2026-12-29) — "si dale arregla todo y dejame probarlo antes de subirlo a github". Baseline f25be27. Prior review requires a bounded correction. Estimate 180 changed lines. No remote delivery.
+- L9 — Reviewed 74933d8 and preview. Independent verification found no blocking regressions. Fixed draft-only clearing and checked cancel in Edge. Backend: 1276 passed, one failure acquiring the desktop mutex held by the running installation. Confirmed the default lock is held and reran the Windows test successfully with an isolated mutex name in memory. No real cloud calls. Native validation of T6 remains pending after Claude reached its limit. Close the installed desktop app before using Probar ClipForge.bat. No publication.
 
 - L1 (2026-12-29, user, verbatim): "si dale, arrancá con la etapa B del asistente IA"
 - L2 — Docs checked: Gemini `https://generativelanguage.googleapis.com/v1beta/openai/` + Bearer; OpenRouter `https://openrouter.ai/api/v1/chat/completions` (+ optional `HTTP-Referer`, `X-OpenRouter-Title`; the first request with a new HTTP-Referer creates a public app, so none is sent); Ollama `http://localhost:11434/v1/` with vision via data URL; LM Studio `http://localhost:1234/v1` (`/v1/models`, `/v1/chat/completions`); OpenAI `image_url.url` accepts a base64 data URL. Anthropic: 401 authentication_error, 402 billing_error, 403 permission_error, 429 rate_limit_error, 529 overloaded_error.
