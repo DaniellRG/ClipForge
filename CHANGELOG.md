@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.0.21
+
+### Corregido
+
+- **«Seguir a un sujeto» con varios sujetos ya no falla** con el error «'NoneType' object has no attribute 'mean'» cuando un sujeto queda pegado al borde del video.
+
+### Mejorado
+
+- **Detecta mejor quién habla:** la cámara ya no confunde a alguien que camina o se mueve con alguien que habla, y reconoce al que habla aunque lo hayas marcado de cuerpo entero.
+
 ## 1.0.20
 
 ### Mejorado
