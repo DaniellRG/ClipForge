@@ -102,3 +102,17 @@ test('updateNotif is keyed per version; versionChange detects the first launch a
   assert.equal(v.key, 'whatsnew:1.0.1');
   assert.match(v.title, /Novedades de la versión 1\.0\.1/);
 });
+
+test('every job type the backend starts has a Spanish name or is a silent internal job', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('../../app/', import.meta.url);
+  const types = new Set();
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.py'))) {
+    for (const m of readFileSync(new URL(f, dir), 'utf8').matchAll(/start_job\("([a-z-]+)"/g)) types.add(m[1]);
+  }
+  assert.ok(types.has('track') && types.has('listen'), [...types].join(','));
+  const unnamed = [...types].filter(t => !JOB_LABEL[t] && !isTrivialJob(t));
+  assert.deepEqual(unnamed, []);
+  assert.equal(JOB_LABEL.track, 'Seguir a un sujeto');
+  assert.equal(JOB_LABEL.listen, 'Escuchar el clip');
+});

@@ -14,7 +14,7 @@ export const JOB_LABEL = {
   silences: 'Detección de silencios', beats: 'Detección de beats', preview: 'Vista previa', tts: 'Voz en off', 'tts-voice': 'Descarga de voz',
   reframe: 'Reencuadre IA', aiclips: 'Buscar clips con IA', aiproject: 'Proyecto desde clips IA', aibatch: 'Exportación de clips IA',
   'youtube-clips': 'Clips de YouTube', 'youtube-clips-ai': 'Clips IA de YouTube', reverse: 'Invertir clip', stabilize: 'Estabilizar clip',
-  'giphy-import': 'Importar GIF', pack: 'Instalar paquete',
+  'giphy-import': 'Importar GIF', pack: 'Instalar paquete', track: 'Seguir a un sujeto', listen: 'Escuchar el clip',
 };
 const TRIVIAL = new Set(['preview', 'language', 'update', 'audio-range', 'proxy', 'thumbnail', 'waveform']);
 const ACTIVE = new Set(['queued', 'running']);

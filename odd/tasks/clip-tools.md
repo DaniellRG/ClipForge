@@ -1,0 +1,25 @@
+# Clip tools pack (stage A → 1.0.22)
+Objective: auto zoom on strong moments, emojis in captions, one-click voice cleanup, automatic facecam for streamer layouts, thumbnail maker; plus job labels for track/listen.
+Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/tests), `node --test backend/tests/js`, e2e `backend/tests/e2e/browser_flow.py`.
+
+## Specs
+- **S0 Job names.** The Trabajos panel shows «Seguir a un sujeto» and «Escuchar el clip» for the `track` and `listen` jobs instead of their internal names.
+- **S1 Auto zoom.** User picked idea 1: "Zoom automático en los momentos fuertes. Detectar gritos, risas o picos de audio y hacer un zoom-in corto, como en los Shorts virales." Peaks of the clip's audio (FFmpeg, no download) give short zooms (fast in, smooth out); intensity suave/medio/fuerte; preview and export match; one undo step; existing camera tools (follow subject / speaker) keep working.
+- **S2 Emojis in captions.** Idea 2: "Emojis y palabras resaltadas en los subtítulos." Keyword highlight already exists; add a Spanish word→emoji list (no download) and an «Emojis» switch in the caption style, at most one emoji per phrase; preview and export match on Windows and Linux.
+- **S3 Voice cleanup in one click.** Idea 4: "Limpieza de voz en un clic." A «Limpiar voz» action applies the existing Reducir ruido + Mejorar voz + Normalizar to the selected clip (or all clips with voice) in one undo step.
+- **S4 Automatic facecam.** Idea 5: "Plantillas para streamers. Un clic para el formato vertical con facecam arriba y juego abajo, detectando dónde está la facecam." The streamer layout finds the facecam box (a still corner rectangle with a face) with the bundled face detector; when none is found it asks to mark it as today.
+- **S5 Thumbnail maker.** Idea 3: "Generador de miniaturas. Elegir el mejor cuadro del clip (cara expresiva, nitidez) y armar una miniatura con el título elegido encima." Best 3 frames (sharp, face, expression/motion), pick one, add title (can come from Ideas de título), colour/style, export PNG 1280×720 or 1080×1920.
+- **Already present (not rebuilt):** autosave + crash-recovery draft (`store.js`), per-clip denoise/voice/normalize (`audiofx.js`), keyword highlight in captions (`subs_ass.py`), stack/two-panel layouts with manual facecam crop (`actions.js`).
+- Constraints: no GPL/AGPL in the Windows installer; no network at run time; tests never touch real user data or the network; Spanish UI strings, English code/comments.
+
+## Tasks
+- [x] T0 — S0: job labels. Route: inline. RED (track, listen unnamed) → GREEN; node 377.
+- [ ] T1 — S1: auto zoom. Route: inline.
+- [ ] T2 — S2: caption emojis. Route: inline.
+- [ ] T3 — S3: one-click voice cleanup. Route: inline.
+- [ ] T4 — S4: automatic facecam. Route: inline.
+- [ ] T5 — S5: thumbnail maker. Route: inline.
+
+## Log
+- L1 (2026-12-29, user, verbatim): "me interesa del 1 al 5 y el 7" (from the ideas list) and later "antes de arrancar, realiza un plan detallado de cada cosa de cada paso que vas a realizar para que todo quede bien ordenado y todo funcionando".
+- L2 — Plan shown (stage A = this doc; B assistant; C agent mode; D MCP server). Found already present: autosave/recovery, per-clip voice fx, keyword highlight, manual facecam layouts. User: "si dale arranca".
