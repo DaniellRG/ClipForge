@@ -1851,7 +1851,7 @@ def main():
                  chat_panel.locator("#ai-provider").is_visible() and page.get_attribute("#btn-assistant", "aria-expanded") == "true")
             fake_key = "sk-e2e-FAKE-0123456789abcdef"
             chat_panel.locator("#ai-key").fill(fake_key)
-            chat_panel.get_by_role("button", name="Guardar clave").click()
+            chat_panel.get_by_role("button", name="Guardar API key").click()
             saved_key = wait_for(lambda: "almacén seguro" in chat_panel.locator(".ai-status").inner_text(), 10)
             shot(page, "assistant-settings")
             leaked = [p.name for p in storage.rglob("*") if p.is_file() and p.stat().st_size < 5_000_000

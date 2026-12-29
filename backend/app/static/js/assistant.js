@@ -12,6 +12,18 @@ let active = null;
 let busy = false;
 let configRevision = 0;
 
+// Where each provider's API key comes from; a paid chat plan (Plus, Pro, Advanced) does not include the API.
+const KEY_HELP = {
+  claude: 'Sacala en platform.claude.com → API Keys. Se paga aparte de Claude Pro o Max, con crédito cargado en la consola.',
+  openai: 'Sacala en platform.openai.com → API keys. Se paga aparte de ChatGPT Plus, con crédito en la cuenta de la API.',
+  gemini: 'Sacala gratis en aistudio.google.com → Get API key. Tiene un uso gratuito con límites.',
+  openrouter: 'Sacala en openrouter.ai → Keys. Una sola API key da acceso a cientos de modelos.',
+};
+const LOCAL_HELP = {
+  ollama: 'Necesitás Ollama instalado y abierto (se descarga gratis de ollama.com) y un modelo bajado, por ejemplo con «ollama pull llama3.2». Después tocá «Probar conexión» para elegirlo.',
+  lmstudio: 'Necesitás LM Studio instalado (gratis en lmstudio.ai), un modelo descargado y su servidor local encendido.',
+};
+
 const providerOf = id => (cfg && cfg.providers.find(p => p.id === id)) || null;
 const current = () => providerOf(cfg && cfg.provider);
 
@@ -155,7 +167,7 @@ function renderSettings(note = null) {
   const model = h('input', { id: 'ai-model', type: 'text', list: 'ai-models', value: cfg.model || '', placeholder: 'Nombre del modelo', maxlength: '200' });
   const base = h('input', { id: 'ai-base', type: 'text', value: cfg.base_url || (p.local ? p.base_url : ''), placeholder: p.base_url });
   const key = h('input', { id: 'ai-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
-    placeholder: p.has_key ? 'Clave guardada (escribí otra para cambiarla)' : 'Pegá tu clave' });
+    placeholder: p.has_key ? 'API key guardada (pegá otra para cambiarla)' : 'Pegá tu API key' });
   const save = async () => {
     return loadConfig({ method: 'PUT', body: { provider: provider.value, model: model.value, base_url: providerOf(provider.value).local ? base.value : '' } });
   };
@@ -165,16 +177,16 @@ function renderSettings(note = null) {
     renderSettings();
   };
   const saveKey = async () => {
-    if (!key.value.trim()) return say('Pegá la clave primero.', 'err');
+    if (!key.value.trim()) return say('Pegá la API key primero.', 'err');
     try {
       await api('/api/assistant/key', { method: 'PUT', body: { provider: provider.value, key: key.value.trim() } });
       key.value = '';
       if (!await loadConfig()) return;
-      renderSettings({ msg: 'Clave guardada en el almacén seguro del sistema.', kind: 'ok' });
+      renderSettings({ msg: 'API key guardada en el almacén seguro del sistema.', kind: 'ok' });
     } catch (e) { say(e.message, 'err'); }
   };
   const deleteKey = async () => {
-    try { await api(`/api/assistant/key?provider=${provider.value}`, { method: 'DELETE' }); if (await loadConfig()) renderSettings({ msg: 'Clave borrada.', kind: 'ok' }); } catch (e) { say(e.message, 'err'); }
+    try { await api(`/api/assistant/key?provider=${provider.value}`, { method: 'DELETE' }); if (await loadConfig()) renderSettings({ msg: 'API key borrada.', kind: 'ok' }); } catch (e) { say(e.message, 'err'); }
   };
   const probe = async () => {
     say('Probando…');
@@ -194,12 +206,13 @@ function renderSettings(note = null) {
     h('div', { class: 'ai-sec' },
       f('Proveedor', provider),
       p.local
-        ? f('Dirección del servidor', base)
-        : h('div', {}, f(`Clave de ${p.label}`, key),
-          h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onClick: saveKey }, 'Guardar clave'),
-            p.has_key ? h('button', { class: 'btn sm', type: 'button', onClick: deleteKey }, 'Borrar clave') : null,
-            h('span', { class: 'small muted' }, p.has_key ? 'Hay una clave guardada.' : 'Sin clave todavía.')),
-          h('p', { class: 'hint' }, 'La clave se guarda en el almacén seguro del sistema, nunca en el proyecto ni en los registros.')),
+        ? h('div', {}, f('Dirección del servidor', base), h('p', { class: 'hint' }, LOCAL_HELP[p.id]))
+        : h('div', {}, f(`API key de ${p.label}`, key),
+          h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onClick: saveKey }, 'Guardar API key'),
+            p.has_key ? h('button', { class: 'btn sm', type: 'button', onClick: deleteKey }, 'Borrar API key') : null,
+            h('span', { class: 'small muted' }, p.has_key ? 'Hay una API key guardada.' : 'Sin API key todavía.')),
+          h('p', { class: 'hint' }, 'La API key se guarda en el almacén seguro del sistema, nunca en el proyecto ni en los registros.'),
+          KEY_HELP[p.id] ? h('p', { class: 'hint' }, KEY_HELP[p.id]) : null),
       f('Modelo', model), models,
       h('div', { class: 'row mt' },
         h('button', { class: 'btn', type: 'button', id: 'ai-test', onClick: probe }, 'Probar conexión'),
