@@ -199,3 +199,18 @@ def test_chat_endpoint_rejects_a_bad_tool_list(client):
     client.put("/api/assistant/config", json={"provider": "ollama", "model": "qwen"})
     r = client.post("/api/assistant/chat", json={"messages": LOOP[:1], "tools": [{"name": "X Y"}]})
     assert r.status_code == 400
+
+
+def test_the_agent_gets_editing_instructions_only_with_tools(client, monkeypatch):
+    systems = []
+
+    def fake_chat(pid, model, messages, system=None, frames=None, key=None, base_url=None, tools=None):
+        systems.append(system)
+        return {"reply": "ok", "tool_calls": [], "usage": {}, "cost": 0, "free": True, "model": model}
+    monkeypatch.setattr(assistant, "chat", fake_chat)
+    client.put("/api/assistant/config", json={"provider": "ollama", "model": "qwen"})
+    assert client.post("/api/assistant/chat", json={"messages": LOOP[:1], "tools": TOOLS}).status_code == 200
+    assert client.post("/api/assistant/chat", json={"messages": LOOP[:1]}).status_code == 200
+    assert "get_project" in systems[0]
+    assert "solo cuando" in systems[0].lower()
+    assert "get_project" not in systems[1]

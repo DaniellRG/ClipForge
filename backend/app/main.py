@@ -1309,7 +1309,7 @@ def assistant_chat():
         if first:
             shots = assistant_session.frames(first["asset"]["path"], first["start"], first["end"])
     try:
-        out = assistant.chat(pid, cfg["model"], msgs, system=assistant_session.system_prompt(context),
+        out = assistant.chat(pid, cfg["model"], msgs, system=assistant_session.system_prompt(context, agent=bool(tools)),
                              frames=shots, key=key, base_url=custom, **({"tools": tools} if tools else {}))
     except assistant.AssistantError as e:
         return err(str(e), 502)

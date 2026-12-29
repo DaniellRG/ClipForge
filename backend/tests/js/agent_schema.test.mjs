@@ -12,9 +12,9 @@ const prop = (name, key) => tool(name).parameters.properties[key];
 
 const NAMES = ['split_clip', 'delete_range', 'remove_silences', 'remove_retakes', 'add_captions', 'set_caption_style', 'add_text',
   'add_voiceover', 'add_sound_effect', 'auto_zoom', 'reframe_follow_speaker', 'clean_voice', 'set_filter', 'set_effect', 'set_speed',
-  'set_fades', 'set_volume', 'set_aspect', 'set_layout', 'auto_pace', 'select_clip'];
+  'set_fades', 'set_volume', 'set_aspect', 'set_layout', 'auto_pace', 'select_clip', 'get_project'];
 
-test('the catalog holds exactly the edit tools', () => {
+test('the catalog holds exactly the edit tools and the project reader', () => {
   assert.deepEqual(TOOLS.map(t => t.name).sort(), [...NAMES].sort());
   assert.equal(MAX_CALLS_PER_RUN, 40);
 });

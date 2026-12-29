@@ -53,7 +53,21 @@ function guard(pid, ctx) {
 const applyCuts = cuts => change(() => { for (const [a, b] of [...cuts].sort((x, y) => y[0] - x[0])) cutRange(a, b, { quiet: true }); });
 const captionIds = () => new Set(S.p.clips.filter(c => c.type === 'caption').map(c => c.id));
 
+const round2 = n => Math.round(n * 100) / 100;
+
 const HANDLERS = {
+  get_project() {
+    const clips = [...S.p.clips].sort((a, b) => a.start - b.start).map(c => {
+      const asset = c.asset != null ? assetById(c.asset) : null;
+      return { id: c.id, name: clipName(c), type: c.type, track: (trackById(c.track) || {}).name || c.track,
+        start: round2(c.start), end: round2(endOf(c)), ...(asset ? { media: asset.name } : {}),
+        ...(c.text ? { text: String(c.text).slice(0, 200) } : {}) };
+    });
+    const duration = round2(Math.max(0, ...S.p.clips.map(endOf)));
+    return done(`Revisé el proyecto: ${clips.length} clips, ${fmtDur(duration)}.`,
+      { aspect: S.p.aspect, duration, selected: S.sel || null, clips: clips.slice(0, 200) });
+  },
+
   split_clip({ clip_id, at }) {
     const clip = findClip(clip_id), name = clipName(clip);
     if (clip.type === 'caption' || at <= clip.start + .05 || at >= endOf(clip) - .05) bail('No se puede cortar ese clip en ese momento.');

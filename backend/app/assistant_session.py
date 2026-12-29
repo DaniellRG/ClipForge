@@ -108,10 +108,23 @@ def clip_context(clips, transcript_of):
     return "\n".join(lines), used
 
 
-def system_prompt(context):
+# Added when the panel offers editor tools: chat stays a chat, edits happen only on request.
+AGENT = (
+    "Podés editar el proyecto con las herramientas que tenés, pero solo cuando la persona te lo pide "
+    "(\"cortalo\", \"ponele subtítulos\", \"editalo vos\"). Si solo pregunta o charla, respondé sin tocar nada. "
+    "Si pide que hagas todo, hacelo completo; si pide algo puntual, hacé solo eso. Antes de editar llamá a "
+    "get_project para conocer los ids y los tiempos de los clips; los tiempos de las herramientas son de la "
+    "línea de tiempo. Si una herramienta falla, leé el error y probá otra cosa o explicalo. No repitas un "
+    "cambio que ya hiciste. Al terminar, contá en pocas líneas qué cambiaste; la persona puede deshacerlo todo "
+    "de una vez."
+)
+
+
+def system_prompt(context, agent=False):
+    out = SYSTEM + ("\n\n" + AGENT if agent else "")
     if not context:
-        return SYSTEM
-    return SYSTEM + "\n\nClips del proyecto con lo que se dice en cada uno:\n" + context
+        return out
+    return out + "\n\nClips del proyecto con lo que se dice en cada uno:\n" + context
 
 
 def frames(path, start, end, count=3):

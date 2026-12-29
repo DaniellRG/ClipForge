@@ -51,3 +51,48 @@ export function trimHistory(msgs, max = 40) {
   }
   return history;
 }
+
+// ---------- agent rounds (tool calling) ----------
+export const MAX_ROUNDS = 15;
+const MAX_CALLS_PER_TURN = 20, MAX_TOOL_RESULT = 20000;
+const TOOL_NAME = /^[a-z][a-z0-9_]{1,40}$/;
+
+// The assistant turn to send back next round. Ids and names the server would reject are replaced, and then
+// Claude's raw blocks no longer match the calls, so they are dropped.
+export function toolTurn(out, round) {
+  const given = (out.tool_calls || []).slice(0, MAX_CALLS_PER_TURN);
+  const calls = given.map((c, i) => ({
+    id: typeof c.id === 'string' && c.id && c.id.length <= 100 ? c.id : `call_${round}_${i}`,
+    name: TOOL_NAME.test(c.name || '') ? c.name : 'unknown_tool',
+    args: c.args && typeof c.args === 'object' && !Array.isArray(c.args) ? c.args : {},
+    bad_args: !!c.bad_args,
+  }));
+  const turn = { role: 'assistant', content: out.reply || '', tool_calls: calls.map(({ id, name, args }) => ({ id, name, args })) };
+  const intact = given.length === (out.tool_calls || []).length && calls.every((c, i) => c.id === given[i].id && c.name === given[i].name);
+  if (Array.isArray(out.raw) && intact) turn.raw = out.raw;
+  return { turn, calls };
+}
+
+export function toolResult(call, result) {
+  return { role: 'tool', tool_call_id: call.id, name: call.name, content: JSON.stringify(result).slice(0, MAX_TOOL_RESULT) };
+}
+
+// What later turns remember of a run: the reply plus the changes made, since tool rounds are not resent.
+export function runMemory(reply, actions) {
+  const text = (reply || '').trim();
+  if (!actions.length) return text;
+  const note = `[Cambios que hice en el proyecto: ${actions.join(' · ')}]`;
+  return text ? `${text}\n\n${note}` : note;
+}
+
+// Running total of the rounds of one run, in the shape costLabel reads.
+export function addCost(total, out) {
+  const u = out.usage || {};
+  if (!total) return { usage: { input: u.input || 0, output: u.output || 0 }, cost: out.cost ?? null, free: !!out.free, private: out.private };
+  return {
+    usage: { input: total.usage.input + (u.input || 0), output: total.usage.output + (u.output || 0) },
+    cost: total.cost == null || out.cost == null ? null : total.cost + out.cost,
+    free: total.free && !!out.free,
+    private: out.private,
+  };
+}

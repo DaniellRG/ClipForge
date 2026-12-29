@@ -1,9 +1,11 @@
 // AI assistant chat panel: talks to the provider chosen in its settings and knows the clips.
 // Keys are sent once to the backend (system secure store) and never read back.
-import { S } from './store.js';
+import { S, undo as undoStep } from './store.js';
 import { api } from './api.js';
 import { h, icon, hydrate, toast, confirmBox, labelFor } from './util.js';
-import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory } from './assistant_logic.js';
+import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
+import { TOOLS, MAX_CALLS_PER_RUN } from './agent_schema.js';
+import { runTool } from './agent_tools.js';
 
 let ui = null;
 let cfg = null;
@@ -11,6 +13,7 @@ const conversations = new Map();
 let active = null;
 let busy = false;
 let configRevision = 0;
+let running = null; // AbortController of the agent run in progress
 
 // Where each provider's API key comes from; a paid chat plan (Plus, Pro, Advanced) does not include the API.
 const KEY_HELP = {
@@ -75,12 +78,13 @@ async function clearChat() {
   ui.input.focus();
 }
 
-function bubble(role, text, meta) {
+function bubble(role, text, meta, extra = null) {
   const b = h('div', { class: 'ai-msg ' + role },
     h('div', { class: 'ai-text' }, text),
     meta ? h('div', { class: 'ai-meta' }, h('span', { class: 'ai-cost' }, meta),
       role === 'assistant' ? h('button', { class: 'btn sm', type: 'button', title: 'Copiar respuesta',
-        onClick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Respuesta copiada.')) }, icon('copy')) : null) : null);
+        onClick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Respuesta copiada.')) }, icon('copy')) : null,
+      extra) : null);
   ui.log.append(b);
   ui.empty.hidden = true;
   ui.log.scrollTop = ui.log.scrollHeight;
@@ -94,6 +98,52 @@ async function askConsent(label) {
     + 'el aviso queda siempre arriba del chat. Con Ollama o LM Studio en tu PC no sale nada.', 'Sí, enviar');
 }
 
+// One request; the first one may need the person's consent for a cloud provider. null = declined.
+async function ask(body, p) {
+  try {
+    return await api('/api/assistant/chat', { body });
+  } catch (e) {
+    if (e.status !== 409 || !(e.data && e.data.consent_required)) throw e;
+    if (!(await askConsent(p.label))) return null;
+    await api('/api/assistant/consent', { body: { provider: p.id } });
+    cfg.cloud_ok = [...cfg.cloud_ok, p.id];
+    return api('/api/assistant/chat', { body });
+  }
+}
+
+function actionItem(list, ok, text) {
+  list.append(h('li', { class: ok ? 'ok' : 'err' }, h('span', { 'aria-hidden': 'true' }, ok ? '✓ ' : '✗ '), text));
+  ui.log.scrollTop = ui.log.scrollHeight;
+}
+
+// The whole run is one undo step: drop the steps the tools pushed after the state the run started from.
+function groupUndo(before) {
+  if (JSON.stringify(S.p) === before) return false;
+  const i = S.undo.lastIndexOf(before);
+  if (i >= 0) S.undo.splice(i + 1);
+  return i >= 0;
+}
+
+function undoButton(before, pid) {
+  const btn = h('button', { class: 'btn sm ai-undo', type: 'button', onClick: () => {
+    if (S.pid !== pid || S.undo[S.undo.length - 1] !== before) {
+      return toast('Después hubo otros cambios: usá Deshacer (Ctrl+Z) paso a paso.', 'err');
+    }
+    undoStep();
+    btn.disabled = true;
+    toast('Deshice los cambios de la IA.');
+  } }, 'Deshacer lo de la IA');
+  return btn;
+}
+
+function setBusy(on, agent = false) {
+  busy = on;
+  ui.gear.disabled = ui.send.disabled = ui.edits.disabled = on;
+  ui.stop.hidden = !(on && agent);
+  ui.stop.disabled = false;
+  updateClearButton();
+}
+
 async function send(text) {
   text = (text || '').trim();
   if (!text || busy) return;
@@ -103,41 +153,73 @@ async function send(text) {
   const chat = active;
   if (!chat || chat.destination[0] !== p.id || chat.destination[1] !== (cfg.base_url || p.base_url)) return;
   ++configRevision; // Discard pending configuration reads, even if they outlive this reply.
-  busy = true;
-  ui.gear.disabled = ui.clear.disabled = ui.send.disabled = true;
+  const agent = ui.edits.checked && !!S.p;
+  const ctl = agent ? new AbortController() : null;
+  running = ctl;
+  setBusy(true, agent);
   const mine = bubble('user', text);
   ui.input.value = '';
   const wait = h('div', { class: 'ai-msg assistant pending' }, h('div', { class: 'ai-text' }, 'Pensando…'));
   ui.log.append(wait); ui.log.scrollTop = ui.log.scrollHeight;
+  const status = msg => { wait.firstChild.textContent = msg; };
+  // Clips, frames and tools stay the same every round, so the model sees one consistent conversation.
   const body = {
     destination: chat.destination,
     messages: trimHistory([...chat.history, { role: 'user', content: text }]),
     clips: chatClips(S.p ? S.p.clips : [], S.sel),
     include_frames: ui.frames.checked,
+    ...(agent ? { tools: TOOLS } : {}),
   };
+  const pid = S.pid, before = agent ? JSON.stringify(S.p) : null;
+  const done = [];
+  let list = null, total = null, out = null, calls = 0, msgs = body.messages, stopped = false, limit = false;
   try {
-    let out;
-    try {
-      out = await api('/api/assistant/chat', { body });
-    } catch (e) {
-      if (e.status !== 409 || !(e.data && e.data.consent_required)) throw e;
-      if (!(await askConsent(p.label))) { wait.remove(); mine.remove(); ui.input.value = text; ui.empty.hidden = ui.log.children.length > 0; return; }
-      await api('/api/assistant/consent', { body: { provider: p.id } });
-      cfg.cloud_ok = [...cfg.cloud_ok, p.id];
-      out = await api('/api/assistant/chat', { body });
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      out = await ask({ ...body, messages: msgs }, p);
+      if (!out) { wait.remove(); mine.remove(); ui.input.value = text; ui.empty.hidden = ui.log.children.length > 0; return; }
+      total = addCost(total, out);
+      if (ctl && ctl.signal.aborted) { stopped = true; break; }
+      if (!agent || !(out.tool_calls || []).length) break;
+      if (out.tools_unsupported) break;
+      if (!list) { list = h('ul', { class: 'ai-actions', 'aria-label': 'Cambios de la IA' }); ui.log.insertBefore(list, wait); }
+      const { turn, calls: todo } = toolTurn(out, round);
+      const results = [];
+      for (const call of todo) {
+        let res;
+        if (ctl.signal.aborted) res = { ok: false, error: 'Detenido.' };
+        else if (S.pid !== pid) res = { ok: false, error: 'Se cambió de proyecto; no hice más cambios.' };
+        else if (call.bad_args) res = { ok: false, error: 'Los argumentos no eran un JSON válido.' };
+        else if (++calls > MAX_CALLS_PER_RUN) res = { ok: false, error: `Ya hice ${MAX_CALLS_PER_RUN} cambios en este pedido; no hago más.` };
+        else {
+          status(`Trabajando: ${call.name.replace(/_/g, ' ')}…`);
+          res = await runTool(call.name, call.args, { signal: ctl.signal });
+        }
+        if (res.ok && call.name !== 'get_project' && call.name !== 'select_clip') done.push(res.summary);
+        if (call.name !== 'get_project' || !res.ok) actionItem(list, res.ok, res.ok ? res.summary : `${call.name}: ${res.error}`);
+        results.push(toolResult(call, res));
+      }
+      msgs = [...msgs, turn, ...results];
+      if (ctl.signal.aborted) { stopped = true; break; }
+      if (round === MAX_ROUNDS - 1) limit = true;
+      status('Pensando…');
     }
     wait.remove();
-    chat.history = trimHistory([...body.messages, { role: 'assistant', content: out.reply }]);
+    let reply = stopped ? 'Detenido. Los cambios hechos hasta acá quedan aplicados.' : (out.reply || '').trim();
+    if (!reply && limit) reply = 'Llegué al límite de pasos de un pedido. Decime si sigo.';
+    if (!reply) reply = done.length ? 'Listo.' : '(sin respuesta)';
+    chat.history = trimHistory([...body.messages, { role: 'assistant', content: runMemory(stopped ? reply : (out.reply || ''), done) }]);
+    const grouped = agent && S.pid === pid && groupUndo(before);
     if (active !== chat) return;
     const sent = out.sent && out.sent.clips ? ` · ${out.sent.clips} clip${out.sent.clips > 1 ? 's' : ''}` + (out.sent.frames ? `, ${out.sent.frames} cuadros` : '') : '';
-    bubble('assistant', out.reply || '(sin respuesta)', costLabel(out) + sent);
+    const note = out.tools_unsupported ? ' · este modelo no puede editar' : '';
+    bubble('assistant', reply, costLabel(total) + sent + note, grouped ? undoButton(before, pid) : null);
   } catch (e) {
     wait.remove();
+    if (agent && S.pid === pid) groupUndo(before);
     bubble('error', e.message);
   } finally {
-    busy = false;
-    ui.gear.disabled = ui.send.disabled = false;
-    updateClearButton();
+    running = null;
+    setBusy(false);
     if (!ui.panel.hidden) ui.input.focus();
   }
 }
@@ -238,10 +320,14 @@ function build() {
     onInput: updateClearButton,
     onKeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input.value); } } });
   const frames = h('input', { type: 'checkbox', id: 'ai-frames' });
+  const edits = h('input', { type: 'checkbox', id: 'ai-edits', checked: true });
+  const stop = h('button', { class: 'btn', type: 'button', id: 'ai-stop', hidden: true, title: 'Detener a la IA',
+    onClick: () => { if (running) { running.abort(); stop.disabled = true; } } }, 'Detener');
   const sendBtn = h('button', { class: 'btn pri', type: 'button', id: 'ai-send', title: 'Enviar (Enter)', 'aria-label': 'Enviar', onClick: () => send(input.value) }, icon('send'));
   const chips = h('div', { class: 'ai-quick' }, QUICK_PROMPTS.map(q => h('button', { class: 'chip', type: 'button', onClick: () => send(q.text) }, q.label)));
   const chat = h('div', { class: 'ai-chat-view' }, log, empty, chips,
-    h('div', { class: 'ai-compose' }, input, sendBtn),
+    h('div', { class: 'ai-compose' }, input, stop, sendBtn),
+    h('label', { class: 'row small', for: 'ai-edits' }, edits, h('span', {}, 'Puede editar el proyecto cuando se lo pidas')),
     h('label', { class: 'row small', for: 'ai-frames' }, frames, h('span', {}, 'Incluir 3 cuadros del clip (el modelo tiene que ver imágenes)')));
   const settings = h('div', { class: 'ai-settings', hidden: true });
   const panel = h('div', { id: 'ai-chat', class: 'ai-panel', role: 'dialog', 'aria-label': 'Asistente IA', hidden: true },
@@ -249,7 +335,7 @@ function build() {
     privacy, chat, settings);
   document.body.append(panel);
   hydrate(panel);
-  ui = { btn, panel, who, privacy, log, empty, input, frames, send: sendBtn, chat, settings, clear, gear };
+  ui = { btn, panel, who, privacy, log, empty, input, frames, edits, stop, send: sendBtn, chat, settings, clear, gear };
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); toggle(false); } });
 }
 

@@ -25,6 +25,7 @@ const tool = (name, description, properties, required = Object.keys(properties))
   ({ name, description, parameters: { type: 'object', properties, required, additionalProperties: false } });
 
 export const TOOLS = [
+  tool('get_project', 'Devuelve los clips de la línea de tiempo con su id, tipo, pista, inicio y fin en segundos, el formato y el clip seleccionado. Usala antes de editar para conocer los ids.', {}),
   tool('split_clip', 'Corta un clip en dos en el segundo «at» de la línea de tiempo (no del video original).',
     { clip_id: clipId, at: timelineAt('Punto de corte') }),
   tool('delete_range', 'Borra de un clip el tramo entre «from» y «to», en segundos de la línea de tiempo, y cierra el hueco en su pista.',

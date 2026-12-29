@@ -27,3 +27,10 @@
 .ai-sec .spacer{flex:1}
 .ai-status.ok{color:var(--ok)}
 .ai-status.err{color:var(--danger)}
+.ai-actions{list-style:none;margin:0;padding:6px 10px;border-left:2px solid var(--accent);font-size:12px;display:flex;flex-direction:column;gap:3px;color:var(--muted)}
+.ai-actions li.ok span{color:var(--ok)}
+.ai-actions li.err{color:var(--danger)}
+#ai-stop[hidden]{display:none}
+.ai-meta{flex-wrap:wrap}
+.ai-undo{white-space:nowrap}
+.ai-meta .ai-undo{color:var(--accent);border-color:var(--accent)}

@@ -1947,6 +1947,59 @@ def main():
             chat_panel.locator("#ai-input").wait_for(state="visible", timeout=5000)
             step("returning restores the other chat and draft", "jefe final" in chat_panel.locator(".ai-log").inner_text()
                  and chat_panel.locator("#ai-input").input_value() == "borrador local")
+
+            # --- AI agent: the model looks at the project, cuts a clip, and the whole run undoes in one step ---
+            agent_bodies = []
+            def agent_chat(route):
+                body = route.request.post_data_json
+                agent_bodies.append(body)
+                msgs = body["messages"]
+                reply = {"reply": "", "tool_calls": [], "usage": {"input": 100, "output": 10}, "cost": 0, "free": True,
+                         "private": True, "model": "llama3", "sent": {"clips": 1, "frames": 0}}
+                if not body.get("tools"):
+                    reply["reply"] = "Solo charlo."
+                elif msgs[-1]["role"] == "user":
+                    reply["tool_calls"] = [{"id": "c1", "name": "get_project", "args": {}}]
+                elif msgs[-1]["name"] == "get_project":
+                    data = json.loads(msgs[-1]["content"])["data"]
+                    video = next(c for c in data["clips"] if c["type"] == "video")
+                    reply["reply"] = "Lo corto al medio."
+                    reply["tool_calls"] = [{"id": "c2", "name": "split_clip",
+                                            "args": {"clip_id": video["id"], "at": (video["start"] + video["end"]) / 2}},
+                                           {"id": "c3", "name": "set_speed", "args": {"clip_id": "nope", "speed": 2}}]
+                else:
+                    reply["reply"] = "Listo, corté el clip en dos."
+                route.fulfill(status=200, content_type="application/json", body=json.dumps(reply))
+            page.route("**/api/assistant/chat", agent_chat)
+            count_clips = "import('/js/store.js').then(m => m.S.p.clips.length)"
+            clips_before = page.evaluate(count_clips)
+            chat_panel.locator("#ai-input").fill("cortá el clip al medio")
+            chat_panel.locator("#ai-input").press("Enter")
+            agent_done = wait_for(lambda: "corté el clip en dos" in chat_panel.locator(".ai-log").inner_text(), 15)
+            actions = chat_panel.locator(".ai-actions").last.inner_text() if agent_done else ""
+            round3 = agent_bodies[2]["messages"] if len(agent_bodies) > 2 else []
+            step("asked to edit, the agent reads the project, cuts the clip and lists what it did",
+                 bool(agent_done) and page.evaluate(count_clips) == clips_before + 1 and "Corté" in actions
+                 and "set_speed" in actions and len(agent_bodies) == 3 and all(b.get("tools") for b in agent_bodies)
+                 and [m["role"] for m in round3[-5:]] == ["assistant", "tool", "assistant", "tool", "tool"]
+                 and round3[-3]["tool_calls"][0]["name"] == "split_clip" and '"ok":false' in round3[-1]["content"],
+                 f"done={bool(agent_done)} actions={actions!r} rounds={len(agent_bodies)}")
+            step("Detener shows only while the agent works", not chat_panel.locator("#ai-stop").is_visible())
+            shot(page, "assistant-agent")
+            chat_panel.get_by_role("button", name="Deshacer lo de la IA").click()
+            step("«Deshacer lo de la IA» undoes the whole run in one step",
+                 wait_for(lambda: page.evaluate(count_clips) == clips_before, 5)
+                 and chat_panel.get_by_role("button", name="Deshacer lo de la IA").is_disabled())
+            chat_panel.locator("#ai-edits").uncheck()
+            chat_panel.locator("#ai-input").fill("¿qué opinás del clip?")
+            chat_panel.locator("#ai-input").press("Enter")
+            chatted = wait_for(lambda: "Solo charlo." in chat_panel.locator(".ai-log").inner_text(), 10)
+            step("with editing off the chat sends no tools and remembers what the agent changed",
+                 bool(chatted) and "tools" not in agent_bodies[-1]
+                 and "Cambios que hice en el proyecto" in agent_bodies[-1]["messages"][-2]["content"])
+            chat_panel.locator("#ai-edits").check()
+            chat_panel.locator("#ai-input").fill("borrador local")   # the next check sends this draft
+            page.unroute("**/api/assistant/chat")
             chat_panel.locator("#ai-input").press("Escape")
             step("Escape closes the assistant panel", wait_for(lambda: not chat_panel.is_visible(), 5))
             # Resolve an earlier open with a different provider while the local reply is pending.
