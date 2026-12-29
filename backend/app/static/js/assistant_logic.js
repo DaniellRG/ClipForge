@@ -38,5 +38,16 @@ export function privacyLine({ private: priv, label }) {
 export function trimHistory(msgs, max = 40) {
   let out = msgs.slice(-max);
   while (out.length && out[0].role !== 'user') out = out.slice(1);
-  return out;
+  // Keep full answers on screen. Only resend complete pairs within the API limit.
+  const history = [];
+  for (const msg of out) {
+    if (msg.role === 'user') {
+      history.push(msg);
+      continue;
+    }
+    const content = (msg.content || '').trim();
+    if (!content) history.pop();
+    else history.push({ role: 'assistant', content: [...content].slice(0, 8000).join('') });
+  }
+  return history;
 }

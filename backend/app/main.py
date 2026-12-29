@@ -1288,11 +1288,12 @@ def assistant_chat():
     msgs = [{"role": m["role"], "content": m["content"]} for m in msgs]
     cfg, pid, custom, key = _assistant_provider({})
     private = assistant.is_private(pid, custom)
-    label = next(p for p in assistant.catalog() if p["id"] == pid)["label"]
+    provider = next(p for p in assistant.catalog() if p["id"] == pid)
+    label = provider["label"]
     if not private and pid not in cfg["cloud_ok"]:
         return jsonify({"error": f"Para usar {label} hay que mandar tu pedido y los datos de los clips a sus servidores.",
                         "consent_required": True, "provider": pid}), 409
-    if not private and not key:
+    if not provider["local"] and not key:
         raise InvalidRequest(f"Falta la clave de {label}: cargala en la configuración del asistente.")
     clips = _chat_clips(b.get("clips"))
     context, used = assistant_session.clip_context(clips, _clip_transcript)

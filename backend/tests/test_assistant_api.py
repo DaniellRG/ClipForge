@@ -164,10 +164,22 @@ def test_private_local_chat_needs_no_consent_and_no_key(client, calls):
     assert calls[0]["key"] is None
 
 
-def test_local_provider_on_another_machine_needs_consent(client, calls):
-    put_config(client, provider="ollama", model="llama3", base_url="http://192.168.0.9:11434/v1")
-    r = client.post("/api/assistant/chat", json={"messages": [{"role": "user", "content": "hola"}]})
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio"])
+def test_local_provider_on_another_machine_needs_consent(client, calls, provider):
+    put_config(client, provider=provider, model="llama3", base_url="http://192.168.0.9:11434/v1")
+    body = {"messages": [{"role": "user", "content": "hola"}]}
+    r = client.post("/api/assistant/chat", json=body)
     assert r.status_code == 409 and calls == []
+    assert client.post("/api/assistant/consent", json={"provider": provider}).status_code == 200
+    r = client.post("/api/assistant/chat", json=body)
+    assert r.status_code == 200 and r.get_json()["private"] is False
+    assert len(calls) == 1 and calls[0]["key"] is None
+
+
+def test_cloud_still_needs_a_key_after_consent(client, calls):
+    client.post("/api/assistant/consent", json={"provider": "claude"})
+    r = client.post("/api/assistant/chat", json={"messages": [{"role": "user", "content": "hola"}]})
+    assert r.status_code == 400 and "Falta la clave" in r.get_json()["error"] and not calls
 
 
 def test_chat_rejects_bad_messages(client, calls):

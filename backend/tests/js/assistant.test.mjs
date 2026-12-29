@@ -40,3 +40,18 @@ test('trimHistory keeps the newest turns and starts with the user', () => {
   const out = trimHistory(msgs, 40);
   assert.ok(out.length <= 40 && out[0].role === 'user' && out.at(-1).content === 'm49');
 });
+
+test('trimHistory drops an unanswered pair and keeps the next question', () => {
+  const user = { role: 'user', content: 'hola' };
+  const next = { role: 'user', content: 'otra' };
+  assert.deepEqual(trimHistory([user, { role: 'assistant', content: '  ' }, next]), [next]);
+});
+
+test('trimHistory bounds long replies without splitting emoji or changing displayed text', () => {
+  const reply = { role: 'assistant', content: 'a'.repeat(7999) + '🎬fin' };
+  const user = { role: 'user', content: 'hola' };
+  const out = trimHistory([user, reply, user]);
+  assert.equal(out[1].content.endsWith('🎬'), true);
+  assert.equal([...out[1].content].length, 8000);
+  assert.equal(reply.content.endsWith('fin'), true);
+});
