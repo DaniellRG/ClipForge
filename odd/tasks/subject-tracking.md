@@ -14,7 +14,7 @@ Branch: feat/subject-tracking · Delivery: ask-on-risk · Runners: `pytest` (bac
 - [x] T1 — S1, S2: `tracking.py` (sequential sampling, forward/backward tracking, cut detection, re-acquisition, motion fallback, camera keys with jumps) + endpoint `POST /api/assets/<id>/track` + tests on synthetic videos. Route: inline. Evidence: 10 tests in test_tracking.py; 60 s 1080p tracked in 7.5 s.
 - [x] T2 — S3: YuNet in `faces.analyze` with Haar fallback; cut-aware `keyframes`. Route: inline. Evidence: 4 new tests in test_faces_speed.py (YuNet on colour frames, Haar fallback, real model loads, cut jump).
 - [x] T3 — S4: dialog + action + inspector/IA buttons + e2e step; THIRD-PARTY-NOTICES for the two models. Route: inline. Evidence: e2e 160/160 (new steps: keys in one undo step, undo clears); screenshot check of the dialog and the 9:16 result.
-- [x] T4 — S5: multi-subject tracking in `tracking.follow` + endpoint `subjects` list + dialog "Agregar otro sujeto" + tests. Route: inline. Branch feat/multi-subject.
+- [x] T4 — S5: multi-subject tracking in `tracking.follow` + endpoint `subjects` list + dialog "Agregar otro sujeto" + tests. Route: inline. Branch feat/multi-subject, commit baa1c10 (assess: medium, under_budget).
 
 ## Log
 - L1 (2026-12-28, user, verbatim): "una pregunta el porgrama no tiene una herramientas que sirva para poder enfocar los personajes que la camara lo siga al personaje como a un juego, o el youtuber o al personaje de juego, o a varias personas no se, si en el video es un video que cambia mucho de ecesas caras algulos diferentes, pueda simpre manter enfocado a lo que se esta viendo?"
