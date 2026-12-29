@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, derive, encoders, export_names, faces, ingest, link_cache, media, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, tracking, derive, encoders, export_names, faces, ingest, link_cache, media, projects, sfx, ssl_certs, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -990,6 +990,32 @@ def reframe(aid):
         return {"keys": [[round(start + t, 3), round(cx, 4)] for t, cx in keys], "persons": len(data["persons"]),
                 "pct": [p["pct"] for p in data["persons"]]}
     return jsonify({"job_id": start_job("reframe", run)})
+
+
+@app.post("/api/assets/<int:aid>/track")
+def track_subject(aid):
+    """Follow the subject the user boxed at source time `t`; returns the camera path (x normalised, absolute times)."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para seguir al sujeto no es válido.")
+    t0 = request_number(b.get("t"), "El momento")
+    if not start <= t0 <= end:
+        raise InvalidRequest("El momento marcado tiene que estar dentro del clip.")
+    box = b.get("box")
+    if (not isinstance(box, list) or len(box) != 4
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
+        raise InvalidRequest("El recuadro del sujeto no es válido.")
+    x, y, w, h = (float(v) for v in box)
+    if x < 0 or y < 0 or w < 0.01 or h < 0.01 or x + w > 1.001 or y + h > 1.001:
+        raise InvalidRequest("El recuadro del sujeto tiene que quedar dentro de la imagen.")
+
+    def run(upd):
+        r = tracking.follow(a["proxy_path"] or a["path"], start, end, t0, [x, y, w, h], lambda p, m: upd(p, m))
+        return {"keys": [[round(start + t, 3), cx] for t, cx in r["keys"]], "found_pct": r["found_pct"], "cuts": r["cuts"]}
+    return jsonify({"job_id": start_job("track", run)})
 
 
 @app.get("/api/assets/<int:aid>/hooks")

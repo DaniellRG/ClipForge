@@ -1,0 +1,268 @@
+"""Follow one subject the user marked (a game character, a person seen from behind…) through a clip.
+
+The user draws a rectangle on one frame. Frames are sampled HZ times per second and the subject is tracked
+forward and backward from that frame with OpenCV's VitTrack (bundled ONNX model, Apache-2.0), or the MIL
+tracker when the model is missing. At a scene cut the tracker is not trusted: the subject is searched again by
+its look. In a shot where it never shows up, the camera goes to where the motion is. The result is the same
+horizontal camera path the face reframe produces (`clip.keys`), with a jump at every cut instead of a slow pan.
+"""
+from pathlib import Path
+
+from .faces import load_cv2
+
+HZ = 8
+WORK_W = 480
+MODELS = Path(__file__).parent / "models"
+VIT_MODEL = MODELS / "object_tracking_vittrack_2023sep.onnx"
+CUT_CORREL = 0.5        # colour histograms of consecutive samples less alike than this = a new shot
+VIT_MIN_SCORE = 0.3     # VitTrack confidence below this = subject lost
+MATCH_MIN = 0.55        # template match needed to say "found it again"
+DEAD_ZONE, EASE, SETTLE = 0.06, 0.4, 0.02   # same feel as the face reframe
+
+
+def _new_tracker(cv2):
+    """(tracker, reports_score)."""
+    if hasattr(cv2, "TrackerVit") and Path(VIT_MODEL).is_file():
+        try:
+            params = cv2.TrackerVit_Params()
+            params.net = str(VIT_MODEL)
+            return cv2.TrackerVit.create(params), True
+        except Exception:
+            pass
+    return cv2.TrackerMIL.create(), False
+
+
+def _read_samples(cv2, video_path, start_s, end_s, upd):
+    """Downscaled frames at start + i/HZ, JPEG-compressed in memory (a 60 s clip is about 12 MB)."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise RuntimeError("No pude abrir el video para seguir al sujeto.")
+    fw, fh = cap.get(3) or 1, cap.get(4) or 1
+    size = (WORK_W, max(2, int(round(fh * WORK_W / fw))))
+    fps = cap.get(5) or 0
+    n = max(1, int((end_s - start_s) * HZ) + 1)
+    out, hists = [], []
+    cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000)
+    t_last, frame = None, None
+    for i in range(n):
+        want = start_s + i / HZ
+        if fps > 0:
+            # Decode in order and place each frame by its own timestamp (variable frame rate safe, one seek).
+            eof = False
+            while t_last is None or t_last < want - 1e-6:
+                if not cap.grab():
+                    eof = True
+                    break
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                t_last = t if t_last is None or t > t_last else t_last + 1 / fps
+                frame = None
+            if eof:
+                break
+            if frame is None:
+                ok, f = cap.retrieve()
+                if not ok:
+                    break
+                frame = f
+            f = frame
+        else:
+            cap.set(cv2.CAP_PROP_POS_MSEC, want * 1000)
+            ok, f = cap.read()
+            if not ok:
+                break
+        small = cv2.resize(f, size, interpolation=cv2.INTER_AREA)
+        out.append(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 90])[1])
+        hists.append(_hist(cv2, cv2.resize(small, (96, 54), interpolation=cv2.INTER_AREA)))
+        if upd and i % 16 == 0:
+            upd(35 * i / n, "Leyendo el video…")
+    cap.release()
+    if not out:
+        raise RuntimeError("No pude leer cuadros de este tramo del video.")
+    return out, size, hists
+
+
+def _hist(cv2, img):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    h = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+    return cv2.normalize(h, h).flatten()
+
+
+def _cuts(cv2, hs):
+    """Indexes i where sample i starts a new shot (from each sample's colour histogram)."""
+    return {i for i in range(1, len(hs)) if cv2.compareHist(hs[i - 1], hs[i], cv2.HISTCMP_CORREL) < CUT_CORREL}
+
+
+class _Look:
+    """What the subject looks like: a grey template and a colour histogram, plus the latest confident view."""
+
+    def __init__(self, cv2, img, box):
+        self.cv2 = cv2
+        self.views = [self._crop(img, box)]
+
+    def _crop(self, img, box):
+        x, y, w, h = (int(round(v)) for v in box)
+        c = img[max(0, y):y + h, max(0, x):x + w]
+        return self.cv2.cvtColor(c, self.cv2.COLOR_BGR2GRAY), _hist(self.cv2, c)
+
+    def refresh(self, img, box):
+        crop = self._crop(img, box)
+        if crop[0].size:
+            self.views = self.views[:1] + [crop]
+
+    def find(self, img, size_hint):
+        """Best box for the subject in this frame, or None."""
+        cv2 = self.cv2
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        H, W = gray.shape
+        best = (MATCH_MIN, None)
+        for tpl, hist in self.views:
+            th, tw = tpl.shape
+            if not th or not tw:
+                continue
+            for s in (0.7, 0.85, 1.0, 1.2, 1.45):
+                w, h = int(tw * s), int(th * s)
+                if w < 8 or h < 8 or w >= W or h >= H:
+                    continue
+                res = cv2.matchTemplate(gray, cv2.resize(tpl, (w, h)), cv2.TM_CCOEFF_NORMED)
+                _, score, _, (x, y) = cv2.minMaxLoc(res)
+                if score > best[0]:
+                    cand = img[y:y + h, x:x + w]
+                    if cv2.compareHist(hist, _hist(cv2, cand), cv2.HISTCMP_CORREL) >= 0.2:
+                        best = (score, (x, y, w, h))
+        return best[1]
+
+
+def _track(cv2, frames, order, i0, box0, cuts, look, progress):
+    """Boxes for the samples in `order` (starting next to i0), or None where the subject was not found."""
+    decode = lambda i: cv2.imdecode(frames[i], cv2.IMREAD_COLOR)
+    tracker, scored = _new_tracker(cv2)
+    tracker.init(decode(i0), tuple(int(v) for v in box0))
+    alive, prev, last_box, out = True, i0, box0, {}
+    for n, i in enumerate(order):
+        img = decode(i)
+        H, W = img.shape[:2]
+        cut = max(prev, i) in cuts
+        box = None
+        if alive and not cut:
+            ok, b = tracker.update(img)
+            score = tracker.getTrackingScore() if scored else 1.0
+            if ok and score >= VIT_MIN_SCORE and b[2] > 2 and b[3] > 2 and 0 <= b[0] + b[2] / 2 <= W:
+                box = b
+                if scored and score >= 0.6 and n % HZ == 0:
+                    look.refresh(img, b)
+        if box is None:
+            box = look.find(img, last_box)
+            if box is not None:
+                tracker, scored = _new_tracker(cv2)
+                tracker.init(img, tuple(int(v) for v in box))
+                alive = True
+            else:
+                alive = False
+        if box is not None:
+            last_box = box
+            out[i] = (box[0] + box[2] / 2) / W
+        else:
+            out[i] = None
+        prev = i
+        progress()
+    return out
+
+
+def _motion_x(cv2, frames, idx):
+    """Horizontal centre of what moves between consecutive samples of one shot, or None when nothing moves."""
+    xs = []
+    prev = None
+    for i in idx:
+        g = cv2.GaussianBlur(cv2.cvtColor(cv2.imdecode(frames[i], cv2.IMREAD_COLOR), cv2.COLOR_BGR2GRAY), (9, 9), 0)
+        if prev is not None:
+            d = cv2.absdiff(g, prev)
+            _, m = cv2.threshold(d, 18, 255, cv2.THRESH_BINARY)
+            mo = cv2.moments(m, binaryImage=True)
+            if mo["m00"] > 0.002 * m.size:
+                xs.append(mo["m10"] / mo["m00"] / m.shape[1])
+            else:
+                xs.append(None)
+        prev = g
+    xs = [xs[0] if xs else None] + xs
+    return xs
+
+
+def _fill(cv2, frames, xs, cuts):
+    """One camera target per sample: hold the last sighting inside a shot; shots without the subject follow motion."""
+    n = len(xs)
+    bounds = [0] + sorted(cuts) + [n]
+    seq = [0.5] * n
+    for a, b in zip(bounds, bounds[1:]):
+        shot = list(range(a, b))
+        seen = [i for i in shot if xs[i] is not None]
+        if seen:
+            last = xs[seen[0]]
+            for i in shot:
+                last = xs[i] if xs[i] is not None else last
+                seq[i] = last
+            continue
+        mx = _motion_x(cv2, frames, shot)
+        known = [v for v in mx if v is not None]
+        last = known[0] if known else 0.5
+        for k, i in enumerate(shot):
+            last = mx[k] if mx[k] is not None else last
+            seq[i] = last
+    return seq
+
+
+def camera_keys(seq, cuts, hz, dur_s):
+    """[(t, x)] relative to the clip start: dead zone and easing inside a shot, an instant jump at each cut."""
+    keys, cam, moving = [], seq[0], False
+    for i, target in enumerate(seq):
+        t = i / hz
+        if i in cuts:
+            if keys:
+                keys.append((max(keys[-1][0], t - 0.01), cam))
+            cam, moving = target, False
+        else:
+            d = target - cam
+            if not moving and abs(d) > DEAD_ZONE:
+                moving = True
+            if moving:
+                cam += d * EASE
+                if abs(target - cam) < SETTLE:
+                    moving = False
+        keys.append((round(t, 3), round(cam, 4)))
+    keys.append((round(dur_s, 3), keys[-1][1]))
+    slim = [keys[0]]
+    for a, b, c in zip(keys, keys[1:], keys[2:]):
+        if not (a[1] == b[1] == c[1]):
+            slim.append(b)
+    slim.append(keys[-1])
+    return slim
+
+
+def follow(video_path, start_s, end_s, t0, box, upd=None):
+    """Track the subject inside `box` ([x, y, w, h], fractions of the frame) seen at source time t0.
+
+    Returns {"keys": [(t, x)] relative to start_s, "found_pct": share of samples with the subject, "cuts": n}."""
+    cv2 = load_cv2()
+    frames, (W, H), hists = _read_samples(cv2, video_path, start_s, end_s, upd)
+    n = len(frames)
+    i0 = min(n - 1, max(0, int(round((t0 - start_s) * HZ))))
+    bx = (box[0] * W, box[1] * H, max(4.0, box[2] * W), max(4.0, box[3] * H))
+    cuts = _cuts(cv2, hists)
+    first = cv2.imdecode(frames[i0], cv2.IMREAD_COLOR)
+    look = _Look(cv2, first, bx)
+    done = [0]
+
+    def progress():
+        done[0] += 1
+        if upd and done[0] % 8 == 0:
+            upd(35 + 60 * done[0] / max(1, n), "Siguiendo al sujeto…")
+
+    xs = [None] * n
+    xs[i0] = (bx[0] + bx[2] / 2) / W
+    for i, x in _track(cv2, frames, list(range(i0 + 1, n)), i0, bx, cuts, look, progress).items():
+        xs[i] = x
+    # Backward too: a cut at sample k separates k-1 and k, so _track checks max(previous, current) both ways.
+    for i, x in _track(cv2, frames, list(range(i0 - 1, -1, -1)), i0, bx, cuts, look, progress).items():
+        xs[i] = x
+    found = sum(1 for x in xs if x is not None)
+    seq = _fill(cv2, frames, xs, cuts)
+    dur = end_s - start_s
+    return {"keys": camera_keys(seq, cuts, HZ, dur), "found_pct": round(100 * found / n), "cuts": len(cuts)}
