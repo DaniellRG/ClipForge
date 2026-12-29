@@ -1,5 +1,13 @@
 # Cambios
 
+## 1.0.19
+
+### Mejorado
+
+- **Nuevo: «Seguir a un sujeto».** Marcá con un recuadro a la persona o al personaje (por ejemplo, el de un juego, aunque esté de espaldas) y la cámara lo sigue durante todo el clip. Está en el inspector del clip, al lado de «Reencuadre IA», y en las herramientas de la pestaña IA.
+- **La cámara se mantiene en lo importante aunque cambie la escena:** en cada corte salta de una vez, vuelve a buscar al sujeto y, si no aparece, va hacia donde hay movimiento.
+- **«Seguir al que habla» encuentra más caras:** ahora reconoce caras de perfil, chicas y varias personas, y también salta en los cortes de escena.
+
 ## 1.0.18
 
 ### Corregido

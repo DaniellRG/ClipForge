@@ -19,3 +19,4 @@ Branch: feat/subject-tracking · Delivery: ask-on-risk · Runners: `pytest` (bac
 - L2 — Answer: existing "Reencuadre IA" only finds frontal faces (Haar) and ignores cuts. Proposed: mark-once subject tracking, re-acquire at cuts with motion fallback, YuNet faces, smooth camera. User: "si dale, armalo".
 - L3 — Evidence: OpenCV 4.14 in the venv has TrackerVit, TrackerNano, TrackerMIL and FaceDetectorYN (no CSRT/KCF: contrib only). Models downloaded from opencv_zoo: face_detection_yunet_2023mar.onnx (232,589 B, MIT), object_tracking_vittrack_2023sep.onnx (714,726 B, Apache-2.0); both load and VitTrack followed a synthetic box (score 0.51).
 - L4 — Verified: pytest 1124 passed (mutex test deselected: the installed app holds it), node 376, e2e 160/160. Benchmark: 60 s 1080p followed in 7.5 s.
+- L5 (2026-12-28) user: "si dale, publica la 1.0.19 y pasala a main".
