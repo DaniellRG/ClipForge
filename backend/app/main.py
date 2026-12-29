@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, thumbnail, titles, tts
+from . import ai, assistant, assistant_session, beats, secret_store, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, thumbnail, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -1152,6 +1152,161 @@ def thumbnail_download(token):
     if not path or not path.is_file():
         return err("Esa miniatura ya no existe.", 404)
     return send_file(path, mimetype="image/png", as_attachment=True, download_name=request.args.get("name") or "miniatura.png", max_age=0)
+
+
+# ---------------- AI assistant ----------------
+# Keys go to the system secure store and never come back in a reply; the config file has none.
+CHAT_MAX_MESSAGES, CHAT_MAX_CHARS = 40, 8000
+
+
+def _assistant_public():
+    cfg = assistant_session.load()
+    providers = []
+    for p in assistant.catalog():
+        custom = cfg["base_url"] if p["id"] == cfg["provider"] else None
+        providers.append({**p, "has_key": (not p["local"]) and secret_store.has_key(p["id"]),
+                          "private": assistant.is_private(p["id"], custom)})
+    return {**cfg, "providers": providers}
+
+
+def _assistant_provider(b):
+    cfg = assistant_session.load()
+    pid = b.get("provider") or cfg["provider"]
+    if pid not in secret_store.PROVIDERS:
+        raise InvalidRequest("Proveedor desconocido.")
+    custom = b.get("base_url") if "base_url" in b else (cfg["base_url"] if pid == cfg["provider"] else "")
+    try:
+        custom = assistant.base_url(pid, custom or None)
+    except assistant.AssistantError as e:
+        raise InvalidRequest(str(e))
+    local = next(p for p in assistant.catalog() if p["id"] == pid)["local"]
+    return cfg, pid, custom, None if local else secret_store.get_key(pid)
+
+
+@app.get("/api/assistant/config")
+def assistant_config():
+    return jsonify(_assistant_public())
+
+
+@app.put("/api/assistant/config")
+def assistant_config_save():
+    b = json_object()
+    try:
+        assistant_session.update(b.get("provider"), b.get("model"), b.get("base_url"))
+    except assistant.AssistantError as e:
+        raise InvalidRequest(str(e))
+    return jsonify(_assistant_public())
+
+
+@app.put("/api/assistant/key")
+def assistant_key_save():
+    b = json_object()
+    pid = b.get("provider")
+    if pid in ("ollama", "lmstudio"):
+        raise InvalidRequest("Los modelos locales no necesitan clave.")
+    try:
+        secret_store.set_key(pid, b.get("key"))
+    except secret_store.StoreUnavailable as e:
+        return err(str(e), 503)
+    except ValueError as e:
+        raise InvalidRequest(str(e))
+    return jsonify({"ok": True, "has_key": True})
+
+
+@app.delete("/api/assistant/key")
+def assistant_key_delete():
+    pid = request.args.get("provider")
+    if pid not in secret_store.PROVIDERS:
+        raise InvalidRequest("Proveedor desconocido.")
+    try:
+        secret_store.delete_key(pid)
+    except secret_store.StoreUnavailable as e:
+        return err(str(e), 503)
+    return jsonify({"ok": True, "has_key": False})
+
+
+@app.post("/api/assistant/consent")
+def assistant_consent():
+    """The user agreed to send clip data to this cloud provider; asked once, shown always."""
+    try:
+        cfg = assistant_session.allow_cloud(json_object().get("provider"))
+    except assistant.AssistantError as e:
+        raise InvalidRequest(str(e))
+    return jsonify({"cloud_ok": cfg["cloud_ok"]})
+
+
+@app.post("/api/assistant/test")
+def assistant_test():
+    _, pid, custom, key = _assistant_provider(json_object())
+    try:
+        return jsonify(assistant.test_connection(pid, key=key, base_url=custom))
+    except assistant.AssistantError as e:
+        return err(str(e), 502)
+
+
+def _clip_transcript(a, start, end):
+    segs = q("SELECT text FROM segments WHERE asset_id=? AND end_ms>? AND start_ms<? ORDER BY start_ms",
+             (a["id"], int(start * 1000), int(end * 1000)))
+    if segs:
+        return " ".join(s["text"] for s in segs)
+    return _HEARD.get((a["id"], int(start * 1000), int(end * 1000)), "")
+
+
+def _chat_clips(raw):
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise InvalidRequest("Los clips no son válidos.")
+    clips = []
+    for i, c in enumerate(raw[:assistant_session.MAX_CLIPS]):
+        if not isinstance(c, dict):
+            raise InvalidRequest("Los clips no son válidos.")
+        aid = request_integer(c.get("asset_id"), "El medio del clip")
+        a = one("SELECT * FROM assets WHERE id=?", (aid,))
+        if not a or a.get("source_type") == "youtube_clip_temp":
+            continue
+        start = request_number(c.get("start", 0), "El inicio")
+        end = request_number(c.get("end", _source_seconds(a)), "El final")
+        if start < 0 or end <= start:
+            raise InvalidRequest("El tramo de un clip no es válido.")
+        name = c.get("name") if isinstance(c.get("name"), str) else ""
+        clips.append({"asset": a, "start": start, "end": end, "name": name.strip()[:60] or f"Clip {i + 1}"})
+    return clips
+
+
+@app.post("/api/assistant/chat")
+def assistant_chat():
+    """Ask the chosen provider about the clips: {messages, clips?, include_frames?} -> {reply, usage, cost}."""
+    b = json_object()
+    msgs = b.get("messages")
+    if not isinstance(msgs, list) or not msgs or len(msgs) > CHAT_MAX_MESSAGES:
+        raise InvalidRequest("La conversación no es válida.")
+    for m in msgs:
+        if (not isinstance(m, dict) or m.get("role") not in assistant.ROLES or not isinstance(m.get("content"), str)
+                or not m["content"].strip() or len(m["content"]) > CHAT_MAX_CHARS):
+            raise InvalidRequest("Un mensaje de la conversación no es válido.")
+    msgs = [{"role": m["role"], "content": m["content"]} for m in msgs]
+    cfg, pid, custom, key = _assistant_provider({})
+    private = assistant.is_private(pid, custom)
+    label = next(p for p in assistant.catalog() if p["id"] == pid)["label"]
+    if not private and pid not in cfg["cloud_ok"]:
+        return jsonify({"error": f"Para usar {label} hay que mandar tu pedido y los datos de los clips a sus servidores.",
+                        "consent_required": True, "provider": pid}), 409
+    if not private and not key:
+        raise InvalidRequest(f"Falta la clave de {label}: cargala en la configuración del asistente.")
+    clips = _chat_clips(b.get("clips"))
+    context, used = assistant_session.clip_context(clips, _clip_transcript)
+    shots = []
+    if b.get("include_frames") is True:
+        first = next((c for c in clips if c["asset"]["kind"] == "video"), None)
+        if first:
+            shots = assistant_session.frames(first["asset"]["path"], first["start"], first["end"])
+    try:
+        out = assistant.chat(pid, cfg["model"], msgs, system=assistant_session.system_prompt(context),
+                             frames=shots, key=key, base_url=custom)
+    except assistant.AssistantError as e:
+        return err(str(e), 502)
+    return jsonify({**out, "private": private, "provider": pid, "sent": {"clips": used, "frames": len(shots)}})
 
 
 # What a clip range said, heard for title ideas only (not stored as the asset's transcript).
