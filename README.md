@@ -6,6 +6,8 @@ Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Inc
 
 Abre el chat junto a **IA** y elige un proveedor en el engranaje. Cada proveedor y dirección de servidor tiene su propia conversación durante la sesión. La papelera **Limpiar conversación** borra los mensajes y el borrador del chat activo tras confirmar. Si usas otro equipo de tu red, también se solicita permiso para enviar datos.
 
+Además de conversar, el asistente puede editar el proyecto cuando se lo pides, por ejemplo «sacale los silencios y ponele subtítulos» o «editalo para que dé risa». Puede cortar, quitar silencios y tomas repetidas, poner subtítulos, textos, voz en off, efectos de sonido, zoom, filtros y fundidos, y crear clips nuevos con los mejores momentos. Cada cambio aparece en el chat, **Detener** corta el trabajo y **Deshacer lo de la IA** revierte todo el pedido en un paso. Nunca exporta, publica ni borra archivos. Si desmarcas **Puede editar el proyecto cuando se lo pidas**, solo conversa. Con un modelo local que no admite herramientas, sigue conversando y avisa que no puede editar.
+
 Para probar el código en Windows con el entorno de escritorio ya instalado, cierra ClipForge y abre **Probar ClipForge.bat**. La prueba guarda sus proyectos en `%LOCALAPPDATA%\ClipForgeStudio-Preview\Data`.
 
 ## Instalación en Windows
