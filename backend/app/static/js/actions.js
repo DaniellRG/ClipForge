@@ -350,6 +350,15 @@ export function splitAtScenes(clip, times) {
 
 // ---------- plantillas / layouts ----------
 function resetLook(c) { c.frame = null; c.crop = null; c.keys = null; c.x = .5; c.y = .5; c.scale = 1; c.rot = 0; }
+// The streamer's webcam box in the clip, or null when there is none (or the search fails: then it is marked by hand).
+async function findFacecam(c) {
+  const span = srcSpan(c);
+  toast('Buscando la cámara del streamer…');
+  try {
+    const r = await api(`/api/assets/${c.asset}/facecam`, { method: 'POST', body: { start: c.in, end: c.in + span } });
+    return r && r.box ? { box: r.box, t: c.in + span / 2 } : null;
+  } catch (e) { return null; }
+}
 export async function applyLayout(kind) {
   const c = selClip();
   if (!c || c.type !== 'video') return toast('Seleccioná primero un clip de video en la línea de tiempo.');
@@ -372,7 +381,11 @@ export async function applyLayout(kind) {
     const t0 = c.in + Math.min(srcSpan(c) / 2, Math.max(0, (S.t - c.start) * (c.speed || 1)));
     let A, B;
     try {
-      A = await cropDialog(a, t0, W / (H * share), kind === 'stack' ? 'Marcá SOLO la cámara / al streamer (llenará toda la parte de arriba)' : 'Marcá la persona de ARRIBA', false, kind === 'stack');
+      // Streamer: look for the webcam box first, so it only needs a confirmation; otherwise it is marked by hand as before.
+      const cam = kind === 'stack' ? await findFacecam(c) : null;
+      A = await cropDialog(a, cam ? cam.t : t0, W / (H * share),
+        cam ? 'Encontré la cámara: revisá el recuadro y confirmá' : kind === 'stack' ? 'Marcá SOLO la cámara / al streamer (llenará toda la parte de arriba)' : 'Marcá la persona de ARRIBA',
+        false, kind === 'stack', cam ? { initial: cam.box, okLabel: 'Usar esta cámara' } : {});
       B = await cropDialog(a, t0, W / (H * (1 - share)), kind === 'stack' ? 'Marcá el juego (llenará toda la parte de abajo)' : 'Marcá la persona de ABAJO', true);
     } catch (e) { return; }
     change(p => {

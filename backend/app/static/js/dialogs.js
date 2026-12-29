@@ -878,7 +878,7 @@ export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop =
     const box = h('div', { class: 'cropbox' }, v, rect);
     const aw = asset.width || 16, ah = asset.height || 9, MIN = .04;
     let lock = !!ratio && !fillCrop;
-    let R = { x: .25, y: .2, w: .5, h: .5 };
+    let R = opts.initial ? { x: opts.initial.x, y: opts.initial.y, w: opts.initial.w, h: opts.initial.h } : { x: .25, y: .2, w: .5, h: .5 };
     const hFrom = w => w * aw / (ah * (ratio || aw / ah));       // alto (fracción) para un ancho dado, con la proporción de destino
     const wFrom = hh => hh * ah * (ratio || aw / ah) / aw;
     const draw = () => Object.assign(rect.style, { left: R.x * 100 + '%', top: R.y * 100 + '%', width: R.w * 100 + '%', height: R.h * 100 + '%' });

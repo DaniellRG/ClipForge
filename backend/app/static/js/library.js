@@ -676,7 +676,7 @@ function pTpl() {
     ['stack', 'Cámara + juego', [bx(0, 35, '#c2708a'), bx(36, 64, '#5b7db1')]], ['two', 'Dos personas', [bx(0, 49, '#c2708a'), bx(51, 49, '#6bb28a')]]];
   return [head('Plantillas'), body(h('p', { class: 'hint mb' }, 'Reorganizá el clip seleccionado para formato vertical.'),
     h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(3,1fr)' } }, T.map(([k, n, parts]) => h('div', {}, h('div', { class: 'preset', style: { aspectRatio: '3/4' }, onClick: () => applyLayout(k) }, mk(parts)), h('div', { class: 'plabel' }, n)))),
-    h('p', { class: 'hint mt' }, '“Cámara + juego” y “Dos personas” te piden marcar con un recuadro qué parte del video va en cada mitad.'))];
+    h('p', { class: 'hint mt' }, '“Cámara + juego” busca sola la cámara del streamer y te la muestra para confirmar (si no la encuentra, la marcás vos). “Dos personas” te pide marcar con un recuadro qué parte del video va en cada mitad.'))];
 }
 
 const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, stickers: pStickersTab, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };

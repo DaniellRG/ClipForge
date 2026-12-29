@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, tracking, derive, encoders, export_names, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -1075,6 +1075,18 @@ def strong_moments(aid):
     if not a["has_audio"]:
         raise InvalidRequest("Este video no tiene audio, así que no puedo encontrar momentos fuertes.")
     return jsonify({"moments": peaks.strong_moments(a["path"], start, min(end, start + 30 * 60))})
+
+
+@app.post("/api/assets/<int:aid>/facecam")
+def find_facecam(aid):
+    """Where the streamer's webcam box is in a clip range, for the streamer layout: {box: {x, y, w, h}} or {box: null}."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para buscar la cámara no es válido.")
+    return jsonify({"box": facecam.find(a["path"], start, end, a["width"] or 16, a["height"] or 9)})
 
 
 # What a clip range said, heard for title ideas only (not stored as the asset's transcript).

@@ -1745,6 +1745,36 @@ def main():
             page.wait_for_timeout(300)
             step("undo removes the auto zoom", page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !(c.kf && c.kf.scale && c.kf.scale.length); })"))
             page.unroute("**/strong-moments")
+            # --- Cámara + juego finds the webcam box and only asks to confirm it; without one it is marked by hand ---
+            CAM_BOX = {"x": .7, "y": .04, "w": .27, "h": .36}
+            page.route("**/facecam", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"box": CAM_BOX})))
+            undo_c0 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.locator('#rail button[data-tab="tpl"]').click()
+            page.locator("#library .preset").nth(3).click()
+            cdlg = page.locator(".modal", has_text="Encontré la cámara")
+            cdlg.wait_for(timeout=5000)
+            rect = page.evaluate("(() => { const r = document.querySelector('.modal .cropbox .rect').style; return [r.left, r.top, r.width, r.height].map(v => parseFloat(v)); })()")
+            shot(page, "facecam-found")
+            step("Cámara + juego opens the webcam box it found, ready to confirm",
+                 all(abs(a - b * 100) < .5 for a, b in zip(rect, [CAM_BOX["x"], CAM_BOX["y"], CAM_BOX["w"], CAM_BOX["h"]])), f"{rect}")
+            cdlg.get_by_role("button", name="Usar esta cámara").click()
+            page.locator(".modal", has_text="Marcá el juego").get_by_role("button", name="Omitir (centrar)").click()
+            cam_clip = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => { const t = m.S.p.tracks.find(t => t.name === 'Cámara'); const c = t && m.S.p.clips.find(c => c.track === t.id); return c ? c.crop : null; })"), 5)
+            undo_c1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            step("confirming puts that webcam box on top as one undo step",
+                 bool(cam_clip) and all(abs(cam_clip[k] - CAM_BOX[k]) < 1e-3 for k in "xywh") and undo_c1 == undo_c0 + 1, f"{cam_clip} undo {undo_c0}->{undo_c1}")
+            page.keyboard.press("Control+Z")
+            page.wait_for_timeout(300)
+            page.unroute("**/facecam")
+            page.route("**/facecam", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"box": None})))
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
+            page.locator("#library .preset").nth(3).click()
+            manual = page.locator(".modal", has_text="Marcá SOLO la cámara")
+            manual.wait_for(timeout=5000)
+            step("without a webcam box found it asks to mark the camera by hand", manual.count() == 1)
+            manual.get_by_role("button", name="Cancelar").click()
+            page.unroute("**/facecam")
+            page.locator('#rail button[data-tab="ai"]').click()
             # --- Limpiar voz: the three treatments on the selected clip, then on every video with sound, one undo step each ---
             VOICE_JS = "import('/js/store.js').then(m => ({ undo: m.S.undo.length, clips: m.S.p.clips.filter(c => c.type === 'video' || c.type === 'audio').map(c => ({ id: c.id, type: c.type, sel: c.id === m.S.sel, sound: c.type === 'audio' || !!(m.assetById(c.asset) || {}).has_audio, mute: !!c.mute, a: c.audio || {} })) }))"
             clean = lambda a: bool(a.get("denoise") and a.get("voice") and a.get("normalize"))
