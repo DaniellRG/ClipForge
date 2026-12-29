@@ -14,7 +14,7 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 
 ## Tasks
 - [x] T0 — S0: job labels. Route: inline. RED (track, listen unnamed) → GREEN; node 377.
-- [ ] T1 — S1: auto zoom. Route: inline.
+- [x] T1 — S1: auto zoom. Route: inline. `peaks.strong_moments` + `POST /api/assets/<id>/strong-moments`, `autozoom.js` → `kf.scale` keys (existing keyframes, so preview/export already match). RED → GREEN: 9 pytest, 4 node; e2e 166/166.
 - [ ] T2 — S2: caption emojis. Route: inline.
 - [ ] T3 — S3: one-click voice cleanup. Route: inline.
 - [ ] T4 — S4: automatic facecam. Route: inline.
@@ -23,3 +23,4 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 ## Log
 - L1 (2026-12-29, user, verbatim): "me interesa del 1 al 5 y el 7" (from the ideas list) and later "antes de arrancar, realiza un plan detallado de cada cosa de cada paso que vas a realizar para que todo quede bien ordenado y todo funcionando".
 - L2 — Plan shown (stage A = this doc; B assistant; C agent mode; D MCP server). Found already present: autosave/recovery, per-clip voice fx, keyword highlight, manual facecam layouts. User: "si dale arranca".
+- L3 — T1: 10 min of audio scanned in 0.36 s (20/20 bursts found). Zoom uses the clip's scale keyframes, so the existing preview/export path renders it; existing camera keys (follow subject/speaker) untouched.

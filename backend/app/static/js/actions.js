@@ -8,6 +8,7 @@ import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js
 import { SFX_LABELS } from './sfx.js';
 import { pacingPlan, PACING_DEFAULTS } from './pacing.js';
 import { cropDialog } from './dialogs.js';
+import { zoomKeys, ZOOM_LEVELS, ZOOM_LABELS } from './autozoom.js';
 import { splitPhrases, maxChars, layoutPhrases, overlapsAny, evenWords, parseCues, posY } from './subtitles.js';
 
 // ---------- importar ----------
@@ -294,6 +295,38 @@ export async function followSubject(clip) {
   const who = subjects.length > 1 ? `a los ${subjects.length} sujetos` : 'al sujeto';
   toast(r.found_pct >= 60 ? `Listo: la cámara sigue ${who} (visible${subjects.length > 1 ? 's' : ''} el ${r.found_pct}% del clip${cuts}).`
     : `Lo seguí donde se ve (${r.found_pct}% del clip${cuts}); en el resto la cámara va hacia donde hay movimiento.`, r.found_pct >= 60 ? 'ok' : undefined);
+}
+// ---------- IA: zoom en los momentos fuertes ----------
+// Asks the intensity, finds the loud moments of the clip's range and writes them as scale keyframes, in one undo step.
+export async function autoZoom(clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  const asset = assetById(clip.asset);
+  if (!asset) return toast('No encuentro el video de este clip.', 'err');
+  if (!asset.has_audio) return toast('Este video no tiene audio, así que no puedo encontrar momentos fuertes.');
+  const level = await new Promise(res => {
+    let pick = 'medio', done = false;
+    const seg = h('div', { class: 'seg' });
+    const draw = () => seg.replaceChildren(...Object.keys(ZOOM_LEVELS).map(k =>
+      h('button', { class: 'chip' + (k === pick ? ' on' : ''), onClick: () => { pick = k; draw(); } }, ZOOM_LABELS[k])));
+    draw();
+    modal({ title: 'Zoom en momentos fuertes',
+      body: h('div', { class: 'col' }, h('p', { class: 'hint' }, 'Busco los gritos, risas y golpes del clip y hago un zoom corto en cada uno, como en los Shorts.'),
+        h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Intensidad'), seg)),
+      actions: [{ label: 'Cancelar' }, { label: 'Aplicar zoom', primary: true, onClick: () => { done = true; res(pick); } }],
+      onClose: () => { if (!done) res(null); } });
+  });
+  if (!level) return;
+  let r;
+  try { r = await api(`/api/assets/${clip.asset}/strong-moments`, { method: 'POST', body: { start: clip.in, end: clip.in + srcSpan(clip) } }); }
+  catch (e) { return toast(e.message, 'err'); }
+  const current = clipById(clip.id);
+  if (!current) return toast('El clip ya no está en la línea de tiempo.', 'err');
+  const keys = zoomKeys(r.moments || [], current, level);
+  if (!keys.length) return toast('No encontré momentos fuertes en este clip.');
+  change(() => { current.kf = { ...(current.kf || {}), scale: keys }; });
+  const n = keys.filter(k => k[2] === 'out').length;
+  toast(`Listo: ${n} zoom${n > 1 ? 's' : ''} en los momentos fuertes. Ctrl+Z lo deshace.`, 'ok');
 }
 export function clearReframe(clip) { change(() => { clip.keys = null; }); }
 

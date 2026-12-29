@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, tracking, derive, encoders, export_names, faces, ingest, link_cache, media, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, tracking, derive, encoders, export_names, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -1061,6 +1061,20 @@ def hooks(aid):
     r = titles.generate(about or a["name"] or "", text, seed, described=bool(about))
     return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]],
                     "page": seed, "speech": r["speech"], "listened": listened})
+
+
+@app.post("/api/assets/<int:aid>/strong-moments")
+def strong_moments(aid):
+    """Source times of the loudest moments (shouts, laughs, hits) of a clip range, for the auto zoom."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para buscar momentos fuertes no es válido.")
+    if not a["has_audio"]:
+        raise InvalidRequest("Este video no tiene audio, así que no puedo encontrar momentos fuertes.")
+    return jsonify({"moments": peaks.strong_moments(a["path"], start, min(end, start + 30 * 60))})
 
 
 # What a clip range said, heard for title ideas only (not stored as the asset's transcript).

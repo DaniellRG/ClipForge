@@ -1654,14 +1654,14 @@ def main():
             page.locator("#library [data-ai-sec=batch]").scroll_into_view_if_needed()
             shot(page, "ai-panel")
             tools_off = page.evaluate(TOOLS_JS)
-            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "reframe-person", "titles"}
+            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "auto-zoom", "reframe-person", "titles"}
             off_ok = all(t["disabled"] and "Seleccioná un clip" in t["title"] for t in tools_off if t["tool"] in need)
             step("with no clip selected the clip tools are disabled with an explanatory title",
-                 len(tools_off) == 10 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
+                 len(tools_off) == 11 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
             page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
             page.wait_for_timeout(500)
             tools_on = page.evaluate(TOOLS_JS)
-            step("with a clip selected the clip tools are enabled", len(tools_on) == 10 and not any(t["disabled"] for t in tools_on),
+            step("with a clip selected the clip tools are enabled", len(tools_on) == 11 and not any(t["disabled"] for t in tools_on),
                  f"{[t['tool'] for t in tools_on if t['disabled']]}")
             tall = [(t["tool"], t["h"]) for t in tools_on if t["h"] > 40]
             step("AI tool buttons do not wrap (each is at most 40px tall)", not tall and all(t["h"] > 0 for t in tools_on), f"{tall}")
@@ -1688,6 +1688,23 @@ def main():
             page.wait_for_timeout(300)
             cleared = page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !c.keys; })")
             step("undo removes the subject-follow camera", cleared)
+            # --- auto zoom: strong moments become scale keyframes in one undo step ---
+            page.route("**/strong-moments", lambda route: route.fulfill(status=200, content_type="application/json",
+                       body=json.dumps({"moments": page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return [c.in + 1, c.in + 3.5]; })")})))
+            undo_z0 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.locator("#library [data-tool=auto-zoom]").click()
+            zdlg = page.locator(".modal", has_text="Zoom en momentos fuertes")
+            zdlg.wait_for(timeout=5000)
+            zdlg.get_by_role("button", name="Fuerte").click()
+            zdlg.get_by_role("button", name="Aplicar zoom").click()
+            zoomed = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return c && c.kf && c.kf.scale && c.kf.scale.length ? c.kf.scale : null; })"), 10)
+            undo_z1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            step("Zoom en momentos fuertes writes punch-in scale keys in one undo step",
+                 bool(zoomed) and max(k[1] for k in zoomed) > 1.3 and undo_z1 == undo_z0 + 1, f"{zoomed} undo {undo_z0}->{undo_z1}")
+            page.keyboard.press("Control+Z")
+            page.wait_for_timeout(300)
+            step("undo removes the auto zoom", page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !(c.kf && c.kf.scale && c.kf.scale.length); })"))
+            page.unroute("**/strong-moments")
             # --- title ideas: a clip whose asset already has a transcript opens the ideas without listening again ---
             listens = []
             page.on("request", lambda rq: listens.append(rq.url) if rq.method == "POST" and rq.url.endswith("/listen") else None)
