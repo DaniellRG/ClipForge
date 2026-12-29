@@ -77,3 +77,9 @@ def test_a_400_shows_the_provider_reason_without_the_key(serve):
 def test_openrouter_reports_each_model_context_window(serve):
     serve(payload={"data": [{"id": "a/b", "context_length": 131072}, {"id": "c/d"}]})
     assert assistant.test_connection("openrouter", key=KEY)["context"] == {"a/b": 131072}
+
+
+def test_health_reports_the_app_version():
+    from app import main
+    from app.version import __version__
+    assert main.app.test_client().get("/api/health").get_json()["version"] == __version__

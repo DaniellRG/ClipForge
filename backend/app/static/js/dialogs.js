@@ -391,7 +391,7 @@ export function openHelp() {
   modal({ title: 'Atajos y ayuda', wide: true, body: h('div', {},
     h('p', { class: 'hint' }, 'También podés ver el atajo de cada comando en la búsqueda (Ctrl+K). Ctrl + rueda del mouse hace zoom en la línea de tiempo.'),
     h('div', { class: 'help-grid' }, groups),
-    h('p', { class: 'hint mt' }, 'YouTube: “YouTube” descarga el video completo a Medios. “Clips desde enlace” muestra una vista previa, permite marcar tramos o pedir sugerencias con IA, y descarga solo los clips seleccionados. La IA analiza audio temporalmente. Agregalos a la línea de tiempo para editarlos, reencuadrarlos, subtitularlos o exportarlos.')), actions: [{ label: 'Cerrar', primary: true }] });
+    h('p', { class: 'hint mt' }, 'YouTube: “YouTube” descarga el video completo a Medios. “Clips desde enlace” muestra una vista previa, permite marcar tramos o pedir sugerencias con IA, y descarga solo los clips seleccionados. La IA analiza audio temporalmente. Agregalos a la línea de tiempo para editarlos, reencuadrarlos, subtitularlos o exportarlos.')), actions: [{ label: 'Ver tutorial', onClick: () => import('./tour.js').then(m => m.replayTour(S.health && S.health.version)) }, { label: 'Cerrar', primary: true }] });
 }
 
 // ---------- YouTube ----------

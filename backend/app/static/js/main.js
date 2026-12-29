@@ -11,6 +11,7 @@ import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, expor
 import { findShortcut, keyLabel } from './shortcuts.js';
 import { toggleRecording } from './recorder.js';
 import { toggle as toggleAssistant } from './assistant.js';
+import { startTour } from './tour.js';
 
 async function init() {
   hydrate(document);
@@ -27,6 +28,7 @@ async function init() {
   }
   renderLibrary(); renderInspector(); renderTimeline(); fit();
   bind();
+  startTour(S.health.version);
 }
 
 function refreshTop() {

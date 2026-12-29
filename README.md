@@ -2,6 +2,10 @@
 
 Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Incluye línea de tiempo, sugerencias con IA, subtítulos, reencuadre, herramientas de audio y exportación con FFmpeg. Los proyectos y videos se procesan en tu PC. Internet se necesita para funciones conectadas y para descargar modelos o componentes la primera vez.
 
+## Tutorial
+
+La primera vez que abres ClipForge aparece un recorrido corto con carteles que señalan cada parte del editor. Puedes avanzar con **Siguiente** o cerrarlo con **Saltar tutorial**, y volver a verlo desde **Ayuda → Ver tutorial**. Cuando una actualización trae funciones nuevas, los carteles muestran dónde están; las actualizaciones de mantenimiento no muestran nada.
+
 ## Asistente de IA
 
 Abre el chat junto a **IA** y elige un proveedor en el engranaje. Cada proveedor y dirección de servidor tiene su propia conversación durante la sesión. La papelera **Limpiar conversación** borra los mensajes y el borrador del chat activo tras confirmar. Si usas otro equipo de tu red, también se solicita permiso para enviar datos.

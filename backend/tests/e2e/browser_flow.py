@@ -166,9 +166,58 @@ def recorder_steps(page, mock):
     page.evaluate("localStorage.removeItem('cfs.notifs')")
 
 
+NO_TOUR = "try { localStorage.getItem('cfs.tour') || localStorage.setItem('cfs.tour', JSON.stringify({welcome: true, seen: '99.0.0'})); } catch (e) {}"
+
+
+def tour_steps(browser):
+    """First run shows the welcome tour; skip remembers it; an update shows only the news of feature releases."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(BASE)
+    card = page.locator("#tour .tour-card")
+    card.wait_for(timeout=15000)
+    first = card.inner_text()
+    page.locator("#tour-next").click()
+    second = card.inner_text()
+    arrow = card.get_attribute("class") or ""
+    spot = page.locator("#tour .tour-spot").is_visible()
+    shot(page, "tour-welcome")
+    step("a first run shows the welcome tour, one card at a time with an arrow at the explained area",
+         "Bienvenido" in first and "Saltar tutorial" in first and "2 de 10" in second and "Medios" in second
+         and "arrow-" in arrow and spot, f"{arrow!r} {second[:80]!r}")
+    page.locator("#tour-skip").click()
+    saved = page.evaluate("localStorage.getItem('cfs.tour')")
+    page.reload()
+    page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+    page.wait_for_timeout(1500)
+    step("skipping ends the tour and it does not come back", not page.locator("#tour").count() and '"welcome":true' in saved, saved)
+    version = api("/api/health")[1]["version"]
+    page.evaluate("localStorage.setItem('cfs.tour', JSON.stringify({welcome: true, seen: '1.0.23'}))")
+    page.reload()
+    card.wait_for(timeout=15000)
+    news = card.inner_text()
+    shot(page, "tour-whats-new")
+    step("after an update the tour shows only the news since the last version seen",
+         f"novedades de la versión {version}" in news.lower() and "Bienvenido" not in news and "asistente" in news.lower(), news[:120])
+    page.keyboard.press("Escape")
+    page.evaluate(f"localStorage.setItem('cfs.tour', JSON.stringify({{welcome: true, seen: '{version}'}}))")
+    page.reload()
+    page.wait_for_function("!!document.querySelector('#proj-name')", timeout=15000)
+    page.wait_for_timeout(1500)
+    step("a release without news shows no tour", not page.locator("#tour").count())
+    page.locator("#btn-help").click()
+    page.locator(".modal").get_by_role("button", name="Ver tutorial").click()
+    card.wait_for(timeout=5000)
+    step("Ayuda → Ver tutorial shows the tour again", "Bienvenido" in card.inner_text() and not errors, str(errors))
+    context.close()
+
+
 def recorder_fallback_steps(browser):
     """Without native support (Linux) the page records with getDisplayMedia and handles the hotkey itself."""
     context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script(NO_TOUR)
     mock_recorder(context, supported=False)
     context.add_init_script("navigator.mediaDevices.getDisplayMedia = c => { window.__capture = c; return Promise.reject(new Error('cancelado en la prueba')); };")
     page = context.new_page()
@@ -221,7 +270,9 @@ def main():
         step("server ready", wait_for(lambda: api("/api/health")[0] == 200 if _up() else False, 30))
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="msedge", headless=True)
+            tour_steps(browser)
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            ctx.add_init_script(NO_TOUR)
             recorder = mock_recorder(ctx)
             page = ctx.new_page()
             page.on("pageerror", lambda e: js_errors.append(f"A: {e}"))
