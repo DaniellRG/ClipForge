@@ -866,7 +866,9 @@ export function openYoutubeClips() {
 
 // ---------- recorte con rectángulo ----------
 // Devuelve {x,y,w,h} (fracciones del video) o null si "Omitir". `ratio` = ancho/alto de la zona donde se verá (para la opción "mantener proporción").
-export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop = false) {
+// opts: { min, max } limits the moment slider; { hint, okLabel } change the texts; { free: true } hides the proportion switch.
+// The result also carries `t`, the moment (seconds in the source) the rectangle was drawn on.
+export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop = false, opts = {}) {
   return new Promise((resolve, reject) => {
     const v = h('video', { src: `/api/assets/${asset.id}/media`, muted: true, preload: 'auto' });
     v.addEventListener('loadedmetadata', () => { v.currentTime = clamp(t0, 0, (asset.duration_ms || 1000) / 1000 - .1); });
@@ -919,7 +921,8 @@ export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop =
       }
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', () => window.removeEventListener('pointermove', mv), { once: true });
     });
-    const slider = h('input', { type: 'range', min: 0, max: Math.max(1, Math.floor((asset.duration_ms || 1000) / 1000)), step: .5, value: t0, onInput: e => { v.currentTime = +e.target.value; } });
+    const sMin = opts.min ?? 0, sMax = opts.max ?? Math.max(1, Math.floor((asset.duration_ms || 1000) / 1000));
+    const slider = h('input', { type: 'range', min: sMin, max: sMax, step: opts.max != null ? .1 : .5, value: t0, 'aria-label': 'Momento del video', onInput: e => { v.currentTime = +e.target.value; } });
     const lockTog = h('div', { class: 'tog' + (lock ? ' on' : ''), onClick: () => { lock = !lock; lockTog.classList.toggle('on', lock); fix(); draw(); } });
     // Al aceptar, el recuadro se ajusta a la proporción del destino SIN perder lo marcado (así la persona/juego llena toda su zona)
     const cover = r => {
@@ -932,13 +935,13 @@ export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop =
     };
     let finished = false;
     modal({ title, wide: true, body: h('div', { class: 'col' }, box, h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Momento'), slider),
-      fillCrop
+      opts.free ? null : fillCrop
         ? h('p', { class: 'hint' }, 'Marcá solo la cámara. Al aplicar la plantilla, este recorte se ampliará para llenar toda la franja superior y se recortará lo que sobre.')
         : h('div', { class: 'sw' }, lockTog, h('span', {}, 'Mantener la proporción de destino'), h('span', { class: 'small muted' }, '(apagado = forma libre; al aceptar se ajusta para que llene toda su zona)')),
-      h('p', { class: 'hint' }, 'Tirá de las esquinas o de los bordes para agrandar, achicar o estirar. Arrastrá dentro del recuadro para moverlo, o dibujá uno nuevo sobre la imagen.')),
+      h('p', { class: 'hint' }, opts.hint || 'Tirá de las esquinas o de los bordes para agrandar, achicar o estirar. Arrastrá dentro del recuadro para moverlo, o dibujá uno nuevo sobre la imagen.')),
       onClose: () => { if (!finished) reject(new Error('cancelado')); },
       actions: [{ label: 'Cancelar' }, optional ? { label: 'Omitir (centrar)', onClick: () => { finished = true; resolve(null); } } : null,
-        { label: 'Usar este recuadro', primary: true, onClick: () => { finished = true; const q = cover(R); resolve({ x: +q.x.toFixed(4), y: +q.y.toFixed(4), w: +q.w.toFixed(4), h: +q.h.toFixed(4) }); } }].filter(Boolean) });
+        { label: opts.okLabel || 'Usar este recuadro', primary: true, onClick: () => { finished = true; const q = cover(R); resolve({ x: +q.x.toFixed(4), y: +q.y.toFixed(4), w: +q.w.toFixed(4), h: +q.h.toFixed(4), t: +v.currentTime.toFixed(3) }); } }].filter(Boolean) });
   });
 }
 

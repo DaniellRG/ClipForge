@@ -17,7 +17,7 @@ import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
 import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
 export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['stickers', 'Stickers', 'image'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
@@ -448,6 +448,7 @@ async function pAI() {
     tool('voiceover', 'mic', 'Voz en off', 'Grabá o generá una voz en off', () => openVoiceOver()),
     tool('styles', 'type', 'Mi estilo', 'Tus estilos de subtítulos guardados', openStyles),
     tool('reframe-follow', 'user', 'Seguir al que habla', 'Reencuadre: la cámara virtual sigue a quien habla', () => reframe('follow'), 'clip', 'Reencuadre: seguir a quien habla'),
+    tool('reframe-subject', 'cursor', 'Seguir a un sujeto', 'Reencuadre: marcá a una persona o personaje y la cámara lo sigue, aunque cambie la escena', () => followSubject(), 'clip', 'Reencuadre: seguir a un sujeto'),
     tool('reframe-person', 'fit', 'Persona fija', 'Reencuadre: encuadra a una persona fija', () => reframe('person'), 'clip', 'Reencuadre: persona fija'),
     tool('titles', 'sparkle', 'Ideas de título', 'Títulos que enganchan para el clip seleccionado', () => { const c = selClip(); if (!c || c.type !== 'video') return toast('Seleccioná un clip de video.'); openHooks(c, t => addText({ ...byId('impacto').style, content: t }, .25, Math.min(4, c.dur))); }, 'clip'))));
   load(false).catch(e => toast(e.message, 'err'));

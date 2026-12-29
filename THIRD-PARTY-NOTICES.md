@@ -12,6 +12,8 @@ Full license texts are in each project's repository and inside the installed `_i
 | Waitress | Zope Public License 2.1 |
 | NumPy | BSD-3-Clause (plus 0BSD, MIT, Zlib, CC0 for bundled parts) |
 | OpenCV (opencv-python-headless) | Apache-2.0 (its wheel also carries LGPL-2.1 FFmpeg-based video I/O libraries from OpenCV) |
+| YuNet face detector model (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo, Shiqi Yu) | MIT |
+| VitTrack tracker model (`object_tracking_vittrack_2023sep.onnx`, OpenCV Zoo) | Apache-2.0 |
 | faster-whisper | MIT |
 | CTranslate2 | MIT |
 | ONNX Runtime | MIT |

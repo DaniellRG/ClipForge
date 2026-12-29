@@ -258,6 +258,29 @@ export async function reframe(mode = 'follow', clip) {
   change(() => { current.keys = r.keys; current.fit = 'fill'; current.crop = null; });
   toast(`Reencuadre listo (${r.persons} persona${r.persons > 1 ? 's' : ''}).`, 'ok');
 }
+// ---------- IA: seguir a un sujeto marcado ----------
+export async function followSubject(clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  const asset = assetById(clip.asset);
+  if (!asset) return toast('No encuentro el video de este clip.', 'err');
+  const start = clip.in, end = clip.in + srcSpan(clip);
+  const now = clamp(clip.in + (S.t - clip.start) * (clip.speed || 1), start, end);
+  let pick;
+  try {
+    pick = await cropDialog(asset, now, null, 'Marcá a quién seguir', false, false, {
+      min: +start.toFixed(1), max: +end.toFixed(1), free: true, okLabel: 'Seguir a este sujeto',
+      hint: 'Dibujá un recuadro sobre la persona o el personaje que la cámara tiene que seguir. Si no se ve bien, mové la barra hasta un momento donde se vea.' });
+  } catch (e) { return; }
+  let r;
+  try { r = await runJob('Siguiendo al sujeto…', `/api/assets/${clip.asset}/track`, { start, end, t: clamp(pick.t, start, end), box: [pick.x, pick.y, pick.w, pick.h] }); } catch (e) { return; }
+  const current = clipById(clip.id);
+  if (!current) return toast('El clip ya no está en la línea de tiempo.', 'err');
+  change(() => { current.keys = r.keys; current.fit = 'fill'; current.crop = null; });
+  const cuts = r.cuts ? ` · ${r.cuts} cambio${r.cuts > 1 ? 's' : ''} de escena` : '';
+  toast(r.found_pct >= 60 ? `Listo: la cámara sigue al sujeto (visible el ${r.found_pct}% del clip${cuts}).`
+    : `Lo seguí donde se ve (${r.found_pct}% del clip${cuts}); en el resto la cámara va hacia donde hay movimiento.`, r.found_pct >= 60 ? 'ok' : undefined);
+}
 export function clearReframe(clip) { change(() => { clip.keys = null; }); }
 
 // ---------- escenas ----------

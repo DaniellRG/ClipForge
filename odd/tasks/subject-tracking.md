@@ -12,9 +12,10 @@ Branch: feat/subject-tracking · Delivery: ask-on-risk · Runners: `pytest` (bac
 ## Tasks
 - [x] T1 — S1, S2: `tracking.py` (sequential sampling, forward/backward tracking, cut detection, re-acquisition, motion fallback, camera keys with jumps) + endpoint `POST /api/assets/<id>/track` + tests on synthetic videos. Route: inline. Evidence: 10 tests in test_tracking.py; 60 s 1080p tracked in 7.5 s.
 - [x] T2 — S3: YuNet in `faces.analyze` with Haar fallback; cut-aware `keyframes`. Route: inline. Evidence: 4 new tests in test_faces_speed.py (YuNet on colour frames, Haar fallback, real model loads, cut jump).
-- [ ] T3 — S4: dialog + action + inspector/IA buttons + e2e step; THIRD-PARTY-NOTICES for the two models. Route: inline.
+- [x] T3 — S4: dialog + action + inspector/IA buttons + e2e step; THIRD-PARTY-NOTICES for the two models. Route: inline. Evidence: e2e 160/160 (new steps: keys in one undo step, undo clears); screenshot check of the dialog and the 9:16 result.
 
 ## Log
 - L1 (2026-12-28, user, verbatim): "una pregunta el porgrama no tiene una herramientas que sirva para poder enfocar los personajes que la camara lo siga al personaje como a un juego, o el youtuber o al personaje de juego, o a varias personas no se, si en el video es un video que cambia mucho de ecesas caras algulos diferentes, pueda simpre manter enfocado a lo que se esta viendo?"
 - L2 — Answer: existing "Reencuadre IA" only finds frontal faces (Haar) and ignores cuts. Proposed: mark-once subject tracking, re-acquire at cuts with motion fallback, YuNet faces, smooth camera. User: "si dale, armalo".
 - L3 — Evidence: OpenCV 4.14 in the venv has TrackerVit, TrackerNano, TrackerMIL and FaceDetectorYN (no CSRT/KCF: contrib only). Models downloaded from opencv_zoo: face_detection_yunet_2023mar.onnx (232,589 B, MIT), object_tracking_vittrack_2023sep.onnx (714,726 B, Apache-2.0); both load and VitTrack followed a synthetic box (score 0.51).
+- L4 — Verified: pytest 1124 passed (mutex test deselected: the installed app holds it), node 376, e2e 160/160. Benchmark: 60 s 1080p followed in 7.5 s.

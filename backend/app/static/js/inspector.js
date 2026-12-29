@@ -4,7 +4,7 @@ import { FILTERS, VFX, vfxSpec, groupByCategory } from './effects.js';
 import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
 import { SHAPE_KINDS, kindOf, hasStroke, DEFAULT_STROKE } from './shapes.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
+import { reframe, followSubject, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
 import { PRESET_IDS, PRESET_LABELS, makeRamp, rampOf, timelineDuration, curvePath, speedToY, yToSpeed, addPoint, movePoint, removePoint } from './speedramp.js';
 import { derivedKind } from './clipops.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
@@ -295,9 +295,10 @@ function tabVideo(c) {
     h('button', { class: 'btn sm', onClick: async () => { try { const r = await cropDialog(a, c.in + (Math.max(0, S.t - c.start)) * (c.speed || 1), (W * (fr.w ?? 1)) / (H * (fr.h ?? 1)), 'Elegí la zona que se verá'); change(() => { c.crop = r; c.keys = null; }); } catch (e) { /* cancelado */ } } }, icon('crop'), 'Recortar…'),
     c.crop ? h('button', { class: 'btn sm', onClick: () => change(() => { c.crop = null; }) }, 'Quitar recorte') : null,
     c.type === 'video' ? h('button', { class: 'btn sm', onClick: () => reframe('follow', c) }, icon('sparkle'), c.keys ? 'Repetir reencuadre IA' : 'Reencuadre IA') : null,
+    c.type === 'video' ? h('button', { class: 'btn sm', title: 'Marcá a una persona o personaje y la cámara lo sigue, aunque cambie la escena', onClick: () => followSubject(c) }, icon('cursor'), 'Seguir a un sujeto…') : null,
     c.keys ? h('button', { class: 'btn sm', onClick: () => clearReframe(c) }, 'Quitar reencuadre') : null,
     h('button', { class: 'btn sm', onClick: () => autoPace(c) }, icon('sparkle'), 'Auto-ritmo…')));
-  if (c.keys) box.append(h('p', { class: 'hint mt' }, '✓ Reencuadre automático activo: la cámara virtual sigue a la persona.'));
+  if (c.keys) box.append(h('p', { class: 'hint mt' }, '✓ Reencuadre automático activo: la cámara virtual sigue a la persona o al sujeto marcado.'));
   if (c.type === 'video') {
     const chromaSet = (key, value) => apply(x => {
       x.chroma = { enabled: false, color: '#00ff00', similarity: .12, blend: .08, ...(x.chroma || {}), [key]: value };

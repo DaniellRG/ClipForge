@@ -1654,19 +1654,33 @@ def main():
             page.locator("#library [data-ai-sec=batch]").scroll_into_view_if_needed()
             shot(page, "ai-panel")
             tools_off = page.evaluate(TOOLS_JS)
-            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-person", "titles"}
+            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "reframe-person", "titles"}
             off_ok = all(t["disabled"] and "Seleccioná un clip" in t["title"] for t in tools_off if t["tool"] in need)
             step("with no clip selected the clip tools are disabled with an explanatory title",
-                 len(tools_off) == 9 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
+                 len(tools_off) == 10 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
             page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
             page.wait_for_timeout(500)
             tools_on = page.evaluate(TOOLS_JS)
-            step("with a clip selected the clip tools are enabled", len(tools_on) == 9 and not any(t["disabled"] for t in tools_on),
+            step("with a clip selected the clip tools are enabled", len(tools_on) == 10 and not any(t["disabled"] for t in tools_on),
                  f"{[t['tool'] for t in tools_on if t['disabled']]}")
             tall = [(t["tool"], t["h"]) for t in tools_on if t["h"] > 40]
             step("AI tool buttons do not wrap (each is at most 40px tall)", not tall and all(t["h"] > 0 for t in tools_on), f"{tall}")
             page.locator("#library [data-ai-sec=tools]").scroll_into_view_if_needed()
             shot(page, "ai-panel-clip")
+            # --- follow a marked subject: draw a box, the camera keys come back in one undo step ---
+            undo0 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            page.locator("#library [data-tool=reframe-subject]").click()
+            pick = page.locator(".modal", has_text="Marcá a quién seguir")
+            pick.wait_for(timeout=5000)
+            shot(page, "follow-subject-pick")
+            pick.get_by_role("button", name="Seguir a este sujeto").click()
+            followed = wait_for(lambda: page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return c && c.keys && c.keys.length ? {n: c.keys.length, fit: c.fit} : null; })"), 60)
+            undo1 = page.evaluate("import('/js/store.js').then(m => m.S.undo.length)")
+            step("Seguir a un sujeto applies the camera keys in one undo step", bool(followed) and followed["fit"] == "fill" and undo1 == undo0 + 1, f"{followed} undo {undo0}->{undo1}")
+            page.keyboard.press("Control+Z")
+            page.wait_for_timeout(300)
+            cleared = page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !c.keys; })")
+            step("undo removes the subject-follow camera", cleared)
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- export, then cancel a second export ---
