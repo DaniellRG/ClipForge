@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, beats, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, titles, tts
+from . import ai, beats, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, thumbnail, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -1087,6 +1087,71 @@ def find_facecam(aid):
     if start < 0 or end <= start:
         raise InvalidRequest("El tramo para buscar la cámara no es válido.")
     return jsonify({"box": facecam.find(a["path"], start, end, a["width"] or 16, a["height"] or 9)})
+
+
+THUMB_OUT = TEMP / "thumbnails"
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+@app.post("/api/assets/<int:aid>/thumb-candidates")
+def thumb_candidates(aid):
+    """The best frames of a clip range for a thumbnail: sharp, with a big face, colourful and with action."""
+    a = need_asset(aid)
+    if a["kind"] != "video":
+        raise InvalidRequest("Las miniaturas se arman desde un clip de video.")
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para buscar cuadros no es válido.")
+    return jsonify({"frames": thumbnail.candidates(a["path"], start, end, a["width"] or 16, a["height"] or 9)})
+
+
+@app.post("/api/assets/<int:aid>/thumbnail")
+def make_thumbnail(aid):
+    """Render the thumbnail PNG; the reply is a token for GET /api/thumbnails/<token>/download."""
+    a = need_asset(aid)
+    if a["kind"] != "video":
+        raise InvalidRequest("Las miniaturas se arman desde un clip de video.")
+    b = json_object()
+    t = request_number(b.get("t"), "El instante")
+    if t < 0 or t > _source_seconds(a) + .05:
+        raise InvalidRequest("El instante está fuera del video.")
+    size = b.get("size")
+    if size not in thumbnail.SIZES:
+        raise InvalidRequest("El tamaño de la miniatura no es válido.")
+    style = b.get("style") or "impacto"
+    if style not in thumbnail.STYLES:
+        raise InvalidRequest("El estilo de la miniatura no es válido.")
+    color = b.get("color") or "#FFFFFF"
+    if not isinstance(color, str) or not HEX_COLOR.fullmatch(color):
+        raise InvalidRequest("El color del título no es válido.")
+    title = b.get("title") or ""
+    if not isinstance(title, str) or len(title) > thumbnail.MAX_TITLE:
+        raise InvalidRequest(f"El título puede tener hasta {thumbnail.MAX_TITLE} caracteres.")
+    face = b.get("face_box")
+    if not (isinstance(face, list) and len(face) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in face)):
+        face = None
+    THUMB_OUT.mkdir(parents=True, exist_ok=True)
+    for f in THUMB_OUT.glob("*.png"):   # throwaway downloads: keep the folder small
+        try:
+            if time.time() - f.stat().st_mtime > 3600:
+                f.unlink()
+        except OSError:
+            pass
+    token = uuid.uuid4().hex
+    t = min(t, max(0.0, _source_seconds(a) - .1))
+    thumbnail.render(a["path"], a["width"] or 1920, a["height"] or 1080, t, title, {"color": color, "style": style}, size, face, THUMB_OUT / f"{token}.png")
+    name = f"{safe(Path(a['name']).stem)}_miniatura.png"
+    return jsonify({"token": token, "name": name})
+
+
+@app.get("/api/thumbnails/<token>/download")
+def thumbnail_download(token):
+    path = THUMB_OUT / f"{token}.png" if AUDIO_RANGE_ID.fullmatch(token) else None
+    if not path or not path.is_file():
+        return err("Esa miniatura ya no existe.", 404)
+    return send_file(path, mimetype="image/png", as_attachment=True, download_name=request.args.get("name") or "miniatura.png", max_age=0)
 
 
 # What a clip range said, heard for title ideas only (not stored as the asset's transcript).

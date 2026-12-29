@@ -976,7 +976,7 @@ export function askAbout() {
   });
 }
 
-export async function openHooks(clip, addText) {
+export async function openHooks(clip, addText, useLabel = 'Agregar como texto') {
   let about = '';
   const url = page => `/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}&seed=${page}`
     + (about ? `&about=${encodeURIComponent(about)}` : '');
@@ -1007,7 +1007,7 @@ export async function openHooks(clip, addText) {
     list.replaceChildren(...r.ideas.filter(i => filter === 'Todas' || i.type === filter).map(i => h('div', { class: 'it' },
       h('div', { class: 't' }, h('b', { style: { whiteSpace: 'normal' } }, i.text), h('span', { class: 'small muted' }, i.type)),
       h('button', { class: 'btn sm', onClick: async () => toast(await copyText(i.text) ? 'Copiado.' : 'No pude copiar: seleccioná el texto a mano.') }, 'Copiar'),
-      h('button', { class: 'btn sm', onClick: () => { addText(i.text); m.close(); } }, 'Agregar como texto'))));
+      h('button', { class: 'btn sm', onClick: () => { addText(i.text); m.close(); } }, useLabel))));
   };
   draw();
   m = modal({ title: 'Ideas de título', wide: true,

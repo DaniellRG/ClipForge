@@ -1694,14 +1694,14 @@ def main():
             page.locator("#library [data-ai-sec=batch]").scroll_into_view_if_needed()
             shot(page, "ai-panel")
             tools_off = page.evaluate(TOOLS_JS)
-            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "auto-zoom", "reframe-person", "titles"}
+            need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "auto-zoom", "thumbnail", "reframe-person", "titles"}
             off_ok = all(t["disabled"] and "Seleccioná un clip" in t["title"] for t in tools_off if t["tool"] in need)
             step("with no clip selected the clip tools are disabled with an explanatory title",
-                 len(tools_off) == 12 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
+                 len(tools_off) == 13 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
             page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
             page.wait_for_timeout(500)
             tools_on = page.evaluate(TOOLS_JS)
-            step("with a clip selected the clip tools are enabled", len(tools_on) == 12 and not any(t["disabled"] for t in tools_on),
+            step("with a clip selected the clip tools are enabled", len(tools_on) == 13 and not any(t["disabled"] for t in tools_on),
                  f"{[t['tool'] for t in tools_on if t['disabled']]}")
             tall = [(t["tool"], t["h"]) for t in tools_on if t["h"] > 40]
             step("AI tool buttons do not wrap (each is at most 40px tall)", not tall and all(t["h"] > 0 for t in tools_on), f"{tall}")
@@ -1745,6 +1745,24 @@ def main():
             page.wait_for_timeout(300)
             step("undo removes the auto zoom", page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !(c.kf && c.kf.scale && c.kf.scale.length); })"))
             page.unroute("**/strong-moments")
+            # --- Miniatura: three good frames, a title, a vertical PNG download ---
+            page.locator("#library [data-tool=thumbnail]").click()
+            tdlg = page.locator(".modal", has_text="Elegí uno de los mejores cuadros")
+            tdlg.wait_for(timeout=5000)
+            tdlg.locator(".thumb-pick img").nth(2).wait_for(timeout=30000)
+            n_pics = tdlg.locator(".thumb-pick").count()
+            tdlg.locator(".thumb-pick").nth(1).click()
+            tdlg.get_by_label("Título de la miniatura").fill("No vas a creer esto")
+            tdlg.get_by_role("button", name="Vertical 1080×1920").click()
+            shot(page, "thumbnail-maker")
+            with page.expect_download(timeout=30000) as dl_info:
+                tdlg.get_by_role("button", name="Descargar miniatura").click()
+            png = Path(dl_info.value.path()).read_bytes()
+            dims = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) if png[:8] == b"\x89PNG\r\n\x1a\n" else None
+            step("Miniatura shows three frames and downloads a vertical 1080×1920 PNG with the title",
+                 n_pics == 3 and dims == (1080, 1920) and dl_info.value.suggested_filename.endswith("_miniatura.png"),
+                 f"pics={n_pics} dims={dims} name={dl_info.value.suggested_filename}")
+            tdlg.get_by_role("button", name="Cerrar", exact=True).last.click()
             # --- Cámara + juego finds the webcam box and only asks to confirm it; without one it is marked by hand ---
             CAM_BOX = {"x": .7, "y": .04, "w": .27, "h": .36}
             page.route("**/facecam", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"box": CAM_BOX})))

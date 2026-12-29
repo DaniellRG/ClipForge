@@ -1,13 +1,13 @@
 import { S, emit, change, saveSettings, placeAssetClip, duration, clipById, assetById, loadAssets, addAssetClip, addClip, newClip, ensureTrack, addTrack, trackById, cutRange, srcSpan, canvasDims, selClip, endOf, isVertical, snapshot, splitClip, select, freeStart, kindOf, fps, removeSelection, duplicateClip } from './store.js';
 import { insideClip, sourceTimeAt, trimLeft, trimRight, joinBlocker, join, pasteClip, freezePlan, detachAudioClip, derivePatch, restorePatch, derivedKind } from './clipops.js';
 import { api, runJob } from './api.js';
-import { toast, uid, clone, h, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
+import { toast, uid, clone, h, icon, modal, hydrate, labelFor, fmtDur, clamp, confirmBox } from './util.js';
 import { findRetakes, takeCuts } from './retakes.js';
 import { silenceCuts, totalCut } from './silence.js';
 import { toCSV, toEDL, parseCutList, matchAssets, MAX_BYTES } from './cutlist.js';
 import { SFX_LABELS } from './sfx.js';
 import { pacingPlan, PACING_DEFAULTS } from './pacing.js';
-import { cropDialog } from './dialogs.js';
+import { cropDialog, openHooks } from './dialogs.js';
 import { zoomKeys, ZOOM_LEVELS, ZOOM_LABELS } from './autozoom.js';
 import { voiceTargets, cleanVoicePatch, isVoiceClean } from './audiofx.js';
 import { splitPhrases, maxChars, layoutPhrases, overlapsAny, evenWords, parseCues, posY } from './subtitles.js';
@@ -299,6 +299,47 @@ export async function followSubject(clip) {
 }
 // ---------- IA: zoom en los momentos fuertes ----------
 // Asks the intensity, finds the loud moments of the clip's range and writes them as scale keyframes, in one undo step.
+// ---------- thumbnail maker: the best frames of the clip, a title over one, a PNG to download ----------
+const THUMB_STYLES = [['impacto', 'Impacto'], ['caja', 'Caja'], ['brillo', 'Brillo']];
+const THUMB_SIZES = [['h', 'Horizontal 1280×720'], ['v', 'Vertical 1080×1920']];
+export async function thumbnailMaker(clip) {
+  clip = clip || selClip();
+  if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
+  if (!assetById(clip.asset)) return toast('No encuentro el video de este clip.', 'err');
+  const st = { pick: 0, style: 'impacto', color: '#FFD400', size: isVertical(S.p.aspect) ? 'v' : 'h', frames: [] };
+  const pics = h('div', { class: 'thumb-picks', role: 'listbox', 'aria-label': 'Cuadros elegidos' }, h('p', { class: 'hint' }, 'Buscando los mejores cuadros del clip…'));
+  const title = h('input', { type: 'text', maxlength: 120, placeholder: 'Título de la miniatura (opcional)', 'aria-label': 'Título de la miniatura' });
+  const chips = (list, key) => { const seg = h('div', { class: 'seg' }); const draw = () => seg.replaceChildren(...list.map(([k, l]) =>
+    h('button', { class: 'chip' + (st[key] === k ? ' on' : ''), type: 'button', 'aria-pressed': String(st[key] === k), onClick: () => { st[key] = k; draw(); } }, l))); draw(); return seg; };
+  const color = h('input', { type: 'color', class: 'thumb-color', value: st.color, 'aria-label': 'Color del título', onInput: e => { st.color = e.target.value; } });
+  const drawPics = () => pics.replaceChildren(...st.frames.map((f, i) => h('button', { class: 'thumb-pick' + (i === st.pick ? ' on' : ''), type: 'button', role: 'option',
+    'aria-selected': String(i === st.pick), title: `Cuadro en ${f.t.toFixed(1)} s`, onClick: () => { st.pick = i; drawPics(); } }, h('img', { src: f.img, alt: `Cuadro ${i + 1}` }))));
+  let busy = false;
+  const make = async () => {
+    const f = st.frames[st.pick];
+    if (!f || busy) return false;
+    busy = true;
+    try {
+      const r = await api(`/api/assets/${clip.asset}/thumbnail`, { method: 'POST',
+        body: { t: f.t, title: title.value.trim(), style: st.style, color: st.color, size: st.size, face_box: f.face_box } });
+      const link = h('a', { href: `/api/thumbnails/${r.token}/download?name=${encodeURIComponent(r.name)}`, download: r.name });
+      document.body.append(link); link.click(); link.remove();
+      toast('Descargando la miniatura…', 'ok');
+    } catch (e) { toast(e.message, 'err'); return false; } finally { busy = false; }
+  };
+  modal({ title: 'Miniatura', wide: true,
+    body: h('div', { class: 'col thumb-maker' }, h('p', { class: 'hint' }, 'Elegí uno de los mejores cuadros del clip (nítidos, con cara y con acción) y ponele un título.'), pics,
+      h('div', { class: 'row' }, title, h('button', { class: 'btn sm nowrap', type: 'button', onClick: () => openHooks(clip, t => { title.value = t; }, 'Usar en la miniatura') }, icon('sparkle'), 'Ideas de título')),
+      h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Estilo'), chips(THUMB_STYLES, 'style'), h('span', { class: 'small muted' }, 'Color'), color),
+      h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Tamaño'), chips(THUMB_SIZES, 'size'))),
+    actions: [{ label: 'Cerrar' }, { label: 'Descargar miniatura', primary: true, onClick: () => { make(); return false; } }] });
+  try {
+    const r = await api(`/api/assets/${clip.asset}/thumb-candidates`, { method: 'POST', body: { start: clip.in, end: clip.in + srcSpan(clip) } });
+    st.frames = r.frames || [];
+    if (st.frames.length) drawPics(); else pics.replaceChildren(h('p', { class: 'hint' }, 'No encontré cuadros útiles en este clip.'));
+  } catch (e) { pics.replaceChildren(h('p', { class: 'hint' }, e.message)); }
+}
+
 export async function autoZoom(clip) {
   clip = clip || selClip();
   if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
