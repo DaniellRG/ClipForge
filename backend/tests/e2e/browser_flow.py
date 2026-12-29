@@ -1456,6 +1456,28 @@ def main():
             emo_gone = wait_for(lambda: page.evaluate("!document.querySelector('#preview img.cap-emoji')") or None, 5)
             step("switching Emojis off removes the emoji from the preview", bool(emo_gone))
             page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; })""" % emo_before["undo"])
+            # Preview caption size matches libass: its \\fs is the line height (ascent + descent), not the CSS em.
+            # Measured on a real export: Arial Black capitals average 0.46 fs per character on one 1.0 fs line.
+            page.evaluate("""import('/js/preview.js').then(pv => import('/js/store.js').then(m => {
+                const tr = m.S.p.clips.find(c => c.type === 'caption').track;
+                const end = Math.max(...m.S.p.clips.filter(c => c.track === tr).map(c => c.start + c.dur));
+                m.change(p => p.clips.push(m.newClip('caption', { id: 'e2e-size', track: tr, start: end + 1, dur: 2, y: .7,
+                  style: { font: 'Arial Black', upper: true, size: .04, box: false, anim: false },
+                  caption: { words: [['Esto', 0, .3], ['es', .3, .5], ['increible', .5, 1.2]] } })));
+                pv.seek(end + 1.8); }))""")
+            fit = wait_for(lambda: page.evaluate("""document.fonts.ready.then(() => { const el = [...document.querySelectorAll('#stage .txt')].find(e => e.textContent === 'Esto es increible' && e.style.display !== 'none');
+                if (!el || !el.offsetWidth) return null; const sh = document.querySelector('#stage').offsetHeight, fs = sh * .04;
+                const cs = getComputedStyle(el); return { perChar: el.offsetWidth / 17 / fs, lineH: el.offsetHeight / fs, font: cs.fontFamily, size: cs.fontSize, tt: cs.textTransform, fs, w: el.offsetWidth }; })"""), 5)
+            step("a caption in the preview has the export's size: one 1.0 fs line, Arial Black capitals ~0.46 fs wide",
+                 bool(fit) and 0.40 <= fit["perChar"] <= 0.52 and 0.9 <= fit["lineH"] <= 1.15, f"{fit}")
+            # Arial bold, not Arial Black: Windows draws "Arial" at weight 800 with Arial Black, libass uses Arial Bold (0.52 fs per capital)
+            page.evaluate("""import('/js/store.js').then(m => m.change(p => { p.clips.find(c => c.id === 'e2e-size').style.font = 'Arial'; }))""")
+            fit_a = wait_for(lambda: page.evaluate("""document.fonts.ready.then(() => { const el = [...document.querySelectorAll('#stage .txt')].find(e => e.textContent === 'Esto es increible' && e.style.display !== 'none');
+                if (!el || !el.offsetWidth || getComputedStyle(el).fontFamily.includes('Black')) return null; const fs = document.querySelector('#stage').offsetHeight * .04;
+                return { perChar: el.offsetWidth / 17 / fs, lineH: el.offsetHeight / fs, size: getComputedStyle(el).fontSize }; })"""), 5)
+            step("an Arial caption in the preview is Arial Bold at the export's size (~0.52 fs per capital), not Arial Black",
+                 bool(fit_a) and 0.47 <= fit_a["perChar"] <= 0.57 and 0.9 <= fit_a["lineH"] <= 1.15, f"{fit_a}")
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; })""" % emo_before["undo"])
             # Importar .SRT: cues at their own times, one undo step
             srt_file = scratch / "e2e-subs.srt"
             srt_file.write_bytes("\ufeff1\r\n00:00:50,000 --> 00:00:52,000\r\nPrimera línea\r\ncon salto\r\n\r\n2\r\n00:00:52,500 --> 00:00:54,000\r\n<i>Segunda</i> línea\r\n".encode("utf-8"))

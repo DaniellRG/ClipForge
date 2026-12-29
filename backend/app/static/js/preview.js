@@ -9,6 +9,7 @@ import { vfxSpec, vfxState } from './effects.js';
 import { cssBlend } from './blendmodes.js';
 import { visualState, baseValue, setMotionProp, hasMotion } from './clipanim.js';
 import { planEmojis, emojiMap, SIZE_EM, GAP_EM } from './emojis.js';
+import { lineRatio, cssFontSize } from './fontmetrics.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -273,15 +274,15 @@ function updateShape(n, c, tr, t, active, z) {
 function updateText(n, c, tr, t, active, z) {
   const el = n.el, tx = c.text || {};
   const mv = visualState(c, t - c.start), moving = hasMotion(c) && c.type === 'text';
-  const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (mv.x * SW) + 'px', top: (mv.y * SH) + 'px', maxWidth: (SW * .88) + 'px' };
+  const base = { display: active && !tr.hidden ? 'block' : 'none', zIndex: z + 1000, left: (mv.x * SW) + 'px', top: (mv.y * SH) + 'px', maxWidth: (SW * .88) + 'px', width: 'max-content' };   // wrap at 88% of the frame like libass, not at the space left of the anchor
   let scale = 1, op = mv.opacity, dyPx = 0, blurPx = 0;
   if (c.type === 'text') {
     const fs = SH * (tx.size ?? .05) * (c.scale || 1);
     Object.assign(el.style, base, {
-      fontSize: fs + 'px', fontFamily: `"${tx.font || 'Arial'}", Arial, sans-serif`, color: tx.color || '#fff', fontWeight: tx.bold === false ? 400 : 800,
+      fontSize: cssFontSize(fs, lineRatio(tx.font || 'Arial', tx.bold === false ? 400 : 700)) + 'px', lineHeight: fs + 'px', fontFamily: `"${tx.font || 'Arial'}", Arial, sans-serif`, color: tx.color || '#fff', fontWeight: tx.bold === false ? 400 : 700,   // libass \b1; at 800 Windows swaps Arial for Arial Black
       fontStyle: tx.italic ? 'italic' : 'normal', textTransform: tx.upper ? 'uppercase' : 'none',
       webkitTextStroke: tx.strokeW ? `${(2 * tx.strokeW * fs).toFixed(1)}px ${tx.stroke || '#000'}` : '0', paintOrder: 'stroke fill',
-      background: tx.bgOpacity > .01 ? rgba(tx.bg, tx.bgOpacity) : 'transparent', padding: tx.bgOpacity > .01 ? '.1em .28em' : '0', borderRadius: tx.bgOpacity > .01 ? '.12em' : '0',
+      background: tx.bgOpacity > .01 ? rgba(tx.bg, tx.bgOpacity) : 'transparent', padding: tx.bgOpacity > .01 ? `${.1 * fs}px ${.28 * fs}px` : '0', borderRadius: tx.bgOpacity > .01 ? .12 * fs + 'px' : '0',
       textShadow: tx.shadow ? `0 ${(fs * tx.shadow).toFixed(1)}px ${(fs * tx.shadow * 1.6).toFixed(1)}px rgba(0,0,0,.7)` : 'none',
     });
     // Keyframes / clip animations replace the text's own entrance preset, as the export does.
@@ -296,12 +297,12 @@ function updateText(n, c, tr, t, active, z) {
     scale = st.scale * (mv.scale / (c.scale || 1)); op *= st.opacity; dyPx = st.dy * fs; blurPx = st.blur * fs;   // the font size already holds the static scale
   } else {
     const cs = { ...(S.p.captionStyle || {}), ...(c.style || {}) };
-    const fs = SH * (cs.size ?? .045) * (c.scale || 1);
+    const fs = SH * (cs.size ?? .045) * (c.scale || 1);   // libass \fs: line height, so the CSS size divides by the font's lineRatio
     const words = (c.caption && c.caption.words) || [];
     Object.assign(el.style, base, {
-      fontSize: fs + 'px', fontFamily: `"${cs.font || 'Arial'}", Arial, sans-serif`, fontWeight: 800, textTransform: cs.upper ? 'uppercase' : 'none',
+      fontSize: cssFontSize(fs, lineRatio(cs.font || 'Arial', 700)) + 'px', lineHeight: fs + 'px', fontFamily: `"${cs.font || 'Arial'}", Arial, sans-serif`, fontWeight: 700, textTransform: cs.upper ? 'uppercase' : 'none',
       webkitTextStroke: cs.box ? '0' : `${(2 * (cs.ow ?? .08) * fs).toFixed(1)}px ${cs.out || '#000'}`, paintOrder: 'stroke fill', color: cs.base || '#fff',
-      background: cs.box ? rgba(cs.out, .75) : 'transparent', padding: cs.box ? '.1em .3em' : '0', borderRadius: cs.box ? '.15em' : '0',
+      background: cs.box ? rgba(cs.out, .75) : 'transparent', padding: cs.box ? `${.1 * fs}px ${.3 * fs}px` : '0', borderRadius: cs.box ? .15 * fs + 'px' : '0',
       textShadow: cs.glow ? `0 0 ${fs * .25}px ${cs.hl || cs.base}` : (cs.shadow ? `0 ${fs * cs.shadow}px ${fs * cs.shadow * 1.5}px rgba(0,0,0,.6)` : 'none'),
     });
     if (n.wordsRef !== words || n.keyVer !== projectVersion()) {   // the words only change with a project change: not worth stringifying every frame
