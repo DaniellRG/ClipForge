@@ -278,3 +278,14 @@ STREAM = ("Hola gente, bienvenidos al stream. Hoy jugamos Minecraft hardcore. En
 @pytest.mark.parametrize("name", ["stream.mp4", "Gameplay 3.mp4", "directo", "Clip 2", "Grabación de pantalla 2025-12-28"])
 def test_a_generic_name_gives_way_to_what_is_said_keeping_its_capitals(name):
     assert titles.analyze(name, STREAM)["topic"] == "Minecraft hardcore"
+
+
+@pytest.mark.parametrize("asked, used", [("medium", "base"), ("small", "base"), ("tiny", "tiny"), (None, "base")])
+def test_listen_uses_a_light_whisper_model_so_it_stays_fast(client, monkeypatch, asked, used):
+    from app import ai
+    from conftest import wait_job
+    seen = []
+    monkeypatch.setattr(ai, "transcribe_range", lambda p, s, n, u, lang=None, model=None: seen.append(model) or "")
+    aid = _asset()
+    job = client.post(f"/api/assets/{aid}/listen", json={"start": 0, "end": 30, "model": asked}).get_json()
+    assert wait_job(job["job_id"], 30)["status"] == "done" and seen == [used]

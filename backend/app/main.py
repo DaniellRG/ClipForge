@@ -1075,6 +1075,7 @@ def listen(aid):
     if start < 0 or end <= start:
         raise InvalidRequest("El tramo para escuchar no es válido.")
     language, model = _whisper_language(b.get("language")), _whisper_model(b.get("model"))
+    model = "tiny" if model == "tiny" else "base"      # the gist is enough here: heavier models only add waiting
     key = (aid, int(start * 1000), int(end * 1000))
 
     def run(upd):
