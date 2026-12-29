@@ -1,0 +1,201 @@
+// AI assistant chat panel: talks to the provider chosen in its settings and knows the clips.
+// Keys are sent once to the backend (system secure store) and never read back.
+import { S } from './store.js';
+import { api } from './api.js';
+import { h, icon, hydrate, toast, confirmBox, labelFor } from './util.js';
+import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory } from './assistant_logic.js';
+
+let ui = null;
+let cfg = null;
+const history = [];   // {role, content}; only replies that arrived are kept
+let busy = false;
+
+const providerOf = id => (cfg && cfg.providers.find(p => p.id === id)) || null;
+const current = () => providerOf(cfg && cfg.provider);
+
+async function loadConfig() {
+  cfg = await api('/api/assistant/config');
+  return cfg;
+}
+
+function setPrivacy() {
+  const p = current();
+  if (!p) return;
+  ui.who.textContent = p.label + (cfg.model ? ` · ${cfg.model}` : '');
+  ui.privacy.textContent = privacyLine({ private: p.private, label: p.label });
+  ui.privacy.classList.toggle('cloud', !p.private);
+}
+
+function bubble(role, text, meta) {
+  const b = h('div', { class: 'ai-msg ' + role },
+    h('div', { class: 'ai-text' }, text),
+    meta ? h('div', { class: 'ai-meta' }, h('span', { class: 'ai-cost' }, meta),
+      role === 'assistant' ? h('button', { class: 'btn sm', type: 'button', title: 'Copiar respuesta',
+        onClick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Respuesta copiada.')) }, icon('copy')) : null) : null);
+  ui.log.append(b);
+  ui.empty.hidden = true;
+  ui.log.scrollTop = ui.log.scrollHeight;
+  return b;
+}
+
+async function askConsent(label) {
+  return confirmBox(`¿Mandar datos a ${label}?`,
+    `Para responder, ${label} necesita tu pedido, la transcripción de los clips y, si lo marcás, hasta 3 cuadros. `
+    + 'Eso sale de tu PC hacia sus servidores y puede tener costo en tu cuenta. Te lo pregunto una sola vez; '
+    + 'el aviso queda siempre arriba del chat. Con Ollama o LM Studio en tu PC no sale nada.', 'Sí, enviar');
+}
+
+async function send(text) {
+  text = (text || '').trim();
+  if (!text || busy) return;
+  const p = current();
+  if (!p) return;
+  if (!cfg.model) { openSettingsView(); return toast('Elegí un modelo antes de preguntar.', 'err'); }
+  busy = true; ui.send.disabled = true;
+  const mine = bubble('user', text);
+  ui.input.value = '';
+  const wait = h('div', { class: 'ai-msg assistant pending' }, h('div', { class: 'ai-text' }, 'Pensando…'));
+  ui.log.append(wait); ui.log.scrollTop = ui.log.scrollHeight;
+  const body = {
+    messages: trimHistory([...history, { role: 'user', content: text }]),
+    clips: chatClips(S.p ? S.p.clips : [], S.sel),
+    include_frames: ui.frames.checked,
+  };
+  try {
+    let out;
+    try {
+      out = await api('/api/assistant/chat', { body });
+    } catch (e) {
+      if (e.status !== 409 || !(e.data && e.data.consent_required)) throw e;
+      if (!(await askConsent(p.label))) { wait.remove(); mine.remove(); ui.input.value = text; ui.empty.hidden = ui.log.children.length > 0; return; }
+      await api('/api/assistant/consent', { body: { provider: p.id } });
+      cfg.cloud_ok = [...cfg.cloud_ok, p.id];
+      out = await api('/api/assistant/chat', { body });
+    }
+    wait.remove();
+    history.push({ role: 'user', content: text }, { role: 'assistant', content: out.reply });
+    const sent = out.sent && out.sent.clips ? ` · ${out.sent.clips} clip${out.sent.clips > 1 ? 's' : ''}` + (out.sent.frames ? `, ${out.sent.frames} cuadros` : '') : '';
+    bubble('assistant', out.reply || '(sin respuesta)', costLabel(out) + sent);
+  } catch (e) {
+    wait.remove();
+    bubble('error', e.message);
+  } finally {
+    busy = false; ui.send.disabled = false; ui.input.focus();
+  }
+}
+
+// ---------- settings view ----------
+function openSettingsView() {
+  ui.chat.hidden = true; ui.settings.hidden = false;
+  renderSettings();
+}
+
+function closeSettingsView() {
+  ui.settings.hidden = true; ui.chat.hidden = false;
+  setPrivacy();
+  ui.input.focus();
+}
+
+function renderSettings(note = null) {
+  const p = current();
+  const status = h('p', { class: 'hint ai-status', role: 'status', 'aria-live': 'polite' });
+  const say = (msg, kind = '') => { status.textContent = msg; status.className = 'hint ai-status ' + kind; };
+  if (note) say(note.msg, note.kind);
+  const provider = h('select', { id: 'ai-provider' }, cfg.providers.map(x => h('option', { value: x.id, selected: x.id === cfg.provider },
+    x.label + (x.local ? ' (local, gratis)' : ''))));
+  const models = h('datalist', { id: 'ai-models' });
+  const model = h('input', { id: 'ai-model', type: 'text', list: 'ai-models', value: cfg.model || '', placeholder: 'Nombre del modelo', maxlength: '200' });
+  const base = h('input', { id: 'ai-base', type: 'text', value: cfg.base_url || (p.local ? p.base_url : ''), placeholder: p.base_url });
+  const key = h('input', { id: 'ai-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
+    placeholder: p.has_key ? 'Clave guardada (escribí otra para cambiarla)' : 'Pegá tu clave' });
+  const save = async () => {
+    cfg = await api('/api/assistant/config', { method: 'PUT', body: { provider: provider.value, model: model.value, base_url: providerOf(provider.value).local ? base.value : '' } });
+  };
+  provider.onchange = async () => {
+    const np = providerOf(provider.value);
+    try { cfg = await api('/api/assistant/config', { method: 'PUT', body: { provider: np.id, model: np.model || '' } }); } catch (e) { return say(e.message, 'err'); }
+    renderSettings();
+  };
+  const saveKey = async () => {
+    if (!key.value.trim()) return say('Pegá la clave primero.', 'err');
+    try {
+      await api('/api/assistant/key', { method: 'PUT', body: { provider: provider.value, key: key.value.trim() } });
+      key.value = '';
+      await loadConfig();
+      renderSettings({ msg: 'Clave guardada en el almacén seguro del sistema.', kind: 'ok' });
+    } catch (e) { say(e.message, 'err'); }
+  };
+  const deleteKey = async () => {
+    try { await api(`/api/assistant/key?provider=${provider.value}`, { method: 'DELETE' }); await loadConfig(); renderSettings({ msg: 'Clave borrada.', kind: 'ok' }); } catch (e) { say(e.message, 'err'); }
+  };
+  const probe = async () => {
+    say('Probando…');
+    try {
+      await save();
+      const r = await api('/api/assistant/test', { body: { provider: provider.value } });
+      models.replaceChildren(...r.models.map(m => h('option', { value: m })));
+      if (!model.value && r.models.length) model.value = r.models[0];
+      say(`Conexión correcta: ${r.models.length} modelo${r.models.length === 1 ? '' : 's'} disponible${r.models.length === 1 ? '' : 's'}.`, 'ok');
+    } catch (e) { say(e.message, 'err'); }
+  };
+  const done = async () => {
+    try { await save(); closeSettingsView(); } catch (e) { say(e.message, 'err'); }
+  };
+  const f = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
+  ui.settings.replaceChildren(
+    h('div', { class: 'ai-sec' },
+      f('Proveedor', provider),
+      p.local
+        ? f('Dirección del servidor', base)
+        : h('div', {}, f(`Clave de ${p.label}`, key),
+          h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onClick: saveKey }, 'Guardar clave'),
+            p.has_key ? h('button', { class: 'btn sm', type: 'button', onClick: deleteKey }, 'Borrar clave') : null,
+            h('span', { class: 'small muted' }, p.has_key ? 'Hay una clave guardada.' : 'Sin clave todavía.')),
+          h('p', { class: 'hint' }, 'La clave se guarda en el almacén seguro del sistema, nunca en el proyecto ni en los registros.')),
+      f('Modelo', model), models,
+      h('div', { class: 'row mt' },
+        h('button', { class: 'btn', type: 'button', id: 'ai-test', onClick: probe }, 'Probar conexión'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn pri', type: 'button', onClick: done }, 'Listo')),
+      status,
+      p.id === 'claude' ? h('p', { class: 'hint' }, 'Claude Opus 5.6 necesita que tu organización guarde los datos 30 días. Si tu cuenta tiene retención cero, elegí claude-opus-5-5.') : null));
+  hydrate(ui.settings);
+}
+
+// ---------- panel ----------
+function build() {
+  const btn = document.getElementById('btn-assistant');
+  const close = h('button', { class: 'x', type: 'button', title: 'Cerrar', 'aria-label': 'Cerrar', onClick: () => toggle(false) }, icon('x'));
+  const gear = h('button', { class: 'x', type: 'button', id: 'ai-gear', title: 'Configurar proveedor', 'aria-label': 'Configurar proveedor', onClick: () => (ui.settings.hidden ? openSettingsView() : closeSettingsView()) }, icon('gear'));
+  const who = h('span', { class: 'small muted ai-who' });
+  const privacy = h('p', { class: 'ai-privacy small' });
+  const log = h('div', { class: 'ai-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversación' });
+  const empty = h('p', { class: 'hint ai-empty' }, 'Preguntá sobre tus clips. Si hay uno seleccionado, hablo de ese; si no, de todos los de la línea de tiempo.');
+  const input = h('textarea', { id: 'ai-input', rows: '2', maxlength: '8000', placeholder: 'Escribí tu pregunta…', 'aria-label': 'Tu pregunta',
+    onKeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input.value); } } });
+  const frames = h('input', { type: 'checkbox', id: 'ai-frames' });
+  const sendBtn = h('button', { class: 'btn pri', type: 'button', id: 'ai-send', title: 'Enviar (Enter)', 'aria-label': 'Enviar', onClick: () => send(input.value) }, icon('send'));
+  const chips = h('div', { class: 'ai-quick' }, QUICK_PROMPTS.map(q => h('button', { class: 'chip', type: 'button', onClick: () => send(q.text) }, q.label)));
+  const chat = h('div', { class: 'ai-chat-view' }, log, empty, chips,
+    h('div', { class: 'ai-compose' }, input, sendBtn),
+    h('label', { class: 'row small', for: 'ai-frames' }, frames, h('span', {}, 'Incluir 3 cuadros del clip (el modelo tiene que ver imágenes)')));
+  const settings = h('div', { class: 'ai-settings', hidden: true });
+  const panel = h('div', { id: 'ai-chat', class: 'ai-panel', role: 'dialog', 'aria-label': 'Asistente IA', hidden: true },
+    h('div', { class: 'ai-head' }, icon('chat'), h('b', {}, 'Asistente'), who, h('span', { class: 'spacer' }), gear, close),
+    privacy, chat, settings);
+  document.body.append(panel);
+  hydrate(panel);
+  ui = { btn, panel, who, privacy, log, empty, input, frames, send: sendBtn, chat, settings };
+  panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); toggle(false); } });
+}
+
+export async function toggle(open) {
+  if (!ui) build();
+  const show = open == null ? ui.panel.hidden : open;
+  if (!show) { ui.panel.hidden = true; ui.btn.setAttribute('aria-expanded', 'false'); ui.btn.focus(); return; }
+  try { await loadConfig(); } catch (e) { return toast(e.message, 'err'); }
+  ui.panel.hidden = false; ui.btn.setAttribute('aria-expanded', 'true');
+  setPrivacy();
+  const p = current();
+  if (!cfg.model || (!p.local && !p.has_key)) openSettingsView(); else { closeSettingsView(); }
+}

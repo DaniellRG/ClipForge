@@ -51,6 +51,7 @@ const ICONS = {
   crop: 'M7 3v14h14 M3 7h14v14', file: 'M6 3h8l4 4v14H6z M14 3v4h4', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   film2: 'M3 6h18v12H3z M7 6v12 M17 6v12',
   bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20a2 2 0 0 0 4 0',
+  chat: 'M4 5h16v11H9l-5 4z M8 9h8 M8 12h5', send: 'M4 12l16-8-6 16-2-6z M12 14l8-10',
   pencil: 'M4 20h4L19 9l-4-4L4 16z M14 6l4 4',
   fullscreen: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5', 'fullscreen-exit': 'M9 4v5H4 M15 4v5h5 M9 20v-5H4 M15 20v-5h5',
 };

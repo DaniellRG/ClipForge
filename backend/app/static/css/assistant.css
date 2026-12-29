@@ -1,0 +1,29 @@
+/* AI assistant chat panel */
+.ai-panel{position:fixed;z-index:55;top:56px;right:8px;bottom:8px;width:min(400px,calc(100vw - 16px));display:flex;flex-direction:column;
+  background:var(--panel2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.55);color:var(--text)}
+.ai-panel[hidden]{display:none}
+.ai-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.ai-head .spacer{flex:1}
+.ai-who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.ai-privacy{margin:0;padding:6px 12px;color:var(--ok);border-bottom:1px solid var(--line)}
+.ai-privacy.cloud{color:var(--muted)}
+.ai-chat-view{display:flex;flex-direction:column;flex:1;min-height:0;padding:8px 12px;gap:8px}
+.ai-chat-view[hidden],.ai-settings[hidden],.ai-empty[hidden]{display:none}
+.ai-log{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.ai-empty{margin:0}
+.ai-msg{max-width:92%;padding:8px 10px;border-radius:10px;line-height:1.45;font-size:13px}
+.ai-msg .ai-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-msg.user{align-self:flex-end;background:var(--accent);color:#fff}
+.ai-msg.assistant{align-self:flex-start;background:var(--panel3)}
+.ai-msg.pending{opacity:.7;font-style:italic}
+.ai-msg.error{align-self:stretch;background:none;border:1px solid var(--danger);color:var(--danger)}
+.ai-meta{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--dim);font-size:11px}
+.ai-meta .btn{padding:2px 6px}
+.ai-quick{display:flex;flex-wrap:wrap;gap:6px}
+.ai-compose{display:flex;gap:6px;align-items:flex-end}
+.ai-compose textarea{flex:1;resize:vertical;min-height:40px;max-height:160px}
+.ai-settings{padding:10px 12px;overflow:auto;flex:1}
+.ai-sec .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ai-sec .spacer{flex:1}
+.ai-status.ok{color:var(--ok)}
+.ai-status.err{color:var(--danger)}

@@ -10,6 +10,7 @@ import { openExport, openAspect, openDownloads, openJobs, openVersions, refreshJ
 import { importMany, autoCaptions, removeSilences, removeRetakes, reframe, exportCutList, pickCutList, autoPace, openVoiceOver, runClipCommand } from './actions.js';
 import { findShortcut, keyLabel } from './shortcuts.js';
 import { toggleRecording } from './recorder.js';
+import { toggle as toggleAssistant } from './assistant.js';
 
 async function init() {
   hydrate(document);
@@ -101,7 +102,7 @@ function commands() {
     { label: 'Exportar video', key: k('export'), run: openExport }, { label: 'Guardar proyecto', key: k('save'), run: () => saveNow().then(() => toast('Guardado', 'ok')) },
     { label: 'Dividir en el cursor', key: k('split'), run: splitAtPlayhead }, { label: 'Subtítulos automáticos', key: k('captions'), run: autoCaptions },
     { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Quitar tomas repetidas del clip seleccionado', run: () => removeRetakes() }, { label: 'Auto-ritmo: cortes y zoom cada pocos segundos', run: () => autoPace() }, { label: 'Voz en off (texto a voz)', run: () => openVoiceOver() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
-    { label: 'Buscar mejores clips con IA', key: k('tab:ai'), run: () => setTab('ai') }, { label: 'Importar medios', key: k('import'), run: pickFiles },
+    { label: 'Buscar mejores clips con IA', key: k('tab:ai'), run: () => setTab('ai') }, { label: 'Asistente IA (chat sobre tus clips)', run: () => toggleAssistant(true) }, { label: 'Importar medios', key: k('import'), run: pickFiles },
     { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', key: k('projects'), run: openProjects }, { label: 'Mi estilo (guardar y aplicar)', run: openStyles }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', key: k('downloads'), run: openDownloads }, { label: 'Trabajos en segundo plano', key: k('jobs'), run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
     { label: 'Vista previa en pantalla completa', key: k('fullscreen'), run: toggleFullscreen }, { label: 'Ver toda la línea de tiempo', key: k('zoomFit'), run: () => fitZoom() },
     { label: 'Ajustes', key: k('settings'), run: openSettings }, { label: 'Ayuda y atajos', key: k('help'), run: openHelp }, { label: 'Ir al texto', key: k('tab:text'), run: () => setTab('text') }, { label: 'Ir a plantillas', key: k('tab:tpl'), run: () => setTab('tpl') },
@@ -118,7 +119,7 @@ function bind() {
   $('#btn-jobs').onclick = openJobs; refreshJobsBadge();
   setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('#modal-root .mask')) refreshJobsBadge(); }, 4000);
   $('#btn-downloads').onclick = openDownloads; $('#btn-settings').onclick = openSettings; $('#btn-help').onclick = openHelp;
-  $('#btn-ai').onclick = () => setTab('ai'); $('#btn-export').onclick = openExport;
+  $('#btn-assistant').onclick = () => toggleAssistant(); $('#btn-ai').onclick = () => setTab('ai'); $('#btn-export').onclick = openExport;
   $('#tp-play').onclick = toggle; $('#tp-start').onclick = () => seek(0); $('#tp-end').onclick = () => seek(duration());
   $('#tp-back').onclick = () => seek(S.t - 1 / fps()); $('#tp-fwd').onclick = () => seek(S.t + 1 / fps());
   $('#file-input').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; importMany(fs, true); };

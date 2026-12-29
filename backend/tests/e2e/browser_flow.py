@@ -1843,6 +1843,89 @@ def main():
             page.unroute("**/hooks?*")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
+            # --- AI assistant: settings, key in the secure store, local chat, cloud consent ---
+            page.click("#btn-assistant")
+            chat_panel = page.locator("#ai-chat")
+            chat_panel.wait_for(state="visible", timeout=5000)
+            step("assistant icon opens the chat panel on the provider settings",
+                 chat_panel.locator("#ai-provider").is_visible() and page.get_attribute("#btn-assistant", "aria-expanded") == "true")
+            fake_key = "sk-e2e-FAKE-0123456789abcdef"
+            chat_panel.locator("#ai-key").fill(fake_key)
+            chat_panel.get_by_role("button", name="Guardar clave").click()
+            saved_key = wait_for(lambda: "almacén seguro" in chat_panel.locator(".ai-status").inner_text(), 10)
+            shot(page, "assistant-settings")
+            leaked = [p.name for p in storage.rglob("*") if p.is_file() and p.stat().st_size < 5_000_000
+                      and fake_key.encode() in p.read_bytes()]
+            cfg_status, cfg_body = api("/api/assistant/config")
+            step("the key goes to the secure store and never comes back or lands in a file",
+                 bool(saved_key) and chat_panel.locator("#ai-key").input_value() == "" and not leaked
+                 and fake_key not in json.dumps(cfg_body)
+                 and next(p for p in cfg_body["providers"] if p["id"] == "claude")["has_key"],
+                 f"saved={bool(saved_key)} leaked={leaked}")
+
+            chat_panel.locator("#ai-provider").select_option("ollama")
+            chat_panel.locator("#ai-base").wait_for(timeout=5000)
+            chat_panel.locator("#ai-model").fill("llama3")
+            chat_panel.get_by_role("button", name="Probar conexión").click()
+            probed = wait_for(lambda: any(s in chat_panel.locator(".ai-status").inner_text()
+                                          for s in ("Conexión correcta", "No encontré Ollama")), 20)
+            step("Probar conexión reports the local server state", bool(probed), chat_panel.locator(".ai-status").inner_text())
+            chat_panel.get_by_role("button", name="Listo").click()
+            sent_bodies = []
+
+            def fake_local_chat(route):
+                sent_bodies.append(json.loads(route.request.post_data or "{}"))
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                    "reply": "1. El jefe final cae\n2. Nadie lo esperaba", "usage": {"input": 300, "output": 40},
+                    "cost": 0, "free": True, "private": True, "model": "llama3", "sent": {"clips": 1, "frames": 0}}))
+            page.route("**/api/assistant/chat", fake_local_chat)
+            wait_for(lambda: "no sale nada" in chat_panel.locator(".ai-privacy").inner_text(), 5)
+            private_line = chat_panel.locator(".ai-privacy").inner_text()
+            chat_panel.get_by_role("button", name="Ideas de títulos").click()
+            got_reply = wait_for(lambda: chat_panel.locator(".ai-msg.assistant:not(.pending)").count() == 1, 10)
+            reply_meta = chat_panel.locator(".ai-msg.assistant .ai-meta").inner_text() if got_reply else ""
+            body0 = sent_bodies[0] if sent_bodies else {}
+            step("a quick prompt asks about the clips and shows the reply as free on this PC",
+                 bool(got_reply) and "no sale nada de tu PC" in private_line and "Gratis" in reply_meta
+                 and body0.get("messages", [{}])[-1].get("role") == "user" and len(body0.get("clips", [])) >= 1,
+                 f"privacy={private_line!r} meta={reply_meta!r} clips={len(body0.get('clips', []))}")
+            shot(page, "assistant-chat-local")
+            page.unroute("**/api/assistant/chat")
+
+            def cloud_chat(route):
+                if "claude" not in api("/api/assistant/config")[1]["cloud_ok"]:
+                    return route.continue_()   # the real server refuses without consent (409)
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                    "reply": "Publicá el Clip 1", "usage": {"input": 1000, "output": 200}, "cost": 0.008,
+                    "free": False, "private": False, "model": "claude-opus-5-6", "sent": {"clips": 1, "frames": 0}}))
+            page.route("**/api/assistant/chat", cloud_chat)
+            api("/api/assistant/config", "PUT", {"provider": "claude", "model": "claude-opus-5-6"})
+            page.click("#btn-assistant"); page.click("#btn-assistant")   # reopen to pick up the new provider
+            chat_panel.locator("#ai-input").wait_for(state="visible", timeout=5000)
+            chat_panel.locator("#ai-input").fill("¿Qué clip conviene más?")
+            chat_panel.locator("#ai-input").press("Enter")
+            consent = page.locator(".modal", has_text="¿Mandar datos a Claude?")
+            consent.wait_for(timeout=5000)
+            shot(page, "assistant-consent")
+            consent.get_by_role("button", name="Cancelar").click()
+            declined_ok = (api("/api/assistant/config")[1]["cloud_ok"] == [] and chat_panel.locator(".ai-msg.assistant").count() == 1
+                           and chat_panel.locator(".ai-msg.user").count() == 1
+                           and chat_panel.locator("#ai-input").input_value() == "¿Qué clip conviene más?")
+            chat_panel.locator("#ai-input").press("Enter")
+            page.locator(".modal", has_text="¿Mandar datos a Claude?").get_by_role("button", name="Sí, enviar").click()
+            cloud_reply = wait_for(lambda: chat_panel.locator(".ai-msg.assistant:not(.pending)").count() == 2, 10)
+            cloud_meta = chat_panel.locator(".ai-msg.assistant .ai-meta").last.inner_text() if cloud_reply else ""
+            cloud_line = chat_panel.locator(".ai-privacy").inner_text()
+            step("sending to the cloud asks once, a no sends nothing, and the reply shows its cost",
+                 declined_ok and bool(cloud_reply) and api("/api/assistant/config")[1]["cloud_ok"] == ["claude"]
+                 and "US$ 0.0080" in cloud_meta and "Claude" in cloud_line,
+                 f"declined_ok={declined_ok} meta={cloud_meta!r} line={cloud_line!r}")
+            shot(page, "assistant-chat-cloud")
+            page.unroute("**/api/assistant/chat")
+            chat_panel.locator("#ai-input").press("Escape")
+            step("Escape closes the assistant panel", wait_for(lambda: not chat_panel.is_visible(), 5))
+            api("/api/assistant/key?provider=claude", "DELETE")
+
             # --- export, then cancel a second export ---
             page.click("#btn-export")
             page.select_option(".modal select >> nth=0", "720")
@@ -1946,8 +2029,9 @@ def main():
             recorder_fallback_steps(browser)
             browser.close()
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
-        # Expected: the deliberate stale save (409) and media requests while the source was missing (404).
-        expected = lambda e: e.startswith("409 PUT /api/projects/") or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
+        # Expected: the deliberate stale save (409), the assistant asking for cloud consent (409)
+        # and media requests while the source was missing (404).
+        expected = lambda e: e.startswith("409 PUT /api/projects/") or e == "409 POST /api/assistant/chat" or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
         unexpected = [e for e in http_errors if not expected(e)]
         step("no unexpected HTTP errors", not unexpected, "; ".join(unexpected[:5]) or f"{len(http_errors)} expected")
         print("HTTP errors seen:", http_errors)
