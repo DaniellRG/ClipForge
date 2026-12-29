@@ -220,7 +220,7 @@ def test_test_connection_lists_models(fake_http):
     out = assistant.test_connection("lmstudio")
     assert fake.requests[0]["url"] == "http://localhost:1234/v1/models"
     assert fake.requests[0]["method"] == "GET"
-    assert out == {"ok": True, "models": ["a-model", "b-model"]}
+    assert out == {"ok": True, "models": ["a-model", "b-model"], "free": ["a-model", "b-model"], "suggested": "a-model"}
 
 
 def test_local_base_url_must_be_http():
@@ -304,7 +304,7 @@ def test_claude_connection_error(fake_claude):
 def test_claude_test_connection(fake_claude):
     fake_claude(models=("claude-sonnet-5-6", "claude-opus-5-6"))
     assert assistant.test_connection("claude", key=KEY) == {
-        "ok": True, "models": ["claude-opus-5-6", "claude-sonnet-5-6"]}
+        "ok": True, "models": ["claude-opus-5-6", "claude-sonnet-5-6"], "free": [], "suggested": "claude-opus-5-6"}
 
 
 def test_provider_catalog_has_no_secrets():

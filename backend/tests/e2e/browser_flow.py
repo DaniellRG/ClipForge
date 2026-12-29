@@ -1870,6 +1870,23 @@ def main():
             probed = wait_for(lambda: any(s in chat_panel.locator(".ai-status").inner_text()
                                           for s in ("Conexión correcta", "No encontré Ollama")), 20)
             step("Probar conexión reports the local server state", bool(probed), chat_panel.locator(".ai-status").inner_text())
+            page.route("**/api/assistant/test", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(
+                {"ok": True, "models": ["llama3", "paid-x", "qwen3"], "free": ["llama3", "qwen3"], "suggested": "qwen3"})))
+            chat_panel.get_by_role("button", name="Probar conexión").click()
+            picker = chat_panel.locator("#ai-model-list")
+            wait_for(lambda: picker.locator("option").count() == 4, 5)
+            all_labels = picker.locator("option").all_inner_texts()
+            chat_panel.locator("#ai-free-only").check()
+            free_labels = picker.locator("option").all_inner_texts()
+            picker.select_option("qwen3")
+            picked = chat_panel.locator("#ai-model").input_value()
+            chat_panel.locator("#ai-free-only").uncheck()
+            picker.select_option("llama3")
+            step("the model list shows every model, marks the free ones and filters them",
+                 len(all_labels) == 4 and "qwen3 · Gratis" in all_labels and "paid-x" in all_labels
+                 and len(free_labels) == 3 and "paid-x" not in free_labels and picked == "qwen3"
+                 and chat_panel.locator("#ai-model").input_value() == "llama3", f"{all_labels} {free_labels} {picked}")
+            page.unroute("**/api/assistant/test")
             chat_panel.get_by_role("button", name="Listo").click()
             sent_bodies = []
 

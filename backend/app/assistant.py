@@ -229,11 +229,29 @@ def _request(pid, path, key, custom, body=None):
         with _urlopen(req, timeout=TIMEOUT) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise AssistantError(_status_message(e.code, p["label"]), status=e.code) from None
+        msg = _status_message(e.code, p["label"])
+        if e.code in (400, 422):
+            reason = _error_reason(e)
+            if reason:
+                msg = _scrub(f"{msg[:-1]}: {reason}", key)
+        raise AssistantError(msg, status=e.code) from None
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
         raise AssistantError(_offline_message(p)) from None
     except ValueError:
         raise AssistantError(f"{p['label']} respondió algo que no entiendo.") from None
+
+
+def _error_reason(e):
+    """The provider's own short explanation of a rejected request, when it sends one."""
+    try:
+        data = json.loads(e.read(20000).decode("utf-8", "replace"))
+    except (ValueError, OSError, AttributeError):
+        return ""
+    if isinstance(data, list) and data:
+        data = data[0]
+    err = data.get("error") if isinstance(data, dict) else None
+    msg = err.get("message") if isinstance(err, dict) else err if isinstance(err, str) else None
+    return " ".join(str(msg).split())[:240] if msg else ""
 
 
 def _openai_messages(messages, system, frames):
@@ -421,11 +439,49 @@ def test_connection(pid, key=None, base_url=None):
             page = _claude_client(key).models.list(limit=100)
         except anthropic.AnthropicError as e:
             raise _claude_error(e, p, key) from None
-        return {"ok": True, "models": sorted(m.id for m in page.data)}
+        return _model_list(pid, [{"id": m.id} for m in page.data])
     data = _request(pid, "/models", key, base_url)
-    items = data.get("data") if isinstance(data, dict) else None
-    models = sorted({str(m.get("id")) for m in items or [] if isinstance(m, dict) and m.get("id")})
-    return {"ok": True, "models": models}
+    items = [m for m in (data.get("data") if isinstance(data, dict) else None) or [] if isinstance(m, dict) and m.get("id")]
+    return _model_list(pid, items)
+
+
+# Model ids that are not for chatting (embeddings, images, video, speech, moderation).
+_NOT_CHAT = re.compile(r"embed|whisper|tts|dall-e|imagen|veo|moderation|transcri|realtime|aqa|native-audio|"
+                       r"-audio|lyria|[-/]image|computer-use|robotics", re.I)
+
+
+def _is_free(pid, item):
+    mid = str(item["id"])
+    if _provider(pid)["local"]:
+        return True
+    if pid == "openrouter":
+        price = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
+        try:
+            zero = float(price.get("prompt", 1)) == 0 and float(price.get("completion", 1)) == 0
+        except (TypeError, ValueError):
+            zero = False
+        return mid.endswith(":free") or zero
+    if pid == "gemini":   # the free tier of the Gemini API covers Flash and Gemma models, with limits
+        return "flash" in mid or "gemma" in mid
+    return False
+
+
+def _version(mid):
+    n = re.search(r"(\d+(?:\.\d+)?)", mid.split("/")[-1])
+    return float(n.group(1)) if n else 0.0
+
+
+def _model_list(pid, items):
+    """{ok, models, free, suggested}: chat models only, the free ones, and a good first pick."""
+    chat = {str(m["id"]): m for m in items if not _NOT_CHAT.search(str(m["id"]))}
+    if pid == "gemini":
+        chat = {k: v for k, v in chat.items() if "gemini" in k or "gemma" in k}
+    models = sorted(chat)
+    free = [m for m in models if _is_free(pid, chat[m])]
+    pool = free or models
+    plain = [m for m in pool if not re.search(r"[-_/.:](lite|preview|exp|nano|mini|tiny)(?![a-z])", m, re.I)] or pool
+    suggested = max(plain, key=_version) if plain else ""
+    return {"ok": True, "models": models, "free": free, "suggested": suggested}
 
 
 test_connection.__test__ = False  # not a pytest test despite the name

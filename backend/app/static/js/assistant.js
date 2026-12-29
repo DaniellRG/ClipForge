@@ -3,7 +3,7 @@
 import { S, undo as undoStep } from './store.js';
 import { api } from './api.js';
 import { h, icon, hydrate, toast, confirmBox, labelFor } from './util.js';
-import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
+import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, modelOptions, pickModel, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
 import { TOOLS, READ_TOOLS, MAX_CALLS_PER_RUN } from './agent_schema.js';
 import { runTool } from './agent_tools.js';
 
@@ -13,6 +13,7 @@ const conversations = new Map();
 let active = null;
 let busy = false;
 let configRevision = 0;
+const modelLists = new Map(); // provider id → last model listing of this session
 let running = null; // AbortController of the agent run in progress
 
 // Where each provider's API key comes from; a paid chat plan (Plus, Pro, Advanced) does not include the API.
@@ -245,8 +246,21 @@ function renderSettings(note = null) {
   if (note) say(note.msg, note.kind);
   const provider = h('select', { id: 'ai-provider' }, cfg.providers.map(x => h('option', { value: x.id, selected: x.id === cfg.provider },
     x.label + (x.local ? ' (local, gratis)' : ''))));
-  const models = h('datalist', { id: 'ai-models' });
-  const model = h('input', { id: 'ai-model', type: 'text', list: 'ai-models', value: cfg.model || '', placeholder: 'Nombre del modelo', maxlength: '200' });
+  const model = h('input', { id: 'ai-model', type: 'text', value: cfg.model || '', placeholder: 'Nombre del modelo', maxlength: '200' });
+  const picker = h('select', { id: 'ai-model-list', 'aria-label': 'Modelos disponibles' });
+  const freeOnly = h('input', { type: 'checkbox', id: 'ai-free-only' });
+  const pickerRow = h('div', { class: 'ai-picker', hidden: true }, picker,
+    h('label', { class: 'row small', for: 'ai-free-only' }, freeOnly, h('span', {}, 'Solo gratis')));
+  const fillPicker = () => {
+    const list = modelLists.get(provider.value);
+    pickerRow.hidden = !list || !list.models.length;
+    if (pickerRow.hidden) return;
+    const opts = modelOptions(list, freeOnly.checked);
+    picker.replaceChildren(h('option', { value: '' }, opts.length ? `Elegí un modelo (${opts.length})` : 'No hay modelos gratis en esta lista'),
+      ...opts.map(o => h('option', { value: o.value, selected: o.value === model.value }, o.label)));
+  };
+  picker.onchange = () => { if (picker.value) { model.value = picker.value; save().catch(e => say(e.message, 'err')); } };
+  freeOnly.onchange = fillPicker;
   const base = h('input', { id: 'ai-base', type: 'text', value: cfg.base_url || (p.local ? p.base_url : ''), placeholder: p.base_url });
   const key = h('input', { id: 'ai-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
     placeholder: p.has_key ? 'API key guardada (pegá otra para cambiarla)' : 'Pegá tu API key' });
@@ -275,9 +289,14 @@ function renderSettings(note = null) {
     try {
       if (!await save()) return;
       const r = await api('/api/assistant/test', { body: { provider: provider.value } });
-      models.replaceChildren(...r.models.map(m => h('option', { value: m })));
-      if (!model.value && r.models.length) model.value = r.models[0];
-      say(`Conexión correcta: ${r.models.length} modelo${r.models.length === 1 ? '' : 's'} disponible${r.models.length === 1 ? '' : 's'}.`, 'ok');
+      modelLists.set(provider.value, r);
+      const before = model.value, chosen = pickModel(before, r);
+      model.value = chosen;
+      fillPicker();
+      if (chosen !== before) await save();
+      const free = r.free && r.free.length && !p.local ? `, ${r.free.length} gratis` : '';
+      say(`Conexión correcta: ${r.models.length} modelo${r.models.length === 1 ? '' : 's'} para chatear${free}.`
+        + (chosen !== before ? ` Elegí ${chosen}; podés cambiarlo en la lista.` : ''), 'ok');
     } catch (e) { say(e.message, 'err'); }
   };
   const done = async () => {
@@ -295,7 +314,7 @@ function renderSettings(note = null) {
             h('span', { class: 'small muted' }, p.has_key ? 'Hay una API key guardada.' : 'Sin API key todavía.')),
           h('p', { class: 'hint' }, 'La API key se guarda en el almacén seguro del sistema, nunca en el proyecto ni en los registros.'),
           KEY_HELP[p.id] ? h('p', { class: 'hint' }, KEY_HELP[p.id]) : null),
-      f('Modelo', model), models,
+      f('Modelo', model), pickerRow,
       h('div', { class: 'row mt' },
         h('button', { class: 'btn', type: 'button', id: 'ai-test', onClick: probe }, 'Probar conexión'),
         h('span', { class: 'spacer' }),
@@ -303,6 +322,7 @@ function renderSettings(note = null) {
       status,
       p.id === 'claude' ? h('p', { class: 'hint' }, 'Claude Opus 5.6 necesita que tu organización guarde los datos 30 días. Si tu cuenta tiene retención cero, elegí claude-opus-5-5.') : null));
   hydrate(ui.settings);
+  fillPicker();
 }
 
 // ---------- panel ----------

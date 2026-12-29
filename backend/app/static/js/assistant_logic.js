@@ -124,3 +124,16 @@ export function clipTranscript(clip, segments) {
   }
   return truncated ? { segments: out, truncated } : { segments: out };
 }
+
+// ---------- model picker ----------
+export function modelOptions(list, freeOnly) {
+  const free = new Set(list.free || []);
+  return (list.models || []).filter(m => !freeOnly || free.has(m))
+    .map(m => ({ value: m, label: free.has(m) ? `${m} · Gratis` : m }));
+}
+
+// The model to use after listing: the current one when the provider offers it, otherwise the suggested one.
+export function pickModel(current, list) {
+  if (current && (list.models || []).includes(current)) return current;
+  return list.suggested || (list.models || [])[0] || current;
+}
