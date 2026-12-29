@@ -313,3 +313,34 @@ def test_provider_catalog_has_no_secrets():
     local = {p["id"] for p in cat if p["local"]}
     assert local == {"ollama", "lmstudio"}
     assert next(p for p in cat if p["id"] == "claude")["model"] == "claude-opus-5-6"
+
+
+def _bad_request(message):
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    return anthropic.BadRequestError(message, response=httpx2.Response(400, request=req), body=body)
+
+
+def test_claude_without_credit_says_where_to_load_it(fake_claude):
+    fake_claude(error=_bad_request("Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing."))
+    with pytest.raises(assistant.AssistantError) as e:
+        assistant.chat("claude", "claude-opus-5-6", MSGS, key=KEY)
+    assert "crédito" in str(e.value) and "platform.claude.com" in str(e.value)
+
+
+def test_claude_400_shows_its_reason_without_the_key(fake_claude):
+    fake_claude(error=_bad_request(f"messages: text content blocks must be non-empty {KEY}"))
+    with pytest.raises(assistant.AssistantError) as e:
+        assistant.chat("claude", "claude-opus-5-6", MSGS, key=KEY)
+    assert "non-empty" in str(e.value) and KEY not in str(e.value) and "(400)" in str(e.value)
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("<thought>The user said hola.\nPlan: greet.</thought>¡Hola! ¿En qué te ayudo?", "¡Hola! ¿En qué te ayudo?"),
+    ("<thought>The user said hola.\nPlan: greet.<thought>¡Hola!", "¡Hola!"),
+    ("<think>\nhmm\n</think>\n\nTodo bien.", "Todo bien."),
+    ("Sin pensamientos <b>acá</b>.", "Sin pensamientos <b>acá</b>."),
+])
+def test_model_thoughts_are_not_shown(fake_http, raw, shown):
+    fake_http(payload={"choices": [{"message": {"content": raw}, "finish_reason": "stop"}], "usage": {}})
+    assert assistant.chat("gemini", "models/gemini-2.5-flash", MSGS, key=KEY)["reply"] == shown

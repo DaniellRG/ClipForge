@@ -254,6 +254,20 @@ def _error_reason(e):
     return " ".join(str(msg).split())[:240] if msg else ""
 
 
+_THOUGHT_TAG = re.compile(r"</?(?:think|thought|thinking)>", re.I)
+
+
+def strip_thoughts(text):
+    """Drop the reasoning some models write into the reply (<thought>…</thought>, <think>…</think>)."""
+    if not text or not _THOUGHT_TAG.search(text):
+        return text
+    text = re.sub(r"<(think|thought|thinking)>.*?</\1>", "", text, flags=re.S | re.I)
+    parts = _THOUGHT_TAG.split(text)
+    if len(parts) > 1:   # unbalanced tags: the answer is what comes after the last one
+        text = parts[-1] if len(parts) > 2 or not parts[0].strip() else parts[0]
+    return text.strip()
+
+
 def _openai_messages(messages, system, frames):
     out = [{"role": "system", "content": system}] if system else []
     last_user = _last_user(messages)
@@ -312,7 +326,7 @@ def _openai_chat(pid, p, model, messages, system, frames, key, custom, tools=Non
         data = _request(pid, "/chat/completions", key, custom, body)
     try:
         choice = data["choices"][0]
-        text = choice["message"].get("content") or ""
+        text = strip_thoughts(choice["message"].get("content") or "")
         calls = _openai_calls(choice["message"])
     except (KeyError, IndexError, TypeError, AttributeError):
         raise AssistantError(f"{p['label']} respondió algo que no entiendo.") from None
@@ -345,7 +359,16 @@ def _claude_error(e, p, key):
         return AssistantError(_offline_message(p))
     status = getattr(e, "status_code", None)
     if status:
-        return AssistantError(_status_message(status, p["label"]), status=status)
+        msg = _status_message(status, p["label"])
+        body = getattr(e, "body", None)
+        err = body.get("error") if isinstance(body, dict) else None
+        reason = " ".join(str(err.get("message") or "").split())[:240] if isinstance(err, dict) else ""
+        if status == 400 and "credit balance" in reason.lower():
+            msg = ("Tu cuenta de la API de Claude no tiene crédito. Cargalo en platform.claude.com → Billing; "
+                   "la API se paga aparte de Claude Pro o Max.")
+        elif status in (400, 422) and reason:
+            msg = _scrub(f"{msg[:-1]}: {reason}", key)
+        return AssistantError(msg, status=status)
     return AssistantError(_scrub(f"{p['label']} falló: {e}", key))
 
 
@@ -439,7 +462,7 @@ def test_connection(pid, key=None, base_url=None):
             page = _claude_client(key).models.list(limit=100)
         except anthropic.AnthropicError as e:
             raise _claude_error(e, p, key) from None
-        return _model_list(pid, [{"id": m.id} for m in page.data])
+        return _model_list(pid, [{"id": m.id, "max_input_tokens": getattr(m, "max_input_tokens", None)} for m in page.data])
     data = _request(pid, "/models", key, base_url)
     items = [m for m in (data.get("data") if isinstance(data, dict) else None) or [] if isinstance(m, dict) and m.get("id")]
     return _model_list(pid, items)
@@ -481,7 +504,15 @@ def _model_list(pid, items):
     pool = free or models
     plain = [m for m in pool if not re.search(r"[-_/.:](lite|preview|exp|nano|mini|tiny)(?![a-z])", m, re.I)] or pool
     suggested = max(plain, key=_version) if plain else ""
-    return {"ok": True, "models": models, "free": free, "suggested": suggested}
+    out = {"ok": True, "models": models, "free": free, "suggested": suggested}
+    context = {}
+    for m in models:
+        n = chat[m].get("context_length") or chat[m].get("max_input_tokens")
+        if isinstance(n, int) and n > 0:
+            context[m] = n
+    if context:
+        out["context"] = context
+    return out
 
 
 test_connection.__test__ = False  # not a pytest test despite the name

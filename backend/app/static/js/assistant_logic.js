@@ -137,3 +137,26 @@ export function pickModel(current, list) {
   if (current && (list.models || []).includes(current)) return current;
   return list.suggested || (list.models || [])[0] || current;
 }
+
+// ---------- token meter ----------
+// Cautious context sizes when the provider does not list them (local servers default to small windows).
+const CONTEXT_DEFAULT = { claude: 1000000, gemini: 1000000, openai: 400000, openrouter: 128000, ollama: 8192, lmstudio: 8192 };
+
+export function contextWindow(pid, model, list) {
+  const listed = list && list.context && list.context[model];
+  return listed || CONTEXT_DEFAULT[pid] || 128000;
+}
+
+const thousands = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+// How full the conversation is: `used` = tokens of the last exchange (what the next request resends).
+export function tokenMeter({ used = 0, spent = 0, window = 128000, limited = false }) {
+  const raw = window > 0 ? (used / window) * 100 : 0;
+  const pct = Math.min(100, raw >= 10 ? Math.round(raw) : Math.round(raw * 10) / 10);
+  const level = limited || pct >= 90 ? 'full' : pct >= 70 ? 'warn' : 'ok';
+  let label = `La conversación usa ${thousands(used)} de ${thousands(window)} tokens (${String(pct).replace('.', ',')} %).`;
+  if (limited) label = 'Llegaste al límite de pedidos de este modelo. El límite se reinicia solo en un rato; mientras, podés elegir otro modelo.';
+  else if (level === 'full') label += ' Limpiá la conversación (papelera) para seguir con espacio.';
+  if (spent) label += ` En total este chat gastó ${thousands(spent)} tokens.`;
+  return { pct, level, label };
+}

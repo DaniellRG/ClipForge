@@ -72,3 +72,8 @@ def test_a_400_shows_the_provider_reason_without_the_key(serve):
     with pytest.raises(assistant.AssistantError) as e:
         assistant.chat("openrouter", "x/y", [{"role": "user", "content": "hola"}], key=KEY)
     assert str(e.value) == "OpenRouter respondió con un error (400): bad model"
+
+
+def test_openrouter_reports_each_model_context_window(serve):
+    serve(payload={"data": [{"id": "a/b", "context_length": 131072}, {"id": "c/d"}]})
+    assert assistant.test_connection("openrouter", key=KEY)["context"] == {"a/b": 131072}

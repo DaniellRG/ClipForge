@@ -3,7 +3,7 @@
 import { S, undo as undoStep } from './store.js';
 import { api } from './api.js';
 import { h, icon, hydrate, toast, confirmBox, labelFor } from './util.js';
-import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, modelOptions, pickModel, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
+import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, modelOptions, pickModel, tokenMeter, contextWindow, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
 import { TOOLS, READ_TOOLS, MAX_CALLS_PER_RUN } from './agent_schema.js';
 import { runTool } from './agent_tools.js';
 
@@ -54,7 +54,7 @@ function setPrivacy() {
       active.frames = ui.frames.checked;
       active.nodes = Array.from(ui.log.children);
     }
-    if (!conversations.has(id)) conversations.set(id, { id, destination, history: [], nodes: [], draft: '', frames: false });
+    if (!conversations.has(id)) conversations.set(id, { id, destination, history: [], nodes: [], draft: '', frames: false, meter: { used: 0, spent: 0, limited: false } });
     active = conversations.get(id);
     ui.log.replaceChildren(...active.nodes);
     ui.input.value = active.draft;
@@ -64,8 +64,31 @@ function setPrivacy() {
     updateClearButton();
   }
   ui.who.textContent = p.label + (cfg.model ? ` · ${cfg.model}` : '');
+  drawMeter();
   ui.privacy.textContent = privacyLine({ private: p.private, label: p.label });
   ui.privacy.classList.toggle('cloud', !p.private);
+}
+
+// The ring in the header: how much of the model's context this chat uses, red when full or rate limited.
+function drawMeter() {
+  const p = current();
+  if (!ui || !active || !p) return;
+  const m = tokenMeter({ ...active.meter, window: contextWindow(p.id, cfg.model, modelLists.get(p.id)) });
+  ui.meter.style.setProperty('--mp', String(active.meter.limited ? 100 : Math.max(m.pct, active.meter.used ? 3 : 0)));
+  ui.meter.className = 'ai-meter ' + m.level;
+  ui.meter.title = m.label;
+  ui.meter.setAttribute('aria-label', m.label);
+}
+
+function meterAfter(chat, out, error) {
+  if (error) { if (error.status === 429) chat.meter.limited = true; }
+  else {
+    const u = out.usage || {};
+    chat.meter.used = (out.last && out.last.input + out.last.output) || (u.input || 0) + (u.output || 0);
+    chat.meter.spent += (u.input || 0) + (u.output || 0);
+    chat.meter.limited = false;
+  }
+  if (chat === active) drawMeter();
 }
 
 async function clearChat() {
@@ -173,12 +196,13 @@ async function send(text) {
   };
   const pid = S.pid, before = agent ? JSON.stringify(S.p) : null;
   const done = [];
-  let list = null, total = null, out = null, calls = 0, msgs = body.messages, stopped = false, limit = false;
+  let list = null, total = null, last = {}, out = null, calls = 0, msgs = body.messages, stopped = false, limit = false;
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       out = await ask({ ...body, messages: msgs }, p);
       if (!out) { wait.remove(); mine.remove(); ui.input.value = text; ui.empty.hidden = ui.log.children.length > 0; return; }
       total = addCost(total, out);
+      last = out.usage || {};
       if (ctl && ctl.signal.aborted) { stopped = true; break; }
       if (!agent || !(out.tool_calls || []).length) break;
       if (out.tools_unsupported) break;
@@ -210,6 +234,7 @@ async function send(text) {
     if (!reply) reply = done.length ? 'Listo.' : '(sin respuesta)';
     chat.history = trimHistory([...body.messages, { role: 'assistant', content: runMemory(stopped ? reply : (out.reply || ''), done) }]);
     const grouped = agent && S.pid === pid && groupUndo(before);
+    meterAfter(chat, { usage: total.usage, last: { input: last.input || 0, output: last.output || 0 } });
     if (active !== chat) return;
     const sent = out.sent && out.sent.clips ? ` · ${out.sent.clips} clip${out.sent.clips > 1 ? 's' : ''}` + (out.sent.frames ? `, ${out.sent.frames} cuadros` : '') : '';
     const note = out.tools_unsupported ? ' · este modelo no puede editar' : '';
@@ -217,6 +242,8 @@ async function send(text) {
   } catch (e) {
     wait.remove();
     if (agent && S.pid === pid) groupUndo(before);
+    if (total) meterAfter(chat, { usage: total.usage, last: { input: last.input || 0, output: last.output || 0 } });
+    meterAfter(chat, null, e);
     bubble('error', e.message);
   } finally {
     running = null;
@@ -333,6 +360,8 @@ function build() {
   const close = h('button', { class: 'x', type: 'button', title: 'Cerrar', 'aria-label': 'Cerrar', onClick: () => toggle(false) }, icon('x'));
   const gear = h('button', { class: 'x', type: 'button', id: 'ai-gear', title: 'Configurar proveedor', 'aria-label': 'Configurar proveedor', onClick: () => (ui.settings.hidden ? openSettingsView() : closeSettingsView()) }, icon('gear'));
   const who = h('span', { class: 'small muted ai-who' });
+  const meter = h('span', { class: 'ai-meter ok', id: 'ai-meter', role: 'img', tabindex: '0',
+    onClick: () => toast(meter.title), onKeydown: e => { if (e.key === 'Enter') toast(meter.title); } });
   const privacy = h('p', { class: 'ai-privacy small' });
   const log = h('div', { class: 'ai-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversación' });
   const empty = h('p', { class: 'hint ai-empty' }, 'Pregunta por el clip seleccionado o por los primeros 12 videos de la línea de tiempo.');
@@ -351,11 +380,11 @@ function build() {
     h('label', { class: 'row small', for: 'ai-frames' }, frames, h('span', {}, 'Incluir 3 cuadros del clip (el modelo tiene que ver imágenes)')));
   const settings = h('div', { class: 'ai-settings', hidden: true });
   const panel = h('div', { id: 'ai-chat', class: 'ai-panel', role: 'dialog', 'aria-label': 'Asistente IA', hidden: true },
-    h('div', { class: 'ai-head' }, icon('chat'), h('b', {}, 'Asistente'), who, h('span', { class: 'spacer' }), clear, gear, close),
+    h('div', { class: 'ai-head' }, icon('chat'), h('b', {}, 'Asistente'), who, meter, h('span', { class: 'spacer' }), clear, gear, close),
     privacy, chat, settings);
   document.body.append(panel);
   hydrate(panel);
-  ui = { btn, panel, who, privacy, log, empty, input, frames, edits, stop, send: sendBtn, chat, settings, clear, gear };
+  ui = { btn, panel, who, meter, privacy, log, empty, input, frames, edits, stop, send: sendBtn, chat, settings, clear, gear };
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); toggle(false); } });
 }
 

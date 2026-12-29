@@ -1907,6 +1907,20 @@ def main():
                  and body0.get("messages", [{}])[-1].get("role") == "user" and len(body0.get("clips", [])) >= 1,
                  f"privacy={private_line!r} meta={reply_meta!r} clips={len(body0.get('clips', []))}")
             shot(page, "assistant-chat-local")
+            meter = chat_panel.locator("#ai-meter")
+            meter_ok = meter.get_attribute("title") or ""
+            step("the token ring shows how much of the model's context the chat uses",
+                 "340 de 8.192 tokens" in meter_ok and "ok" in (meter.get_attribute("class") or ""), meter_ok)
+            page.unroute("**/api/assistant/chat")
+            page.route("**/api/assistant/chat", lambda route: route.fulfill(status=429, content_type="application/json",
+                       body=json.dumps({"error": "Llegaste al límite de pedidos de Ollama."})))
+            chat_panel.locator("#ai-input").fill("otra")
+            chat_panel.locator("#ai-input").press("Enter")
+            wait_for(lambda: "full" in (meter.get_attribute("class") or ""), 5)
+            step("the ring turns red when the provider's limit is reached and says it resets",
+                 "full" in (meter.get_attribute("class") or "") and "se reinicia solo" in (meter.get_attribute("title") or ""))
+            page.unroute("**/api/assistant/chat")
+            page.route("**/api/assistant/chat", fake_local_chat)
             chat_panel.locator("#ai-input").fill("borrador local")
             chat_panel.locator("#ai-frames").check()
             page.unroute("**/api/assistant/chat")
@@ -2173,7 +2187,7 @@ def main():
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
         # Expected: the deliberate stale save (409), the assistant asking for cloud consent (409)
         # and media requests while the source was missing (404).
-        expected = lambda e: e.startswith("409 PUT /api/projects/") or e == "409 POST /api/assistant/chat" or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
+        expected = lambda e: e.startswith("409 PUT /api/projects/") or e in ("409 POST /api/assistant/chat", "429 POST /api/assistant/chat") or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
         unexpected = [e for e in http_errors if not expected(e)]
         step("no unexpected HTTP errors", not unexpected, "; ".join(unexpected[:5]) or f"{len(http_errors)} expected")
         print("HTTP errors seen:", http_errors)
