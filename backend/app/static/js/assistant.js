@@ -10,13 +10,17 @@ let cfg = null;
 const conversations = new Map();
 let active = null;
 let busy = false;
+let configRevision = 0;
 
 const providerOf = id => (cfg && cfg.providers.find(p => p.id === id)) || null;
 const current = () => providerOf(cfg && cfg.provider);
 
-async function loadConfig() {
-  cfg = await api('/api/assistant/config');
-  return cfg;
+async function loadConfig(options) {
+  const revision = ++configRevision;
+  const next = await api('/api/assistant/config', options);
+  if (revision !== configRevision || busy) return false;
+  cfg = next;
+  return true;
 }
 
 function updateClearButton() {
@@ -84,6 +88,9 @@ async function send(text) {
   const p = current();
   if (!p) return;
   if (!cfg.model) { openSettingsView(); return toast('Elegí un modelo antes de preguntar.', 'err'); }
+  const chat = active;
+  if (!chat || chat.destination[0] !== p.id || chat.destination[1] !== (cfg.base_url || p.base_url)) return;
+  ++configRevision; // Discard pending configuration reads, even if they outlive this reply.
   busy = true;
   ui.gear.disabled = ui.clear.disabled = ui.send.disabled = true;
   const mine = bubble('user', text);
@@ -91,8 +98,8 @@ async function send(text) {
   const wait = h('div', { class: 'ai-msg assistant pending' }, h('div', { class: 'ai-text' }, 'Pensando…'));
   ui.log.append(wait); ui.log.scrollTop = ui.log.scrollHeight;
   const body = {
-    destination: active.destination,
-    messages: trimHistory([...active.history, { role: 'user', content: text }]),
+    destination: chat.destination,
+    messages: trimHistory([...chat.history, { role: 'user', content: text }]),
     clips: chatClips(S.p ? S.p.clips : [], S.sel),
     include_frames: ui.frames.checked,
   };
@@ -108,7 +115,8 @@ async function send(text) {
       out = await api('/api/assistant/chat', { body });
     }
     wait.remove();
-    active.history = trimHistory([...body.messages, { role: 'assistant', content: out.reply }]);
+    chat.history = trimHistory([...body.messages, { role: 'assistant', content: out.reply }]);
+    if (active !== chat) return;
     const sent = out.sent && out.sent.clips ? ` · ${out.sent.clips} clip${out.sent.clips > 1 ? 's' : ''}` + (out.sent.frames ? `, ${out.sent.frames} cuadros` : '') : '';
     bubble('assistant', out.reply || '(sin respuesta)', costLabel(out) + sent);
   } catch (e) {
@@ -149,11 +157,11 @@ function renderSettings(note = null) {
   const key = h('input', { id: 'ai-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
     placeholder: p.has_key ? 'Clave guardada (escribí otra para cambiarla)' : 'Pegá tu clave' });
   const save = async () => {
-    cfg = await api('/api/assistant/config', { method: 'PUT', body: { provider: provider.value, model: model.value, base_url: providerOf(provider.value).local ? base.value : '' } });
+    return loadConfig({ method: 'PUT', body: { provider: provider.value, model: model.value, base_url: providerOf(provider.value).local ? base.value : '' } });
   };
   provider.onchange = async () => {
     const np = providerOf(provider.value);
-    try { cfg = await api('/api/assistant/config', { method: 'PUT', body: { provider: np.id, model: np.model || '' } }); } catch (e) { return say(e.message, 'err'); }
+    try { if (!await loadConfig({ method: 'PUT', body: { provider: np.id, model: np.model || '' } })) return; } catch (e) { return say(e.message, 'err'); }
     renderSettings();
   };
   const saveKey = async () => {
@@ -161,17 +169,17 @@ function renderSettings(note = null) {
     try {
       await api('/api/assistant/key', { method: 'PUT', body: { provider: provider.value, key: key.value.trim() } });
       key.value = '';
-      await loadConfig();
+      if (!await loadConfig()) return;
       renderSettings({ msg: 'Clave guardada en el almacén seguro del sistema.', kind: 'ok' });
     } catch (e) { say(e.message, 'err'); }
   };
   const deleteKey = async () => {
-    try { await api(`/api/assistant/key?provider=${provider.value}`, { method: 'DELETE' }); await loadConfig(); renderSettings({ msg: 'Clave borrada.', kind: 'ok' }); } catch (e) { say(e.message, 'err'); }
+    try { await api(`/api/assistant/key?provider=${provider.value}`, { method: 'DELETE' }); if (await loadConfig()) renderSettings({ msg: 'Clave borrada.', kind: 'ok' }); } catch (e) { say(e.message, 'err'); }
   };
   const probe = async () => {
     say('Probando…');
     try {
-      await save();
+      if (!await save()) return;
       const r = await api('/api/assistant/test', { body: { provider: provider.value } });
       models.replaceChildren(...r.models.map(m => h('option', { value: m })));
       if (!model.value && r.models.length) model.value = r.models[0];
@@ -179,7 +187,7 @@ function renderSettings(note = null) {
     } catch (e) { say(e.message, 'err'); }
   };
   const done = async () => {
-    try { await save(); closeSettingsView(); } catch (e) { say(e.message, 'err'); }
+    try { if (await save()) closeSettingsView(); } catch (e) { say(e.message, 'err'); }
   };
   const f = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
   ui.settings.replaceChildren(
@@ -235,9 +243,9 @@ function build() {
 export async function toggle(open) {
   if (!ui) build();
   const show = open == null ? ui.panel.hidden : open;
-  if (!show) { ui.panel.hidden = true; ui.btn.setAttribute('aria-expanded', 'false'); ui.btn.focus(); return; }
+  if (!show) { ++configRevision; ui.panel.hidden = true; ui.btn.setAttribute('aria-expanded', 'false'); ui.btn.focus(); return; }
   if (!busy) {
-    try { await loadConfig(); } catch (e) { return toast(e.message, 'err'); }
+    try { if (!await loadConfig()) return; } catch (e) { return toast(e.message, 'err'); }
   }
   ui.panel.hidden = false; ui.btn.setAttribute('aria-expanded', 'true');
   setPrivacy();

@@ -1949,6 +1949,34 @@ def main():
                  and chat_panel.locator("#ai-input").input_value() == "borrador local")
             chat_panel.locator("#ai-input").press("Escape")
             step("Escape closes the assistant panel", wait_for(lambda: not chat_panel.is_visible(), 5))
+            # Resolve an earlier open with a different provider while the local reply is pending.
+            isolated = page.evaluate("""async () => {
+                const {toggle} = await import('/js/assistant.js');
+                const original = window.fetch;
+                const cfg = await (await original('/api/assistant/config')).json();
+                let releaseConfig, releaseReply;
+                const late = new Promise(resolve => { releaseConfig = resolve; });
+                const reply = new Promise(resolve => { releaseReply = resolve; });
+                let first = true;
+                window.fetch = (url, options) => {
+                    if (url === '/api/assistant/chat') return reply;
+                    if (url !== '/api/assistant/config') return original(url, options);
+                    if (first) { first = false; return late; }
+                    return Promise.resolve(Response.json(cfg));
+                };
+                try {
+                    const slow = toggle(true);
+                    await toggle(true);
+                    document.querySelector('#ai-send').click();
+                    releaseConfig(Response.json({...cfg, provider:'claude', model:'other'}));
+                    await slow;
+                    releaseReply(Response.json({reply:'local only', private:true, free:true}));
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    return document.querySelector('.ai-who').textContent.includes('Ollama')
+                        && document.querySelector('.ai-log').textContent.includes('local only');
+                } finally { window.fetch = original; await toggle(false); }
+            }""")
+            step("a stale provider load cannot redirect a pending reply", isolated)
             api("/api/assistant/key?provider=claude", "DELETE")
 
             # --- export, then cancel a second export ---
