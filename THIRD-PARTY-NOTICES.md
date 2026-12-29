@@ -22,6 +22,11 @@ Full license texts are in each project's repository and inside the installed `_i
 | SentencePiece | Apache-2.0 |
 | yt-dlp | Unlicense (public domain) |
 | Argos Translate | MIT |
+| Anthropic Python SDK (`anthropic`), OpenTelemetry API | Apache-2.0 |
+| httpx2, httpcore2, idna | BSD-3-Clause |
+| Pydantic, pydantic-core, annotated-types, typing-inspection, AnyIO, jiter, h11, truststore, docstring-parser | MIT |
+| sniffio | MIT OR Apache-2.0 |
+| typing-extensions | PSF License 2.0 |
 | pywebview | BSD-3-Clause |
 | SoundCard (system audio for screen recording) | BSD-3-Clause |
 | cffi, pycparser | MIT / BSD-3-Clause |

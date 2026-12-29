@@ -13,7 +13,7 @@ binaries = []
 hiddenimports = ["app.desktop", "app.main", "app.updates", "app.version", "app.av_stub", "app.argos_compat", "app.recorder", "app.recorder_win", "waitress", "webview", "webview.platforms.edgechromium"]
 for package in (
     "flask", "waitress", "numpy", "cv2", "faster_whisper", "ctranslate2",
-    "yt_dlp", "argostranslate", "webview", "clr_loader", "pythonnet",
+    "yt_dlp", "argostranslate", "webview", "clr_loader", "pythonnet", "anthropic",
 ):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas

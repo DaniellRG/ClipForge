@@ -3,3 +3,4 @@ waitress>=3.0
 soundcard==0.4.6; sys_platform == "win32"   # system audio loopback for the screen recorder
 numpy
 opencv-python-headless>=4.9,<5
+anthropic>=2.25,<3   # Claude for the AI assistant (Apache-2.0)

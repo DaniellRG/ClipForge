@@ -4,6 +4,7 @@ Section: video
 Priority: optional
 Architecture: @ARCH@
 Depends: ffmpeg, libgtk-3-0, libwebkit2gtk-4.1-0, libgirepository-1.0-1
+Recommends: libsecret-tools
 Maintainer: ClipForge Studio
 Description: Local video editing studio with AI-assisted clip suggestions
  ClipForge Studio is a local desktop editor for video, subtitles, reframing,
