@@ -17,7 +17,9 @@ VIT_MODEL = MODELS / "object_tracking_vittrack_2023sep.onnx"
 CUT_CORREL = 0.5        # colour histograms of consecutive samples less alike than this = a new shot
 VIT_MIN_SCORE = 0.3     # VitTrack confidence below this = subject lost
 MATCH_MIN = 0.55        # template match needed to say "found it again"
-DEAD_ZONE, EASE, SETTLE = 0.06, 0.4, 0.02   # same feel as the face reframe
+DEAD_ZONE, EASE, SETTLE = 0.06, 0.4, 0.02
+MAX_SUBJECTS = 6
+SWITCH_GAP = 6          # samples before the camera may switch to another talker   # same feel as the face reframe
 
 
 def _new_tracker(cv2):
@@ -108,8 +110,21 @@ class _Look:
         if crop[0].size:
             self.views = self.views[:1] + [crop]
 
-    def find(self, img, size_hint):
-        """Best box for the subject in this frame, or None."""
+    def match(self, gray, box):
+        """How much the crop at `box` looks like this subject (template score at that exact size)."""
+        x, y, w, h = (int(round(v)) for v in box)
+        c = gray[max(0, y):y + h, max(0, x):x + w]
+        if c.shape[0] < 8 or c.shape[1] < 8:
+            return -1.0
+        best = -1.0
+        for tpl, _ in self.views:
+            if tpl.size:
+                r = self.cv2.matchTemplate(c, self.cv2.resize(tpl, (c.shape[1], c.shape[0])), self.cv2.TM_CCOEFF_NORMED)
+                best = max(best, float(r.max()))
+        return best
+
+    def find(self, img, size_hint, others=()):
+        """Best box for the subject in this frame, or None. A peak another marked subject matches better is skipped."""
         cv2 = self.cv2
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         H, W = gray.shape
@@ -123,16 +138,21 @@ class _Look:
                 if w < 8 or h < 8 or w >= W or h >= H:
                     continue
                 res = cv2.matchTemplate(gray, cv2.resize(tpl, (w, h)), cv2.TM_CCOEFF_NORMED)
-                _, score, _, (x, y) = cv2.minMaxLoc(res)
-                if score > best[0]:
+                for _ in range(3):
+                    _, score, _, (x, y) = cv2.minMaxLoc(res)
+                    if score <= best[0]:
+                        break
                     cand = img[y:y + h, x:x + w]
-                    if cv2.compareHist(hist, _hist(cv2, cand), cv2.HISTCMP_CORREL) >= 0.2:
+                    if (cv2.compareHist(hist, _hist(cv2, cand), cv2.HISTCMP_CORREL) >= 0.2
+                            and not any(o.match(gray, (x, y, w, h)) > score for o in others)):
                         best = (score, (x, y, w, h))
+                        break
+                    res[max(0, y - h // 2):y + h // 2 + 1, max(0, x - w // 2):x + w // 2 + 1] = -1
         return best[1]
 
 
-def _track(cv2, frames, order, i0, box0, cuts, look, progress):
-    """Boxes for the samples in `order` (starting next to i0), or None where the subject was not found."""
+def _track(cv2, frames, order, i0, box0, cuts, look, progress, others=()):
+    """Boxes (fractions of the frame) for the samples in `order`, starting next to i0; None where it was not found."""
     decode = lambda i: cv2.imdecode(frames[i], cv2.IMREAD_COLOR)
     tracker, scored = _new_tracker(cv2)
     tracker.init(decode(i0), tuple(int(v) for v in box0))
@@ -147,10 +167,14 @@ def _track(cv2, frames, order, i0, box0, cuts, look, progress):
             score = tracker.getTrackingScore() if scored else 1.0
             if ok and score >= VIT_MIN_SCORE and b[2] > 2 and b[3] > 2 and 0 <= b[0] + b[2] / 2 <= W:
                 box = b
-                if scored and score >= 0.6 and n % HZ == 0:
-                    look.refresh(img, b)
+                if n % HZ == 0:
+                    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                    if others and max(o.match(g, b) for o in others) > look.match(g, b):
+                        box = None          # drifted onto another marked subject
+                    elif scored and score >= 0.6:
+                        look.refresh(img, b)
         if box is None:
-            box = look.find(img, last_box)
+            box = look.find(img, last_box, others)
             if box is not None:
                 tracker, scored = _new_tracker(cv2)
                 tracker.init(img, tuple(int(v) for v in box))
@@ -159,7 +183,7 @@ def _track(cv2, frames, order, i0, box0, cuts, look, progress):
                 alive = False
         if box is not None:
             last_box = box
-            out[i] = (box[0] + box[2] / 2) / W
+            out[i] = (box[0] / W, box[1] / H, box[2] / W, box[3] / H)
         else:
             out[i] = None
         prev = i
@@ -236,33 +260,106 @@ def camera_keys(seq, cuts, hz, dur_s):
     return slim
 
 
-def follow(video_path, start_s, end_s, t0, box, upd=None):
-    """Track the subject inside `box` ([x, y, w, h], fractions of the frame) seen at source time t0.
+def _talk(cv2, prev, cur, box):
+    """Movement in the lower half of a subject's box between two consecutive samples (a mouth, hands)."""
+    H, W = cur.shape
+    x, y, w, h = box
+    x0, x1 = int(x * W), int((x + w) * W)
+    y0, y1 = int((y + h / 2) * H), int((y + h) * H)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return 0.0
+    return float(cv2.absdiff(cur[y0:y1, x0:x1], prev[y0:y1, x0:x1]).mean())
 
-    Returns {"keys": [(t, x)] relative to start_s, "found_pct": share of samples with the subject, "cuts": n}."""
+
+def _choose(cv2, frames, boxes, cuts):
+    """The camera target per sample: the x of the marked subject on screen, preferring the one talking.
+
+    boxes[k][i] is subject k's box at sample i, or None. Returns xs (None where nobody marked is visible)."""
+    n = len(frames)
+    if len(boxes) == 1:
+        return [None if b is None else b[0] + b[2] / 2 for b in boxes[0]]
+    gray = [None] * n
+    talk = [[0.0] * n for _ in boxes]
+    for i in range(n):
+        if not any(bx[i] for bx in boxes):
+            continue
+        gray[i] = cv2.cvtColor(cv2.imdecode(frames[i], cv2.IMREAD_COLOR), cv2.COLOR_BGR2GRAY)
+        j = i - 1 if i > 0 and i not in cuts else i + 1
+        if 0 <= j < n and (j + 1 if j > i else i) not in cuts:
+            if gray[j] is None:
+                gray[j] = cv2.cvtColor(cv2.imdecode(frames[j], cv2.IMREAD_COLOR), cv2.COLOR_BGR2GRAY)
+            for k, bx in enumerate(boxes):
+                if bx[i]:
+                    talk[k][i] = _talk(cv2, gray[j], gray[i], bx[i])
+    xs = [None] * n
+    bounds = [0] + sorted(cuts) + [n]
+    for a, b in zip(bounds, bounds[1:]):
+        shot = range(a, b)
+        seen = [k for k, bx in enumerate(boxes) if any(bx[i] for i in shot)]
+        if not seen:
+            continue
+        area = {k: sum(boxes[k][i][2] * boxes[k][i][3] for i in shot if boxes[k][i]) for k in seen}
+        cur = max(seen, key=lambda k: (sum(talk[k][i] for i in shot), area[k]))
+        level = {k: 0.0 for k in seen}
+        since = SWITCH_GAP
+        for i in shot:
+            for k in seen:
+                level[k] += (talk[k][i] - level[k]) * 0.35
+            vis = [k for k in seen if boxes[k][i]]
+            since += 1
+            if vis and cur not in vis:
+                cur, since = max(vis, key=lambda k: (level[k], area[k])), 0
+            elif vis and since >= SWITCH_GAP:
+                rival = max(vis, key=lambda k: level[k])
+                if rival != cur and level[rival] >= 1.4 * level[cur] + 0.5:
+                    cur, since = rival, 0
+            bx = boxes[cur][i]
+            if bx:
+                xs[i] = bx[0] + bx[2] / 2
+    return xs
+
+
+def follow_many(video_path, start_s, end_s, subjects, upd=None):
+    """Follow several marked subjects ([{t, box}], box = [x, y, w, h] fractions) through the clip.
+
+    In every shot the camera follows the marked subject on screen; with two on screen, the one talking.
+    Returns {"keys": [(t, x)] relative to start_s, "found_pct", "cuts", "subjects": [{"found_pct"}]}."""
     cv2 = load_cv2()
     frames, (W, H), hists = _read_samples(cv2, video_path, start_s, end_s, upd)
     n = len(frames)
-    i0 = min(n - 1, max(0, int(round((t0 - start_s) * HZ))))
-    bx = (box[0] * W, box[1] * H, max(4.0, box[2] * W), max(4.0, box[3] * H))
     cuts = _cuts(cv2, hists)
-    first = cv2.imdecode(frames[i0], cv2.IMREAD_COLOR)
-    look = _Look(cv2, first, bx)
-    done = [0]
+    marks = []
+    for s in subjects:
+        i0 = min(n - 1, max(0, int(round((s["t"] - start_s) * HZ))))
+        b = s["box"]
+        bx = (b[0] * W, b[1] * H, max(4.0, b[2] * W), max(4.0, b[3] * H))
+        marks.append((i0, bx, _Look(cv2, cv2.imdecode(frames[i0], cv2.IMREAD_COLOR), bx)))
+    done, total = [0], max(1, n * len(marks))
 
     def progress():
         done[0] += 1
         if upd and done[0] % 8 == 0:
-            upd(35 + 60 * done[0] / max(1, n), "Siguiendo al sujeto…")
+            upd(35 + 60 * done[0] / total, "Siguiendo al sujeto…")
 
-    xs = [None] * n
-    xs[i0] = (bx[0] + bx[2] / 2) / W
-    for i, x in _track(cv2, frames, list(range(i0 + 1, n)), i0, bx, cuts, look, progress).items():
-        xs[i] = x
-    # Backward too: a cut at sample k separates k-1 and k, so _track checks max(previous, current) both ways.
-    for i, x in _track(cv2, frames, list(range(i0 - 1, -1, -1)), i0, bx, cuts, look, progress).items():
-        xs[i] = x
+    boxes = []
+    for k, (i0, bx, look) in enumerate(marks):
+        others = [m[2] for j, m in enumerate(marks) if j != k]
+        seq = [None] * n
+        seq[i0] = (bx[0] / W, bx[1] / H, bx[2] / W, bx[3] / H)
+        # Backward too: a cut at sample k separates k-1 and k, so _track checks max(previous, current) both ways.
+        for order in (list(range(i0 + 1, n)), list(range(i0 - 1, -1, -1))):
+            for i, b in _track(cv2, frames, order, i0, bx, cuts, look, progress, others).items():
+                seq[i] = b
+        boxes.append(seq)
+    xs = _choose(cv2, frames, boxes, cuts)
     found = sum(1 for x in xs if x is not None)
     seq = _fill(cv2, frames, xs, cuts)
-    dur = end_s - start_s
-    return {"keys": camera_keys(seq, cuts, HZ, dur), "found_pct": round(100 * found / n), "cuts": len(cuts)}
+    pct = lambda c: round(100 * c / n)
+    return {"keys": camera_keys(seq, cuts, HZ, end_s - start_s), "found_pct": pct(found), "cuts": len(cuts),
+            "subjects": [{"found_pct": pct(sum(1 for b in bx if b))} for bx in boxes]}
+
+
+def follow(video_path, start_s, end_s, t0, box, upd=None):
+    """Track the one subject inside `box` ([x, y, w, h], fractions of the frame) seen at source time t0."""
+    r = follow_many(video_path, start_s, end_s, [{"t": t0, "box": box}], upd)
+    return {"keys": r["keys"], "found_pct": r["found_pct"], "cuts": r["cuts"]}

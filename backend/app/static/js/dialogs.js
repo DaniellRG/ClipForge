@@ -866,7 +866,8 @@ export function openYoutubeClips() {
 
 // ---------- recorte con rectángulo ----------
 // Devuelve {x,y,w,h} (fracciones del video) o null si "Omitir". `ratio` = ancho/alto de la zona donde se verá (para la opción "mantener proporción").
-// opts: { min, max } limits the moment slider; { hint, okLabel } change the texts; { free: true } hides the proportion switch.
+// opts: { min, max } limits the moment slider; { hint, okLabel } change the texts; { free: true } hides the proportion switch;
+// { moreLabel } adds an action that resolves the same result with `more: true` (to mark one more).
 // The result also carries `t`, the moment (seconds in the source) the rectangle was drawn on.
 export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop = false, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -941,7 +942,13 @@ export function cropDialog(asset, t0, ratio, title, optional = false, fillCrop =
       h('p', { class: 'hint' }, opts.hint || 'Tirá de las esquinas o de los bordes para agrandar, achicar o estirar. Arrastrá dentro del recuadro para moverlo, o dibujá uno nuevo sobre la imagen.')),
       onClose: () => { if (!finished) reject(new Error('cancelado')); },
       actions: [{ label: 'Cancelar' }, optional ? { label: 'Omitir (centrar)', onClick: () => { finished = true; resolve(null); } } : null,
-        { label: opts.okLabel || 'Usar este recuadro', primary: true, onClick: () => { finished = true; const q = cover(R); resolve({ x: +q.x.toFixed(4), y: +q.y.toFixed(4), w: +q.w.toFixed(4), h: +q.h.toFixed(4), t: +v.currentTime.toFixed(3) }); } }].filter(Boolean) });
+        opts.moreLabel ? { label: opts.moreLabel, onClick: () => done(true) } : null,
+        { label: opts.okLabel || 'Usar este recuadro', primary: true, onClick: () => done(false) }].filter(Boolean) });
+    function done(more) {
+      finished = true;
+      const q = cover(R), r = { x: +q.x.toFixed(4), y: +q.y.toFixed(4), w: +q.w.toFixed(4), h: +q.h.toFixed(4), t: +v.currentTime.toFixed(3) };
+      resolve(more ? { ...r, more: true } : r);
+    }
   });
 }
 

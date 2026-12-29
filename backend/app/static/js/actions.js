@@ -259,6 +259,7 @@ export async function reframe(mode = 'follow', clip) {
   toast(`Reencuadre listo (${r.persons} persona${r.persons > 1 ? 's' : ''}).`, 'ok');
 }
 // ---------- IA: seguir a un sujeto marcado ----------
+const MAX_SUBJECTS = 6;   // same limit as tracking.MAX_SUBJECTS
 export async function followSubject(clip) {
   clip = clip || selClip();
   if (!clip || clip.type !== 'video') return toast('Seleccioná un clip de video.');
@@ -266,19 +267,32 @@ export async function followSubject(clip) {
   if (!asset) return toast('No encuentro el video de este clip.', 'err');
   const start = clip.in, end = clip.in + srcSpan(clip);
   const now = clamp(clip.in + (S.t - clip.start) * (clip.speed || 1), start, end);
-  let pick;
-  try {
-    pick = await cropDialog(asset, now, null, 'Marcá a quién seguir', false, false, {
-      min: +start.toFixed(1), max: +end.toFixed(1), free: true, okLabel: 'Seguir a este sujeto',
-      hint: 'Dibujá un recuadro sobre la persona o el personaje que la cámara tiene que seguir. Si no se ve bien, mové la barra hasta un momento donde se vea.' });
-  } catch (e) { return; }
+  // One dialog per subject: "Agregar otro sujeto" keeps the boxes so far and opens the next one (a dialogue, a duo).
+  const subjects = [];
+  let t = now;
+  while (subjects.length < MAX_SUBJECTS) {
+    const n = subjects.length + 1, last = n === MAX_SUBJECTS;
+    let pick;
+    try {
+      pick = await cropDialog(asset, t, null, n === 1 ? 'Marcá a quién seguir' : `Sujeto ${n}: marcá a quién más seguir`, false, false, {
+        min: +start.toFixed(1), max: +end.toFixed(1), free: true,
+        okLabel: n === 1 ? 'Seguir a este sujeto' : `Seguir a los ${n} sujetos`, moreLabel: last ? null : 'Agregar otro sujeto',
+        hint: n === 1
+          ? 'Dibujá un recuadro sobre la persona o el personaje que la cámara tiene que seguir. Si no se ve bien, mové la barra hasta un momento donde se vea. Si en el video hablan varios, usá «Agregar otro sujeto».'
+          : 'Mové la barra hasta un momento donde se vea a este otro sujeto y dibujá su recuadro. En cada escena la cámara sigue al que aparece y, si están los dos, al que habla.' });
+    } catch (e) { return; }       // Cancelar on any dialog cancels the whole thing
+    subjects.push({ t: clamp(pick.t, start, end), box: [pick.x, pick.y, pick.w, pick.h] });
+    t = pick.t;
+    if (!pick.more) break;
+  }
   let r;
-  try { r = await runJob('Siguiendo al sujeto…', `/api/assets/${clip.asset}/track`, { start, end, t: clamp(pick.t, start, end), box: [pick.x, pick.y, pick.w, pick.h] }); } catch (e) { return; }
+  try { r = await runJob('Siguiendo al sujeto…', `/api/assets/${clip.asset}/track`, { start, end, subjects }); } catch (e) { return; }
   const current = clipById(clip.id);
   if (!current) return toast('El clip ya no está en la línea de tiempo.', 'err');
   change(() => { current.keys = r.keys; current.fit = 'fill'; current.crop = null; });
   const cuts = r.cuts ? ` · ${r.cuts} cambio${r.cuts > 1 ? 's' : ''} de escena` : '';
-  toast(r.found_pct >= 60 ? `Listo: la cámara sigue al sujeto (visible el ${r.found_pct}% del clip${cuts}).`
+  const who = subjects.length > 1 ? `a los ${subjects.length} sujetos` : 'al sujeto';
+  toast(r.found_pct >= 60 ? `Listo: la cámara sigue ${who} (visible${subjects.length > 1 ? 's' : ''} el ${r.found_pct}% del clip${cuts}).`
     : `Lo seguí donde se ve (${r.found_pct}% del clip${cuts}); en el resto la cámara va hacia donde hay movimiento.`, r.found_pct >= 60 ? 'ok' : undefined);
 }
 export function clearReframe(clip) { change(() => { clip.keys = null; }); }

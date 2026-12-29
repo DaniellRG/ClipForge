@@ -156,3 +156,122 @@ def test_track_endpoint_rejects_bad_requests(client, video, body, msg):
     aid = _asset(video)
     r = client.post(f"/api/assets/{aid}/track", json=body)
     assert r.status_code == 400 and msg in r.get_json()["error"]
+
+
+# ---- several subjects (a cut-scene dialogue: shot / reverse shot) ----
+def _other(img, cx, cy, mouth_open=False):
+    """Character B: a teal body with white dots and a light head; its 'mouth' flickers when it talks."""
+    x, y = int(cx * W), int(cy * H)
+    cv2.rectangle(img, (x - 26, y - 38), (x + 26, y + 42), (160, 160, 0), -1)
+    for dx in (-14, 0, 14):
+        for dy in (-20, 0, 20):
+            cv2.circle(img, (x + dx, y + dy), 4, (255, 255, 255), -1)
+    cv2.circle(img, (x, y - 56), 18, (200, 200, 230), -1)
+    if mouth_open:
+        cv2.rectangle(img, (x - 12, y + 18), (x + 12, y + 34), (20, 20, 20), -1)
+
+
+def _talking(img, cx, cy, mouth_open):
+    _character(img, cx, cy)
+    x, y = int(cx * W), int(cy * H)
+    if mouth_open:
+        cv2.rectangle(img, (x - 10, y + 18), (x + 10, y + 34), (255, 255, 255), -1)
+
+
+def _dialogue(t):
+    flick = int(t * 10) % 2 == 0
+    if t < 2:                      # shot 1: A alone, talking
+        img = _background("a"); _talking(img, 0.3, 0.5, flick)
+    elif t < 4:                    # shot 2: B alone, talking
+        img = _background("b"); _other(img, 0.7, 0.55, flick)
+    elif t < 6:                    # shot 3: both, B talks, A is still
+        img = _background("c"); _character(img, 0.25, 0.5); _other(img, 0.75, 0.55, flick)
+    else:                          # shot 4: back to A alone
+        img = _background("a"); _talking(img, 0.6, 0.5, flick)
+    return img
+
+
+@pytest.fixture(scope="module")
+def dialogue(tmp_path_factory):
+    return _write(tmp_path_factory.mktemp("dlg") / "dialogue.avi", [(0, 8, _dialogue)])
+
+
+def _box_b(cx, cy=0.55):
+    return [cx - 28 / W, cy - 76 / H, 56 / W, 120 / H]
+
+
+def test_with_two_marked_subjects_each_shot_follows_the_one_on_screen(dialogue):
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]
+    r = tracking.follow_many(dialogue, 0, 7.9, subjects)
+    keys = r["keys"]
+    assert r["cuts"] == 3
+    assert _cam_at(keys, 1.0) == pytest.approx(0.3, abs=0.08)      # A
+    assert _cam_at(keys, 3.0) == pytest.approx(0.7, abs=0.08)      # B
+    assert _cam_at(keys, 7.0) == pytest.approx(0.6, abs=0.08)      # A again, after it was gone for 4 s
+    assert [s["found_pct"] for s in r["subjects"]] and all(s["found_pct"] > 0 for s in r["subjects"])
+
+
+def test_when_both_are_on_screen_the_camera_stays_on_the_one_talking(dialogue):
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]
+    keys = tracking.follow_many(dialogue, 0, 7.9, subjects)["keys"]
+    for t in (4.6, 5.0, 5.6):
+        assert _cam_at(keys, t) == pytest.approx(0.75, abs=0.08), t
+
+
+def test_a_single_subject_is_not_found_again_on_another_marked_subject(dialogue):
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]
+    r = tracking.follow_many(dialogue, 0, 7.9, subjects)
+    a, b = r["subjects"]
+    # A is on screen in shots 1, 3 and 4 (6 of 8 s); B in shots 2 and 3 (4 of 8 s).
+    assert 60 <= a["found_pct"] <= 85 and 40 <= b["found_pct"] <= 60, r["subjects"]
+
+
+def test_track_endpoint_accepts_several_subjects(client, dialogue):
+    aid = _asset(dialogue, 8000)
+    body = {"start": 0, "end": 7.9, "subjects": [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]}
+    r = client.post(f"/api/assets/{aid}/track", json=body)
+    assert r.status_code == 200
+    job = wait_job(r.get_json()["job_id"], 120)
+    assert job["status"] == "done", job
+    res = json.loads(job["result"])
+    assert len(res["subjects"]) == 2 and res["cuts"] == 3
+
+
+@pytest.mark.parametrize("subjects, msg", [
+    ([], "sujeto"),
+    ([{"t": 1, "box": [0.4, 0.3, 0.1, 0.3]}] * 7, "6"),
+    ([{"t": 9, "box": [0.4, 0.3, 0.1, 0.3]}], "momento"),
+    ([{"t": 1, "box": [0.4, 0.3]}], "recuadro"),
+])
+def test_track_endpoint_rejects_bad_subject_lists(client, dialogue, subjects, msg):
+    aid = _asset(dialogue, 8000)
+    r = client.post(f"/api/assets/{aid}/track", json={"start": 0, "end": 7.9, "subjects": subjects})
+    assert r.status_code == 400 and msg in r.get_json()["error"]
+
+
+def _shot3(a_talks, b_talks):
+    def frame(t):
+        if 4 <= t < 6:
+            flick = int(t * 10) % 2 == 0
+            img = _background("c")
+            _talking(img, 0.25, 0.5, a_talks and flick)
+            _other(img, 0.75, 0.55, b_talks and flick)
+            return img
+        return _dialogue(t)
+    return frame
+
+
+def test_the_camera_goes_to_whoever_talks_not_to_the_bigger_one(tmp_path):
+    video = _write(tmp_path / "a_talks.avi", [(0, 8, _shot3(True, False))])
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]
+    keys = tracking.follow_many(video, 0, 7.9, subjects)["keys"]
+    for t in (4.6, 5.0, 5.6):
+        assert _cam_at(keys, t) == pytest.approx(0.25, abs=0.08), t
+
+
+def test_when_both_talk_the_camera_does_not_bounce_between_them(tmp_path):
+    video = _write(tmp_path / "both_talk.avi", [(0, 8, _shot3(True, True))])
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.7)}]
+    keys = tracking.follow_many(video, 0, 7.9, subjects)["keys"]
+    inside = [_cam_at(keys, 4.1 + k * 0.1) for k in range(19)]
+    assert inside and max(inside) - min(inside) < 0.1, inside

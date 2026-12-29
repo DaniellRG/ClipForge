@@ -992,29 +992,45 @@ def reframe(aid):
     return jsonify({"job_id": start_job("reframe", run)})
 
 
-@app.post("/api/assets/<int:aid>/track")
-def track_subject(aid):
-    """Follow the subject the user boxed at source time `t`; returns the camera path (x normalised, absolute times)."""
-    a = need_asset(aid)
-    b = json_object()
-    start = request_number(b.get("start"), "El inicio")
-    end = request_number(b.get("end"), "El final")
-    if start < 0 or end <= start:
-        raise InvalidRequest("El tramo para seguir al sujeto no es válido.")
-    t0 = request_number(b.get("t"), "El momento")
+def _track_subject(s, start, end):
+    """One {t, box} the user marked, checked against the clip range and the frame."""
+    if not isinstance(s, dict):
+        raise InvalidRequest("El recuadro del sujeto no es válido.")
+    t0 = request_number(s.get("t"), "El momento")
     if not start <= t0 <= end:
         raise InvalidRequest("El momento marcado tiene que estar dentro del clip.")
-    box = b.get("box")
+    box = s.get("box")
     if (not isinstance(box, list) or len(box) != 4
             or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
         raise InvalidRequest("El recuadro del sujeto no es válido.")
     x, y, w, h = (float(v) for v in box)
     if x < 0 or y < 0 or w < 0.01 or h < 0.01 or x + w > 1.001 or y + h > 1.001:
         raise InvalidRequest("El recuadro del sujeto tiene que quedar dentro de la imagen.")
+    return {"t": t0, "box": [x, y, w, h]}
+
+
+@app.post("/api/assets/<int:aid>/track")
+def track_subject(aid):
+    """Follow the subject(s) the user boxed (`subjects`: [{t, box}], or one `t` + `box`); returns the camera path (x normalised, absolute times)."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para seguir al sujeto no es válido.")
+    raw = b.get("subjects")
+    if raw is None:
+        raw = [{"t": b.get("t"), "box": b.get("box")}]
+    if not isinstance(raw, list) or not raw:
+        raise InvalidRequest("Marcá al menos un sujeto para seguir.")
+    if len(raw) > tracking.MAX_SUBJECTS:
+        raise InvalidRequest(f"Podés marcar hasta {tracking.MAX_SUBJECTS} sujetos.")
+    subjects = [_track_subject(s, start, end) for s in raw]
 
     def run(upd):
-        r = tracking.follow(a["proxy_path"] or a["path"], start, end, t0, [x, y, w, h], lambda p, m: upd(p, m))
-        return {"keys": [[round(start + t, 3), cx] for t, cx in r["keys"]], "found_pct": r["found_pct"], "cuts": r["cuts"]}
+        r = tracking.follow_many(a["proxy_path"] or a["path"], start, end, subjects, lambda p, m: upd(p, m))
+        return {"keys": [[round(start + t, 3), cx] for t, cx in r["keys"]], "found_pct": r["found_pct"],
+                "cuts": r["cuts"], "subjects": r["subjects"]}
     return jsonify({"job_id": start_job("track", run)})
 
 
