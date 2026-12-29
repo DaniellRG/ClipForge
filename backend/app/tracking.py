@@ -261,14 +261,22 @@ def camera_keys(seq, cuts, hz, dur_s):
 
 
 def _talk(cv2, prev, cur, box):
-    """Movement in the lower half of a subject's box between two consecutive samples (a mouth, hands)."""
+    """How much one small part of a subject's box moves while the rest stays put (a mouth, a gesture).
+
+    The box is split 3x3: talking moves one cell, while walking or a camera pan moves them all alike,
+    so the score is the busiest cell minus the typical one."""
     H, W = cur.shape
     x, y, w, h = box
-    x0, x1 = int(x * W), int((x + w) * W)
-    y0, y1 = int((y + h / 2) * H), int((y + h) * H)
-    if x1 - x0 < 2 or y1 - y0 < 2:
+    # Clamp to the frame: a subject at the edge has a box partly outside it, and an empty crop makes absdiff None.
+    x0, x1 = max(0, int(x * W)), min(W, int((x + w) * W))
+    y0, y1 = max(0, int(y * H)), min(H, int((y + h) * H))
+    if x1 - x0 < 6 or y1 - y0 < 6:
         return 0.0
-    return float(cv2.absdiff(cur[y0:y1, x0:x1], prev[y0:y1, x0:x1]).mean())
+    d = cv2.absdiff(cur[y0:y1, x0:x1], prev[y0:y1, x0:x1])
+    hh, ww = d.shape
+    cells = sorted(float(d[r * hh // 3:(r + 1) * hh // 3, c * ww // 3:(c + 1) * ww // 3].mean())
+                   for r in range(3) for c in range(3))
+    return max(0.0, cells[-1] - cells[4])
 
 
 def _choose(cv2, frames, boxes, cuts):

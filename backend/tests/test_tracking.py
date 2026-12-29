@@ -275,3 +275,33 @@ def test_when_both_talk_the_camera_does_not_bounce_between_them(tmp_path):
     keys = tracking.follow_many(video, 0, 7.9, subjects)["keys"]
     inside = [_cam_at(keys, 4.1 + k * 0.1) for k in range(19)]
     assert inside and max(inside) - min(inside) < 0.1, inside
+
+
+# ---- a subject partly outside the frame (reported: "'NoneType' object has no attribute 'mean'") ----
+@pytest.mark.parametrize("box", [(-0.05, 0.3, 0.2, 0.4), (0.3, 0.9, 0.2, 0.4), (-0.2, -0.2, 0.1, 0.1), (1.1, 0.3, 0.2, 0.2)])
+def test_talk_of_a_box_past_the_frame_edge_is_a_number(box):
+    import numpy as np
+    a = np.zeros((270, 480), np.uint8)
+    b = a.copy()
+    b[:, :] = 40
+    v = tracking._talk(cv2, a, b, box)
+    assert isinstance(v, float) and v >= 0
+
+
+def _edge_dialogue(t):
+    flick = int(t * 10) % 2 == 0
+    if t < 2:
+        img = _background("a"); _talking(img, 0.3, 0.5, flick)
+    else:                      # both on screen; A walks out through the left edge while B talks
+        img = _background("c")
+        _character(img, max(-0.02, 0.25 - (t - 2) * 0.12), 0.5)
+        _other(img, 0.75, 0.55, flick)
+    return img
+
+
+def test_two_subjects_keep_working_when_one_leaves_through_the_edge(tmp_path):
+    video = _write(tmp_path / "edge.avi", [(0, 5, _edge_dialogue)])
+    subjects = [{"t": 1.0, "box": _box_at(1.0, 0.3)}, {"t": 3.0, "box": _box_b(0.75)}]
+    r = tracking.follow_many(video, 0, 4.9, subjects)
+    assert r["keys"] and len(r["subjects"]) == 2
+    assert _cam_at(r["keys"], 4.5) == pytest.approx(0.75, abs=0.1)
