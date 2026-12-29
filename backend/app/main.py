@@ -1276,16 +1276,19 @@ def _chat_clips(raw):
 
 @app.post("/api/assistant/chat")
 def assistant_chat():
-    """Ask the chosen provider about the clips: {messages, clips?, include_frames?} -> {reply, usage, cost}."""
+    """Ask the chosen provider about the clips: {messages, tools?, clips?, include_frames?} -> {reply, tool_calls, usage, cost}."""
     b = json_object()
     msgs = b.get("messages")
-    if not isinstance(msgs, list) or not msgs or len(msgs) > CHAT_MAX_MESSAGES:
+    try:
+        msgs = assistant.clean_messages(msgs)
+        tools = assistant.clean_tools(b.get("tools"))
+    except assistant.AssistantError as e:
+        raise InvalidRequest(str(e)) from None
+    # The chat itself keeps its stage B caps; agent rounds (tool calls and results) ride on top.
+    if sum(1 for m in msgs if m["role"] != "tool" and not m.get("tool_calls")) > CHAT_MAX_MESSAGES:
         raise InvalidRequest("La conversación no es válida.")
-    for m in msgs:
-        if (not isinstance(m, dict) or m.get("role") not in assistant.ROLES or not isinstance(m.get("content"), str)
-                or not m["content"].strip() or len(m["content"]) > CHAT_MAX_CHARS):
-            raise InvalidRequest("Un mensaje de la conversación no es válido.")
-    msgs = [{"role": m["role"], "content": m["content"]} for m in msgs]
+    if any(m["role"] == "user" and len(m["content"]) > CHAT_MAX_CHARS for m in msgs):
+        raise InvalidRequest("Un mensaje de la conversación no es válido.")
     cfg, pid, custom, key = _assistant_provider({})
     # The selected provider can change in another window between turns.
     if "destination" in b and b["destination"] != [pid, custom]:
@@ -1307,7 +1310,7 @@ def assistant_chat():
             shots = assistant_session.frames(first["asset"]["path"], first["start"], first["end"])
     try:
         out = assistant.chat(pid, cfg["model"], msgs, system=assistant_session.system_prompt(context),
-                             frames=shots, key=key, base_url=custom)
+                             frames=shots, key=key, base_url=custom, **({"tools": tools} if tools else {}))
     except assistant.AssistantError as e:
         return err(str(e), 502)
     return jsonify({**out, "private": private, "provider": pid, "sent": {"clips": used, "frames": len(shots)}})

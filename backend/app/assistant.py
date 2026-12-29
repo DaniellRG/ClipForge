@@ -7,6 +7,8 @@ arguments, are only placed in the request headers, and are scrubbed from every e
 import base64
 import ipaddress
 import json
+import re
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +18,10 @@ TIMEOUT = 120
 MAX_TOKENS = 8000
 ROLES = ("user", "assistant")
 MAX_FRAMES = 3
+# Tool calling (stage C): neutral messages also carry assistant tool_calls and tool results.
+TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{1,40}")
+MAX_TOOLS, MAX_TOOL_DESC, MAX_TOOL_SCHEMA = 48, 1000, 8000
+MAX_MESSAGES, MAX_CONTENT, MAX_TOOL_CALLS, MAX_RAW = 120, 20000, 20, 200000
 
 _PROVIDERS = {
     "claude": {"label": "Claude", "base": "https://api.anthropic.com", "local": False, "model": "claude-opus-5-6"},
@@ -84,17 +90,89 @@ def is_private(pid, custom=None):
         return False
 
 
+def _size(obj):
+    return len(json.dumps(obj, ensure_ascii=False))
+
+
+def _clean_call(c):
+    if not isinstance(c, dict) or not isinstance(c.get("id"), str) or not c["id"] or len(c["id"]) > 100:
+        raise AssistantError("Un pedido de herramienta no es válido.")
+    if not isinstance(c.get("name"), str) or not TOOL_NAME.fullmatch(c["name"]):
+        raise AssistantError("Un pedido de herramienta no es válido.")
+    args = c.get("args", {})
+    if not isinstance(args, dict) or _size(args) > MAX_CONTENT:
+        raise AssistantError("Un pedido de herramienta no es válido.")
+    return {"id": c["id"], "name": c["name"], "args": args}
+
+
+def clean_messages(messages):
+    """Validate a neutral conversation and keep only the known fields."""
+    if not messages or not isinstance(messages, list) or len(messages) > MAX_MESSAGES:
+        raise AssistantError("La conversación no es válida.")
+    out = []
+    for m in messages:
+        role = m.get("role") if isinstance(m, dict) else None
+        content = m.get("content") if isinstance(m, dict) else None
+        if role not in ("user", "assistant", "tool") or not isinstance(content, str) or len(content) > MAX_CONTENT:
+            raise AssistantError("Un mensaje de la conversación no es válido.")
+        if role == "user":
+            if not content.strip():
+                raise AssistantError("Un mensaje de la conversación no es válido.")
+            out.append({"role": "user", "content": content})
+        elif role == "assistant":
+            calls = m.get("tool_calls") or []
+            if not isinstance(calls, list) or len(calls) > MAX_TOOL_CALLS:
+                raise AssistantError("Un pedido de herramienta no es válido.")
+            msg = {"role": "assistant", "content": content, "tool_calls": [_clean_call(c) for c in calls]}
+            if not content.strip() and not msg["tool_calls"]:
+                raise AssistantError("Un mensaje de la conversación no es válido.")
+            raw = m.get("raw")
+            if raw is not None:
+                if not isinstance(raw, list) or not all(isinstance(b, dict) for b in raw) or _size(raw) > MAX_RAW:
+                    raise AssistantError("Un mensaje de la conversación no es válido.")
+                msg["raw"] = raw
+            out.append(msg)
+        else:
+            tid, name = m.get("tool_call_id"), m.get("name")
+            if not isinstance(tid, str) or not tid or not isinstance(name, str) or not TOOL_NAME.fullmatch(name):
+                raise AssistantError("Un resultado de herramienta no es válido.")
+            out.append({"role": "tool", "tool_call_id": tid, "name": name, "content": content})
+    if out[-1]["role"] not in ("user", "tool"):
+        raise AssistantError("El último mensaje tiene que ser tuyo.")
+    return out
+
+
+def clean_tools(tools):
+    """Validate the tool catalog the panel offers; None or [] means plain chat."""
+    if tools is None:
+        return []
+    if not isinstance(tools, list) or len(tools) > MAX_TOOLS:
+        raise AssistantError("La lista de herramientas no es válida.")
+    out, seen = [], set()
+    for t in tools:
+        if not isinstance(t, dict) or not isinstance(t.get("name"), str) or not TOOL_NAME.fullmatch(t["name"]) or t["name"] in seen:
+            raise AssistantError("La lista de herramientas no es válida.")
+        desc, params = t.get("description", ""), t.get("parameters")
+        if not isinstance(desc, str) or len(desc) > MAX_TOOL_DESC:
+            raise AssistantError("La lista de herramientas no es válida.")
+        if not isinstance(params, dict) or params.get("type") != "object" or _size(params) > MAX_TOOL_SCHEMA:
+            raise AssistantError("La lista de herramientas no es válida.")
+        seen.add(t["name"])
+        out.append({"name": t["name"], "description": desc, "parameters": params})
+    return out
+
+
+def _last_user(messages):
+    return max(i for i, m in enumerate(messages) if m["role"] == "user") if any(m["role"] == "user" for m in messages) else -1
+
+
 def _check(pid, model, messages, key):
     p = _provider(pid)
     if not model or not isinstance(model, str):
         raise AssistantError("Elegí un modelo en la configuración del asistente.")
     if not messages or not isinstance(messages, list):
         raise AssistantError("No hay nada para preguntar.")
-    for m in messages:
-        if not isinstance(m, dict) or m.get("role") not in ROLES or not isinstance(m.get("content"), str):
-            raise AssistantError("El mensaje no es válido.")
-    if messages[-1]["role"] != "user":
-        raise AssistantError("El último mensaje tiene que ser tuyo.")
+    messages[:] = clean_messages(messages)
     if not p["local"] and not key:
         raise AssistantError(f"Falta la clave de {p['label']}: cargala en la configuración del asistente.")
     return p
@@ -158,32 +236,82 @@ def _request(pid, path, key, custom, body=None):
         raise AssistantError(f"{p['label']} respondió algo que no entiendo.") from None
 
 
-def _openai_chat(pid, p, model, messages, system, frames, key, custom):
+def _openai_messages(messages, system, frames):
     out = [{"role": "system", "content": system}] if system else []
+    last_user = _last_user(messages)
     for i, m in enumerate(messages):
-        if i == len(messages) - 1 and frames:
+        if m["role"] == "tool":
+            out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
+        elif m["role"] == "assistant" and m.get("tool_calls"):
+            out.append({"role": "assistant", "content": m["content"] or None, "tool_calls": [
+                {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["args"])}}
+                for c in m["tool_calls"]]})
+        elif i == last_user and frames:
             parts = [{"type": "text", "text": m["content"]}]
             parts += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + _b64(f)}}
                       for f in frames]
             out.append({"role": m["role"], "content": parts})
         else:
             out.append({"role": m["role"], "content": m["content"]})
-    data = _request(pid, "/chat/completions", key, custom, {"model": model, "messages": out})
+    return out
+
+
+def _openai_calls(message):
+    calls = []
+    for c in message.get("tool_calls") or []:
+        fn = c.get("function") if isinstance(c, dict) else None
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            continue
+        raw = fn.get("arguments")
+        call = {"id": str(c.get("id") or "call_" + uuid.uuid4().hex[:12]), "name": fn["name"]}
+        try:
+            args = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+        except ValueError:
+            args = None
+        if isinstance(args, dict):
+            call["args"] = args
+        else:
+            call.update(args={}, bad_args=True)
+        calls.append(call)
+    return calls
+
+
+def _openai_chat(pid, p, model, messages, system, frames, key, custom, tools=None):
+    body = {"model": model, "messages": _openai_messages(messages, system, frames)}
+    unsupported = False
+    if tools:
+        body["tools"] = [{"type": "function", "function": t} for t in tools]
+        try:
+            data = _request(pid, "/chat/completions", key, custom, body)
+        except AssistantError as e:
+            if e.status != 400:
+                raise
+            # Many local models reject tools: keep chatting without them.
+            body.pop("tools")
+            data = _request(pid, "/chat/completions", key, custom, body)
+            unsupported = True
+    else:
+        data = _request(pid, "/chat/completions", key, custom, body)
     try:
         choice = data["choices"][0]
         text = choice["message"].get("content") or ""
+        calls = _openai_calls(choice["message"])
     except (KeyError, IndexError, TypeError, AttributeError):
         raise AssistantError(f"{p['label']} respondió algo que no entiendo.") from None
-    if choice.get("finish_reason") == "content_filter" and not text:
+    if choice.get("finish_reason") == "content_filter" and not text and not calls:
         raise AssistantError(REFUSAL)
     usage = data.get("usage") or {}
-    return {
+    out = {
         "reply": text,
+        "tool_calls": calls,
         "usage": {"input": int(usage.get("prompt_tokens") or 0), "output": int(usage.get("completion_tokens") or 0)},
         "cost": 0 if p["local"] else None,
         "free": p["local"],
         "model": data.get("model") or model,
     }
+    if unsupported:
+        out["tools_unsupported"] = True
+    return out
 
 
 # --- Claude ------------------------------------------------------------------------
@@ -210,20 +338,48 @@ def claude_cost(model, inp, out):
     return inp * price[0] / 1e6 + out * price[1] / 1e6
 
 
-def _claude_chat(p, model, messages, system, frames, key):
-    import anthropic
+def _claude_messages(messages, frames):
     msgs = []
+    last_user = _last_user(messages)
     for i, m in enumerate(messages):
-        if i == len(messages) - 1 and frames:
+        if m["role"] == "tool":
+            block = {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]}
+            if msgs and msgs[-1]["role"] == "user" and isinstance(msgs[-1]["content"], list) \
+                    and all(b.get("type") == "tool_result" for b in msgs[-1]["content"]):
+                msgs[-1]["content"].append(block)
+            else:
+                msgs.append({"role": "user", "content": [block]})
+        elif m["role"] == "assistant" and m.get("raw"):
+            # Replay Claude's own blocks unchanged (thinking signatures included).
+            msgs.append({"role": "assistant", "content": m["raw"]})
+        elif m["role"] == "assistant" and m.get("tool_calls"):
+            blocks = [{"type": "text", "text": m["content"]}] if m["content"].strip() else []
+            blocks += [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["args"]} for c in m["tool_calls"]]
+            msgs.append({"role": "assistant", "content": blocks})
+        elif i == last_user and frames:
             blocks = [{"type": "text", "text": m["content"]}]
             blocks += [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(f)}}
                        for f in frames]
             msgs.append({"role": m["role"], "content": blocks})
         else:
             msgs.append({"role": m["role"], "content": m["content"]})
-    kw = {"model": model, "max_tokens": MAX_TOKENS, "messages": msgs, "output_config": {"effort": "medium"}}
+    return msgs
+
+
+def _dump(block):
+    if hasattr(block, "model_dump"):
+        return block.model_dump(exclude_none=True)
+    return dict(vars(block))
+
+
+def _claude_chat(p, model, messages, system, frames, key, tools=None):
+    import anthropic
+    kw = {"model": model, "max_tokens": MAX_TOKENS, "messages": _claude_messages(messages, frames),
+          "output_config": {"effort": "medium"}}
     if system:
         kw["system"] = system
+    if tools:
+        kw["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]
     if model in _FALLBACK_MODELS:
         kw["betas"] = [_FALLBACK_BETA]
         kw["fallbacks"] = "default"
@@ -232,22 +388,26 @@ def _claude_chat(p, model, messages, system, frames, key):
     except anthropic.AnthropicError as e:
         raise _claude_error(e, p, key) from None
     text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
-    if resp.stop_reason == "refusal" and not text:
+    calls = [{"id": b.id, "name": b.name, "args": b.input if isinstance(b.input, dict) else {}}
+             for b in resp.content if getattr(b, "type", "") == "tool_use"]
+    if resp.stop_reason == "refusal" and not text and not calls:
         raise AssistantError(REFUSAL)
     inp, out = int(resp.usage.input_tokens or 0), int(resp.usage.output_tokens or 0)
-    return {"reply": text, "usage": {"input": inp, "output": out},
+    return {"reply": text, "tool_calls": calls, "raw": [_dump(b) for b in resp.content], "usage": {"input": inp, "output": out},
             "cost": claude_cost(resp.model, inp, out), "free": False, "model": resp.model}
 
 
 # --- Public API ----------------------------------------------------------------------
 
-def chat(pid, model, messages, system=None, frames=None, key=None, base_url=None):
-    """Send one conversation; return {reply, usage, cost, free, model}."""
+def chat(pid, model, messages, system=None, frames=None, key=None, base_url=None, tools=None):
+    """Send one conversation; return {reply, tool_calls, usage, cost, free, model} (+ raw for Claude)."""
+    messages = list(messages or [])
     p = _check(pid, model, messages, key)
+    tools = clean_tools(tools)
     frames = [f for f in (frames or []) if f][:MAX_FRAMES]
     if pid == "claude":
-        return _claude_chat(p, model, messages, system, frames, key)
-    return _openai_chat(pid, p, model, messages, system, frames, key, base_url)
+        return _claude_chat(p, model, messages, system, frames, key, tools)
+    return _openai_chat(pid, p, model, messages, system, frames, key, base_url, tools)
 
 
 def test_connection(pid, key=None, base_url=None):
