@@ -23,13 +23,25 @@ def with_source(asset, fn, proxy=False):
         raise
 
 
+def _publish(tmp, out):
+    """Move a finished cache file into place. On Windows the replace fails while another request reads the copy it already
+    published for the same asset; that copy is the same result, so keep it."""
+    try:
+        tmp.replace(out)
+    except PermissionError:
+        if not out.exists():
+            raise
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _render_cached(out, args):
     """Render to a temporary name and publish atomically, so a failed FFmpeg run never leaves a cached broken image."""
     tmp = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:8]}.tmp{out.suffix}")
     try:
         with _MEDIA_SLOTS:
             run_ffmpeg(args + [str(tmp)])
-        tmp.replace(out)
+        _publish(tmp, out)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -94,7 +106,7 @@ def peaks(asset, per_sec=20):
     txt = json.dumps(data)
     tmp = out.with_name(f".{out.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(txt)
-    tmp.replace(out)
+    _publish(tmp, out)
     return txt
 
 

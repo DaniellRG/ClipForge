@@ -109,6 +109,26 @@ def test_failed_waveform_is_not_cached(monkeypatch, tmp_path):
     assert not (config.CACHE / "peaks_4242.json").exists()
 
 
+def test_waveform_built_twice_at_once_serves_the_copy_already_published(monkeypatch, tmp_path):
+    # Windows refuses os.replace while another request is reading the published file: that copy is the same waveform
+    out = config.CACHE / "peaks_4243.json"
+    monkeypatch.setattr(media, "require_tool", lambda n: "ffmpeg")
+    def ffmpeg(cmd, text=True):
+        out.write_text('{"per_sec": 20, "peaks": [7]}')   # the other request publishes while this one decodes
+        return subprocess.CompletedProcess(cmd, 0, b"\x00\x10" * 800, b"")
+    monkeypatch.setattr(media, "run_capture", ffmpeg)
+    real_replace = Path.replace
+    def busy(self, target):
+        if Path(target) == out:
+            raise PermissionError(5, "Acceso denegado")
+        return real_replace(self, target)
+    monkeypatch.setattr(Path, "replace", busy)
+    got = json.loads(media.peaks({"id": 4243, "path": str(tmp_path / "x.mp4")}))
+    assert got["per_sec"] == 20 and got["peaks"]
+    assert json.loads(out.read_text())["peaks"] == [7]
+    assert not list(config.CACHE.glob(".peaks_4243.json.*.tmp"))
+
+
 def test_failed_thumbnail_is_not_cached(monkeypatch):
     def fail(args, *a, **k):
         Path(args[-1]).write_bytes(b"")  # ffmpeg often leaves an empty file behind
