@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.0.20
+
+### Mejorado
+
+- **«Seguir a un sujeto» con varios sujetos:** marcá a uno, tocá «Agregar otro sujeto» y marcá al siguiente (hasta 6). En cada escena la cámara sigue al que aparece y, si están juntos, al que habla, sin saltar de uno a otro todo el tiempo. Sirve para cinemáticas, entrevistas, streams y videos con varias personas.
+- **Ideas de título a partir de lo que pasa en el clip:** si el clip no tiene transcripción, primero lo escucha (solo ese tramo y en pocos segundos) y arma los títulos con el tema, los nombres, las frases fuertes y las preguntas que se dicen.
+- **Si el clip no tiene voz, te pregunta de qué trata** y arma los títulos con tu respuesta, en lugar de inventar títulos con «este video».
+- Un nombre de archivo genérico (stream, gameplay, clip, «Grabación de pantalla…») ya no le gana a lo que se dice en el clip.
+
 ## 1.0.19
 
 ### Mejorado
