@@ -1041,6 +1041,7 @@ def hooks(aid):
     seed = request_integer(request.args.get("seed", request.args.get("page", 0)), "La tanda de ideas")
     if seed < 0:
         raise InvalidRequest("La tanda de ideas no es válida.")
+    key = None
     if request.args.get("start") is None and request.args.get("end") is None:
         segs = q("SELECT text FROM segments WHERE asset_id=? ORDER BY start_ms", (aid,))
     else:
@@ -1049,9 +1050,41 @@ def hooks(aid):
         if a_ms < 0 or b_ms <= a_ms:
             raise InvalidRequest("El tramo para buscar momentos no es válido.")
         segs = q("SELECT text FROM segments WHERE asset_id=? AND end_ms>? AND start_ms<? ORDER BY start_ms", (aid, a_ms, b_ms))
+        key = (aid, a_ms, b_ms)
     text = " ".join(s["text"] for s in segs)
+    listened = bool(segs) or bool(a["transcribed"])
+    if not segs and key in _HEARD:
+        text, listened = _HEARD[key], True
     r = titles.generate(a["name"] or "", text, seed)
-    return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]], "page": seed})
+    return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]],
+                    "page": seed, "speech": r["speech"], "listened": listened})
+
+
+# What a clip range said, heard for title ideas only (not stored as the asset's transcript).
+_HEARD = {}
+_HEARD_MAX, LISTEN_MAX_S = 32, 180
+
+
+@app.post("/api/assets/<int:aid>/listen")
+def listen(aid):
+    """Transcribe only a clip's range (at most its first LISTEN_MAX_S seconds) so title ideas know what it is about."""
+    a = need_asset(aid)
+    b = json_object()
+    start = request_number(b.get("start"), "El inicio")
+    end = request_number(b.get("end"), "El final")
+    if start < 0 or end <= start:
+        raise InvalidRequest("El tramo para escuchar no es válido.")
+    language, model = _whisper_language(b.get("language")), _whisper_model(b.get("model"))
+    key = (aid, int(start * 1000), int(end * 1000))
+
+    def run(upd):
+        text = ai.transcribe_range(a["path"], float(start), float(min(end - start, LISTEN_MAX_S)),
+                                   lambda p=None, m=None: upd(p, m), language, model) if a["has_audio"] else ""
+        while len(_HEARD) >= _HEARD_MAX:
+            _HEARD.pop(next(iter(_HEARD)))
+        _HEARD[key] = text
+        return {"speech": bool(text.strip())}
+    return jsonify({"job_id": start_job("listen", run)})
 
 
 def _score_asset(aid, count, tmin, tmax, upd, replace=True, heatmap=None):

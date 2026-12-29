@@ -965,7 +965,20 @@ export async function openHooks(clip, addText) {
   const url = page => `/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}&seed=${page}`;
   let r, page = 0, filter = 'Todas';
   try { r = await api(url(page)); } catch (e) { return toast(e.message, 'err'); }
-  if (!r.ideas || !r.ideas.length) return toast('No pude generar ideas para este video.');
+  const asset = assetById(clip.asset);
+  if (!r.listened && asset && asset.has_audio) {
+    // First listen to what this clip says (only its range), so the ideas are about the clip and not the file name.
+    try {
+      await runJob('Escuchando el clip para entender de qué trata…', `/api/assets/${clip.asset}/listen`,
+        { start: clip.in, end: clip.in + clip.dur * (clip.speed || 1), language: S.settings.lang || null, model: S.settings.whisper });
+      r = await api(url(page));
+    } catch (e) { return; }
+  }
+  if (!r.ideas || !r.ideas.length) {
+    return toast(r.speech === false
+      ? 'No escuché voz en este clip, así que no sé de qué trata. Ponele al video un nombre que lo describa y probá de nuevo.'
+      : 'No pude generar ideas para este clip.');
+  }
   const chips = h('div', { class: 'seg' }), list = h('div', { class: 'list' });
   let m;
   const draw = () => {

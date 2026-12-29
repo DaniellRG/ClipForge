@@ -1688,6 +1688,15 @@ def main():
             page.wait_for_timeout(300)
             cleared = page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !c.keys; })")
             step("undo removes the subject-follow camera", cleared)
+            # --- title ideas: a clip whose asset already has a transcript opens the ideas without listening again ---
+            listens = []
+            page.on("request", lambda rq: listens.append(rq.url) if rq.method == "POST" and rq.url.endswith("/listen") else None)
+            page.locator("#library [data-tool=titles]").click()
+            ideas = page.locator(".modal", has_text="Ideas de título")
+            ideas.wait_for(timeout=10000)
+            n_ideas = ideas.locator(".it").count()
+            step("Ideas de título uses the existing transcript (no listening job) and shows ideas", n_ideas > 0 and not listens, f"ideas={n_ideas} listens={listens}")
+            ideas.get_by_role("button", name="Cerrar", exact=True).last.click()
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- export, then cancel a second export ---

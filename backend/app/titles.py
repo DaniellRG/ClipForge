@@ -47,6 +47,10 @@ _NOISE_SEG = re.compile(r"^\W*(clip|parte|part|short|shorts|ep|episodio|cap|cap�
 _JUNK_NAME = re.compile(r"^(vid|img|mov|pxl|dsc|mvi|screen ?recording|screenrecording|grabaci[oó]n|captura|untitled|"
                         r"sin t[ií]tulo|video|v[ií]deo|clip|final|new|nuevo|export|render|output|whatsapp)\b"
                         r"[\s_\-.:\d]*$", re.I)
+# A name made only of these words (plus numbers and dates) says nothing about the clip.
+_GENERIC_WORDS = {"stream", "streams", "directo", "live", "gameplay", "partida", "video", "vídeo", "clip", "clips",
+                  "grabación", "grabacion", "pantalla", "screen", "recording", "captura", "de", "del", "mi", "my",
+                  "nuevo", "new", "final", "parte", "part", "highlights", "momentos", "vod", "twitch", "kick", "youtube"}
 _EXT = re.compile(r"\.(mp4|mov|mkv|webm|avi|m4v|mpg|mpeg|flv|wmv|mp3|wav|m4a|jpg|jpeg|png|gif)$", re.I)
 _FIXES = {"mistery": "Mystery", "misterybox": "Mystery Box", "mysterybox": "Mystery Box", "pokemon": "Pokémon",
           "youtuber": "YouTuber"}
@@ -202,10 +206,115 @@ def _topic_from_transcript(text):
     return best
 
 
+# ---------- what the clip says ----------
+_PHRASE_JOIN = {"de", "del"}
+_WORD = re.compile(r"[\wáéíóúüñÁÉÍÓÚÜÑ]+")
+
+
+def _content_word(low):
+    return len(low) >= 4 and low not in _STOP and not low.isdigit()
+
+
+def _key_phrase(sents):
+    """The most repeated phrase of 1-3 content words ("cueva del dragón"), or None."""
+    counts = {}
+    for snt in sents:
+        toks = [t.lower() for t in _WORD.findall(snt)]
+        for i in range(len(toks)):
+            for n in (1, 2, 3):
+                g = toks[i:i + n]
+                if len(g) < n or not _content_word(g[0]) or not _content_word(g[-1]):
+                    continue
+                if any(not _content_word(w) and w not in _PHRASE_JOIN for w in g[1:-1]):
+                    continue
+                counts[" ".join(g)] = counts.get(" ".join(g), 0) + 1
+    best = None
+    for ph, c in counts.items():
+        words = sum(1 for w in ph.split() if _content_word(w))
+        if words > 1 and c < 2:
+            continue
+        score = c * (1 + 0.6 * (words - 1))
+        if not best or score > best[0] or (score == best[0] and len(ph) > len(best[1])):
+            best = (score, ph)
+    if not best or best[0] < 2:
+        return None
+    return _as_said(best[1], sents)
+
+
+def _as_said(phrase, sents):
+    """The phrase with the capitals it was said with most often inside a sentence ("Minecraft hardcore")."""
+    forms = {}
+    pat = re.compile(r"(?<![\wáéíóúüñ])" + re.escape(phrase) + r"(?![\wáéíóúüñ])", re.I)
+    for snt in sents:
+        for m in pat.finditer(snt):
+            if m.start() > 0:
+                forms[m.group(0)] = forms.get(m.group(0), 0) + 1
+    return max(forms, key=lambda f: (forms[f], f)) if forms else phrase
+
+
+def _names(sents):
+    """Proper names said in the clip (capitalised inside a sentence), most frequent first."""
+    seen = {}
+    for snt in sents:
+        toks = _WORD.findall(snt)
+        run = []
+        for i, t in enumerate(toks + [""]):
+            if i and t[:1].isupper() and len(t) >= 3 and t.lower() not in _STOP:
+                run.append(t)
+                continue
+            if run:
+                seen[" ".join(run)] = seen.get(" ".join(run), 0) + 1
+                run = []
+    return [n for n, _ in sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def _strong_line(sents):
+    """A short line worth quoting: an exclamation or a surprise, 3-10 words, without its marks."""
+    best = None
+    for snt in sents:
+        line = snt.strip().strip("¡!¿?.…").strip()
+        n = len(line.split())
+        if not 3 <= n <= 10:
+            continue
+        low = line.lower()
+        score = (2 if "!" in snt else 0) + (1 if any(re.search(pat, low) for pat, _ in _WOW) else 0)
+        if score and (not best or (score, -n) > best[0]):
+            best = ((score, -n), line[0].upper() + line[1:])
+    return best[1] if best else None
+
+
+def _asked(sents):
+    """A question said in the clip, 3-10 words, as «¿...?»."""
+    for snt in sents:
+        if snt.rstrip().endswith("?") and 3 <= len(snt.split()) <= 10:
+            q = snt.strip().lstrip("¿").rstrip("?").strip()
+            return f"¿{q[0].upper()}{q[1:]}?"
+    return None
+
+
+def content(text):
+    """What a transcript is about: key phrase, names, a line to quote and a question asked."""
+    sents = _sentences(text)
+    return {"phrase": _key_phrase(sents), "names": _names(sents), "quote": _strong_line(sents), "question": _asked(sents)}
+
+
+def _article(phrase):
+    head = phrase.split()[0].lower()
+    plural = head.endswith("s")
+    stem = head[:-1] if plural else head
+    if stem.endswith(("a", "ción", "sión", "dad")):
+        return "las" if plural else "la"
+    if stem.endswith("o"):
+        return "los" if plural else "el"
+    return None
+
+
+
 def analyze(name, text=""):
     """Everything the formulas can use, from the video name (strongest) and the transcript."""
     clean = _clean_name(name)
     junk = (not clean) or _JUNK_NAME.match(clean) or len(re.findall(r"[A-Za-zÁÉÍÓÚáéíóúñÑ]", clean)) < 3
+    junk = junk or all(w in _GENERIC_WORDS for w in re.findall(r"[^\W\d_]+", clean.lower()))
     money, vs, rest = [], [], "" if junk else clean
     m = _MONEY_VS.search(rest)
     if m:
@@ -245,6 +354,10 @@ def analyze(name, text=""):
     if vs and not money:
         topic_text = f"{vs[0]} vs {vs[1]}"
         det = None
+    said = content(text)
+    spoken = False
+    if not topic_text and said["phrase"]:
+        topic_text, det, spoken = said["phrase"], _article(said["phrase"]), True
     if not topic_text:
         topic_text = _topic_from_transcript(text) or "este video"
         det = "este" if topic_text == "este video" else None
@@ -274,7 +387,9 @@ def analyze(name, text=""):
     return {"clean": clean, "topic": t["text"], "topic_short": t["short"], "the": t["the"], "the_short": t["the_short"],
             "money": money, "vs": vs, "duration": dur, "duration_phrase": dur_phrase, "verb": verb, "top_n": top_n,
             "wow": wow, "best": best, "versus": versus,
-            "personal": det in _POSS or topic_text == "video"}
+            "personal": det in _POSS or topic_text == "video", "spoken": spoken, "named": not junk,
+            "quote": said["quote"], "question": said["question"],
+            "name": next((n for n in said["names"] if n.lower() not in t["text"].lower()), None)}
 
 
 # ---------- formulas ----------
@@ -366,6 +481,13 @@ FORMULAS = [
     ("Reacción", "¡{best}! Mira lo que salió en {the}"),
     ("Reacción", "Así conseguí {best} en {the}"),
     ("Reacción", "Esto me dejó en shock: {topic}"),
+    # From what the clip says
+    ("Reacción", "«{quote}» en {the}"),
+    ("Curiosidad", "{topic}: «{quote}»"),
+    ("Pregunta", "{topic}: {question}"),
+    ("Pregunta", "{question} Lo intenté en {the}"),
+    ("Curiosidad", "{name} en {the}: nadie esperaba esto"),
+    ("Reacción", "Lo que pasó con {name} en {the}"),
 ]
 _SLOT = re.compile(r"\{(\w+)\}")
 _BASE_GAP = {"Curiosidad": 2.5, "Advertencia": 2.2, "Pregunta": 2.0, "Reto/Experimento": 2.0, "Reacción": 1.8,
@@ -378,7 +500,8 @@ def _slots(a, mode):
     short = mode == "short"
     s = {"topic": a["topic_short"] if short else a["topic"], "the": a["the_short"] if short else a["the"],
          "dur": a["duration"], "dur_phrase": a["duration_phrase"], "verb": a["verb"], "wow": a["wow"],
-         "best": a["best"], "n": str(a["top_n"]) if a["top_n"] else None}
+         "best": a["best"], "n": str(a["top_n"]) if a["top_n"] else None,
+         "quote": a["quote"], "question": a["question"], "name": a["name"]}
     ms = sorted(a["money"], key=_money_value)
     if ms:
         s["money"] = ms[-1]
@@ -425,6 +548,7 @@ def _score(t, typ, used):
     spec += 1.5 if "wow" in used else 0
     spec += 1 if re.search(r"\d", t) else 0
     spec += 1 if used & {"topic", "the"} else 0
+    spec += 2.5 if used & {"quote", "question", "name"} else 0
     gap = _BASE_GAP[typ] + 0.6 * min(3, len(_GAP_WORDS.findall(t)))
     n = len(t)
     ln = 1.0 if 40 <= n <= 60 else 0.6 + 0.4 * (n - 30) / 10 if n < 40 else 1 - 0.4 * (n - 60) / 10
@@ -443,10 +567,11 @@ def _candidates(a, text):
                 continue
             if a["versus"] and "vs" in need and need & {"topic", "the"}:
                 continue  # the topic already is the comparison
-            if a["personal"] and "money" not in need and re.search(r"compr|pag|gast|cuest|vale|estafa|usas|\bus[ée]\b", tpl, re.I):
-                continue  # buying advice makes no sense for "mi primer video"
+            if (a["personal"] or a["spoken"]) and "money" not in need and re.search(r"compr|pag|gast|cuest|vale|estafa|usas|\bus[ée]\b", tpl, re.I):
+                continue  # buying advice makes no sense for "mi primer video" or a gameplay
             t = _finish(tpl.format(**s))
-            if _valid(t, sents):
+            quoted = {_norm(s[k]) for k in ("quote", "question") if k in need}
+            if _valid(t, [x for x in sents if _norm(x) not in quoted]):
                 sc = _score(t, typ, need) + (1 if mode == "full" else 0)
                 if not best or sc > best[0]:
                     best = (sc, t)
@@ -458,8 +583,13 @@ def _candidates(a, text):
 
 
 def generate(name, text="", seed=0, limit=PAGE):
-    """Ideas for one page; a different `seed` gives the next batch. Returns {topic, topic_short, ideas}."""
+    """Ideas for one page; a different `seed` gives the next batch. Returns {topic, topic_short, ideas, speech}.
+
+    With no speech and a meaningless file name there is nothing to build on, so no ideas are made up."""
     a = analyze(name, text)
+    speech = bool((text or "").strip())
+    if not speech and not a["named"]:
+        return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": [], "speech": False}
     cands = _candidates(a, text)
     by_type = {}
     for c in sorted(cands, key=lambda c: (-c["score"], c["text"])):
@@ -469,8 +599,8 @@ def generate(name, text="", seed=0, limit=PAGE):
     for i in range(max((len(v) for v in by_type.values()), default=0)):
         flat += [by_type[k][i] for k in order if i < len(by_type[k])]
     if not flat:
-        return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": []}
+        return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": [], "speech": speech}
     start = (seed * limit) % len(flat)
     page = [flat[(start + i) % len(flat)] for i in range(min(limit, len(flat)))]
     page.sort(key=lambda c: (-c["score"], c["text"]))
-    return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": page}
+    return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": page, "speech": speech}

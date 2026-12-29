@@ -165,6 +165,28 @@ def transcribe(aid, upd, language=None, model=None):
     return {"segments": n, "language": detected_language}
 
 
+def transcribe_range(path, start, seconds, upd, language=None, model=None):
+    """Text said between `start` and `start + seconds` (nothing is stored): enough to know what a clip is about."""
+    try:
+        WhisperModel = _whisper_model_class()
+    except ImportError:
+        raise RuntimeError("Falta faster-whisper. Ejecutá install.bat de nuevo o: pip install faster-whisper")
+    upd(5, "Escuchando el clip…")
+    audio = decode_audio(path, start=start, seconds=seconds)
+    upd(20, "Cargando modelo de IA (la primera vez se descarga)…")
+    m = _load_whisper(WhisperModel, model or WHISPER_MODEL)
+    try:
+        segs, _ = m.transcribe(audio, language=language or None, vad_filter=True, beam_size=1)
+        out = []
+        for sg in segs:
+            if sg.text.strip():
+                out.append(sg.text.strip())
+            upd(25 + 70 * min(1, sg.end / max(1, seconds)), "Entendiendo de qué trata…")
+    finally:
+        _release_whisper_later()
+    return " ".join(out)
+
+
 def _run_transcription(m, audio, language, a, upd):
     segs, info = m.transcribe(audio, language=language or None, vad_filter=True, beam_size=1, word_timestamps=True)
     dur = max(1, a["duration_ms"] / 1000)

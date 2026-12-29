@@ -90,7 +90,7 @@ def test_grammar_is_clean(name, text):
             assert not re.search(r"\b(\w+) \1\b", t, re.I), t
             assert not re.search(r"\b(de|a) el\b", t, re.I), t
             assert not re.search(r"\s[,.:;?!]", t) and not t.endswith((":", ",")), t
-            assert t[0] in "¿¡" or t[0].isupper() or t[0].isdigit() or t[0] == "$" \
+            assert t[0] in "¿¡«" or t[0].isupper() or t[0].isdigit() or t[0] == "$" \
                    or re.match(r"[a-z]+[A-Z]", t), t
 
 
@@ -188,3 +188,93 @@ def test_route_unknown_asset_is_404(client):
 def test_route_bad_range_or_seed_is_400(client, q):
     aid = _asset()
     assert client.get(f"/api/assets/{aid}/hooks?{q}").status_code == 400
+
+
+# ---------- ideas from what the clip says (smart-titles S1, S2) ----------
+
+GAMEPLAY = ("Bueno chicos, hoy entramos a la cueva del dragón. La cueva del dragón es enorme. "
+            "Cuidado que viene Malenia por la izquierda. ¡No puede ser, me mató de un golpe! "
+            "¿Cómo se le gana a Malenia? Volvemos a la cueva del dragón con más vida.")
+
+
+def test_the_topic_is_a_key_phrase_of_what_is_said_not_one_word():
+    a = titles.analyze("VID_20251228_101010.mp4", GAMEPLAY)
+    assert a["topic"].lower() == "cueva del dragón"
+
+
+def test_content_finds_names_a_strong_line_and_a_question():
+    c = titles.content(GAMEPLAY)
+    assert "Malenia" in c["names"]
+    assert c["quote"] == "No puede ser, me mató de un golpe"
+    assert c["question"] == "¿Cómo se le gana a Malenia?"
+
+
+def test_ideas_quote_the_strong_line_and_use_the_question_and_the_names():
+    texts = [i["text"] for seed in range(3) for i in titles.generate("VID_20251228_101010.mp4", GAMEPLAY, seed)["ideas"]]
+    assert any("«No puede ser, me mató de un golpe»" in t for t in texts), texts
+    assert any("¿Cómo se le gana a Malenia?" in t for t in texts), texts
+    assert any("Malenia" in t and "«" not in t and "¿Cómo" not in t for t in texts), texts
+    assert not any("este video" in t.lower() for t in texts), texts
+
+
+def test_no_speech_and_a_meaningless_name_gives_no_made_up_ideas():
+    r = titles.generate("VID_20251228_101010.mp4", "")
+    assert r["speech"] is False and r["ideas"] == []
+
+
+def test_a_good_name_without_speech_still_gives_ideas():
+    r = titles.generate("Probé el iPhone 17 por 30 días", "")
+    assert r["speech"] is False and r["ideas"]
+
+
+def test_route_tells_when_the_range_was_not_listened_to_yet(client):
+    aid = _asset("VID_20251228_101010.mp4")
+    r = client.get(f"/api/assets/{aid}/hooks?start=0&end=30").get_json()
+    assert r["listened"] is False and r["ideas"] == [] and r["speech"] is False
+
+
+def test_listen_transcribes_only_the_clip_range_and_hooks_reuse_it(client, monkeypatch):
+    from app import ai
+    from conftest import wait_job
+    calls = []
+
+    def fake(path, start, seconds, upd, *language_and_model):
+        calls.append((path, start, seconds))
+        return GAMEPLAY
+    monkeypatch.setattr(ai, "transcribe_range", fake)
+    aid = _asset("VID_20251228_101010.mp4")
+    job = client.post(f"/api/assets/{aid}/listen", json={"start": 10, "end": 400})
+    assert job.status_code == 200
+    done = wait_job(job.get_json()["job_id"], 30)
+    assert done["status"] == "done", done
+    assert calls == [("x.mp4", 10.0, 180.0)]          # at most the first 180 s of the range
+    r = client.get(f"/api/assets/{aid}/hooks?start=10&end=400").get_json()
+    assert r["listened"] is True and r["speech"] is True and "Malenia" in r["text"]
+    assert r["topic"].lower() == "cueva del dragón" and r["ideas"]
+    again = client.get(f"/api/assets/{aid}/hooks?start=10&end=400&seed=1").get_json()
+    assert again["ideas"] and len(calls) == 1          # "Más ideas" does not listen again
+
+
+def test_a_range_with_transcript_counts_as_listened(client):
+    aid = _asset(segs=[(0, 4000, "No puede ser, es increíble.")])
+    assert client.get(f"/api/assets/{aid}/hooks?start=0&end=10").get_json()["listened"] is True
+
+
+@pytest.mark.parametrize("body, msg", [
+    ({"start": -1, "end": 10}, "tramo"),
+    ({"start": 10, "end": 5}, "tramo"),
+    ({"start": "a", "end": 5}, "inicio"),
+])
+def test_listen_rejects_bad_ranges(client, body, msg):
+    aid = _asset()
+    r = client.post(f"/api/assets/{aid}/listen", json=body)
+    assert r.status_code == 400 and msg in r.get_json()["error"].lower()
+
+
+STREAM = ("Hola gente, bienvenidos al stream. Hoy jugamos Minecraft hardcore. En Minecraft hardcore si morís se termina todo. "
+          "¡No lo puedo creer, encontré diamantes! ¿Ustedes qué harían con los diamantes?")
+
+
+@pytest.mark.parametrize("name", ["stream.mp4", "Gameplay 3.mp4", "directo", "Clip 2", "Grabación de pantalla 2025-12-28"])
+def test_a_generic_name_gives_way_to_what_is_said_keeping_its_capitals(name):
+    assert titles.analyze(name, STREAM)["topic"] == "Minecraft hardcore"
