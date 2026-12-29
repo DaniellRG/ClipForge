@@ -985,7 +985,7 @@ def reframe(aid):
     def run(upd):
         data = faces.analyze(a["proxy_path"] or a["path"], start, end, f"a{aid}", lambda p, m: upd(p, m))
         if not data["persons"]:
-            return {"keys": None, "persons": 0, "message": "No detecté rostros de frente en este tramo."}
+            return {"keys": None, "persons": 0, "message": "No detecté rostros en este tramo. Si es un personaje de juego o alguien de espaldas, usá «Seguir a un sujeto»."}
         keys = faces.keyframes(data, mode, who, end - start)
         return {"keys": [[round(start + t, 3), round(cx, 4)] for t, cx in keys], "persons": len(data["persons"]),
                 "pct": [p["pct"] for p in data["persons"]]}

@@ -4,6 +4,9 @@ from pathlib import Path
 from .config import THUMBS
 
 HZ = 4  # muestras por segundo
+MODELS = Path(__file__).parent / "models"
+YUNET_MODEL = MODELS / "face_detection_yunet_2023mar.onnx"
+CUT_CORREL = 0.5   # same shot-change test as tracking.py
 
 
 FIX_MSG = ("Tu OpenCV es una versión incompatible (hace falta la 4.x, no la 5). Cerrá run.bat, ejecutá "
@@ -36,14 +39,13 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError("No pude abrir el video para detectar rostros.")
-    cas = cv2.CascadeClassifier(str(Path(__file__).parent / "models" / "haarcascade_frontalface_default.xml"))
-    if cas.empty():
-        raise RuntimeError("No pude cargar el detector de rostros (backend/app/models).")
     fw, fh = cap.get(3), cap.get(4)
     sc = 480 / fw
+    size = (480, int(fh * sc))
+    detect = _face_detector(cv2, size)
 
     def small(f):
-        return cv2.cvtColor(cv2.resize(f, (480, int(fh * sc))), cv2.COLOR_BGR2GRAY)
+        return cv2.cvtColor(cv2.resize(f, size), cv2.COLOR_BGR2GRAY)
 
     def seek_grab(sec):
         cap.set(cv2.CAP_PROP_POS_MSEC, sec * 1000)
@@ -79,16 +81,22 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
                 last["frame"] = (f, small(f))
             return last["frame"]
 
-    persons, n = [], int((end_s - start_s) * HZ)
+    persons, n, cuts, prev_hist = [], int((end_s - start_s) * HZ), set(), None
     for i in range(n):
         t = start_s + i / HZ
         f, g = grab(t)
         if g is None:
             break
+        c = cv2.resize(f, size)
+        hist = cv2.calcHist([cv2.resize(g, (96, 54))], [0], None, [32], [0, 256])
+        hist = cv2.normalize(hist, hist).flatten()
+        if prev_hist is not None and cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL) < CUT_CORREL:
+            cuts.add(i)
+        prev_hist = hist
         _, g2 = grab(t + 0.12)
         H, W = g.shape
         used = set()
-        for (x, y, w, h) in cas.detectMultiScale(g, 1.1, 6, minSize=(28, 28)):
+        for (x, y, w, h) in detect(c, g):
             cx, cy = (x + w / 2) / W, (y + h / 2) / H
             best, bd = None, 0.15
             for k, p in enumerate(persons):
@@ -130,8 +138,29 @@ def analyze(video_path, start_s, end_s, cid, upd=None):
             cv2.putText(img, str(p["id"] + 1), (x1 + 6, y1 + 34), cv2.FONT_HERSHEY_DUPLEX, 1.2, (255, 255, 255), 2)
         cv2.imwrite(str(THUMBS / f"faces_{cid}.jpg"), img)
     cap.release()
-    data = {"persons": out, "n": n}
+    data = {"persons": out, "n": n, "cuts": sorted(cuts)}
     return data
+
+
+def _face_detector(cv2, size):
+    """detect(color, gray) -> [(x, y, w, h)]. YuNet (bundled, MIT) finds profiles, small faces and several people;
+    the older Haar cascade, which only sees frontal faces, is the fallback."""
+    if hasattr(cv2, "FaceDetectorYN") and YUNET_MODEL.is_file():
+        try:
+            yn = cv2.FaceDetectorYN.create(str(YUNET_MODEL), "", size, 0.6, 0.3, 50)
+
+            def detect(color, gray):
+                if color is None:
+                    return []
+                _, found = yn.detect(color)
+                return [] if found is None else [tuple(int(round(v)) for v in r[:4]) for r in found if r[2] >= 12]
+            return detect
+        except Exception:
+            pass
+    cas = cv2.CascadeClassifier(str(MODELS / "haarcascade_frontalface_default.xml"))
+    if cas.empty():
+        raise RuntimeError("No pude cargar el detector de rostros (backend/app/models).")
+    return lambda color, gray: cas.detectMultiScale(gray, 1.1, 6, minSize=(28, 28))
 
 
 def _pos(p, n):
@@ -166,19 +195,14 @@ def keyframes(data, layout, who, dur_s):
     pos = [_pos(p, n) for p in persons]
     spk = [min(who, len(persons) - 1)] * n if layout == "person" else speakers(persons, n)
     seq = [pos[spk[i]][i] for i in range(n)]
-    cam, moving, keys = seq[0], False, []
-    for i in range(n):
-        d = seq[i] - cam
-        if not moving and abs(d) > 0.06:
-            moving = True
-        if moving:
-            cam += d * 0.4
-            if abs(seq[i] - cam) < 0.02:
-                moving = False
-        keys.append((i / HZ, cam))
-    keys[-1] = (dur_s, keys[-1][1])
-    slim = [keys[0]] + [keys[i] for i in range(1, len(keys) - 1) if not (keys[i - 1][1] == keys[i][1] == keys[i + 1][1])] + [keys[-1]]
-    return slim[:: 2] + [slim[-1]] if len(slim) > 90 else slim
+    from .tracking import camera_keys      # tracking imports this module
+    # A scene cut is a jump, not a slow pan across the cut.
+    slim = camera_keys(seq, set(data.get("cuts") or []), HZ, dur_s)
+    if len(slim) <= 90:
+        return slim
+    keep = {k for k in range(1, len(slim)) if slim[k][0] - slim[k - 1][0] <= 0.05}   # both keys of a jump
+    keep |= {k - 1 for k in keep}
+    return [k for i, k in enumerate(slim) if i % 2 == 0 or i in keep or i == len(slim) - 1]
 
 
 def x_expr(keys, W, cw):

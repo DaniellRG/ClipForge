@@ -11,7 +11,7 @@ Branch: feat/subject-tracking · Delivery: ask-on-risk · Runners: `pytest` (bac
 
 ## Tasks
 - [x] T1 — S1, S2: `tracking.py` (sequential sampling, forward/backward tracking, cut detection, re-acquisition, motion fallback, camera keys with jumps) + endpoint `POST /api/assets/<id>/track` + tests on synthetic videos. Route: inline. Evidence: 10 tests in test_tracking.py; 60 s 1080p tracked in 7.5 s.
-- [ ] T2 — S3: YuNet in `faces.analyze` with Haar fallback; cut-aware `keyframes`. Route: inline.
+- [x] T2 — S3: YuNet in `faces.analyze` with Haar fallback; cut-aware `keyframes`. Route: inline. Evidence: 4 new tests in test_faces_speed.py (YuNet on colour frames, Haar fallback, real model loads, cut jump).
 - [ ] T3 — S4: dialog + action + inspector/IA buttons + e2e step; THIRD-PARTY-NOTICES for the two models. Route: inline.
 
 ## Log
