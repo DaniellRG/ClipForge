@@ -4,7 +4,7 @@ import { S, undo as undoStep } from './store.js';
 import { api } from './api.js';
 import { h, icon, hydrate, toast, confirmBox, labelFor } from './util.js';
 import { chatClips, costLabel, privacyLine, QUICK_PROMPTS, trimHistory, toolTurn, toolResult, runMemory, addCost, MAX_ROUNDS } from './assistant_logic.js';
-import { TOOLS, MAX_CALLS_PER_RUN } from './agent_schema.js';
+import { TOOLS, READ_TOOLS, MAX_CALLS_PER_RUN } from './agent_schema.js';
 import { runTool } from './agent_tools.js';
 
 let ui = null;
@@ -194,7 +194,7 @@ async function send(text) {
           status(`Trabajando: ${call.name.replace(/_/g, ' ')}…`);
           res = await runTool(call.name, call.args, { signal: ctl.signal });
         }
-        if (res.ok && call.name !== 'get_project' && call.name !== 'select_clip') done.push(res.summary);
+        if (res.ok && !READ_TOOLS.has(call.name) && call.name !== 'select_clip') done.push(res.summary);
         if (call.name !== 'get_project' || !res.ok) actionItem(list, res.ok, res.ok ? res.summary : `${call.name}: ${res.error}`);
         results.push(toolResult(call, res));
       }

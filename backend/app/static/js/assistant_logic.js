@@ -96,3 +96,31 @@ export function addCost(total, out) {
     private: out.private,
   };
 }
+
+// ---------- what the agent reads about a clip ----------
+const r2 = n => Math.round(n * 100) / 100;
+const TRANSCRIPT_BUDGET = 14000;
+
+// Source seconds of the clip's media that fall inside the clip, as timeline seconds.
+export function timesInClip(clip, times) {
+  const speed = clip.speed || 1, end = clip.start + clip.dur;
+  return (times || []).map(t => clip.start + (t - (clip.in || 0)) / speed)
+    .filter(t => t >= clip.start - 1e-6 && t <= end + 1e-6).map(r2);
+}
+
+// The phrases said inside the clip, clamped to it, in timeline seconds; cut short to fit one tool result.
+export function clipTranscript(clip, segments) {
+  const speed = clip.speed || 1, a = clip.start, b = clip.start + clip.dur;
+  const at = ms => clip.start + (ms / 1000 - (clip.in || 0)) / speed;
+  const out = [];
+  let size = 0, truncated = false;
+  for (const s of segments || []) {
+    const text = (s.text || '').trim();
+    if (!text || at(s.end_ms) <= a || at(s.start_ms) >= b) continue;
+    const seg = { start: r2(Math.max(a, at(s.start_ms))), end: r2(Math.min(b, at(s.end_ms))), text: text.slice(0, 300) };
+    size += JSON.stringify(seg).length + 1;
+    if (size > TRANSCRIPT_BUDGET) { truncated = true; break; }
+    out.push(seg);
+  }
+  return truncated ? { segments: out, truncated } : { segments: out };
+}

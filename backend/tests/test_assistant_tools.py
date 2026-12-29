@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import assistant, main, secret_store
+from app import assistant, assistant_session, main, secret_store
 
 KEY = "sk-test-SECRET-0123456789"
 TOOLS = [{"name": "split_clip", "description": "Corta un clip.",
@@ -214,3 +214,9 @@ def test_the_agent_gets_editing_instructions_only_with_tools(client, monkeypatch
     assert "get_project" in systems[0]
     assert "solo cuando" in systems[0].lower()
     assert "get_project" not in systems[1]
+
+
+def test_the_agent_prompt_has_recipes_for_funny_and_serious_edits():
+    text = assistant_session.system_prompt("", agent=True).lower()
+    for word in ("gracioso", "serio", "read_transcript", "add_clip"):
+        assert word in text, word

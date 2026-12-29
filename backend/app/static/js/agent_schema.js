@@ -64,11 +64,26 @@ export const TOOLS = [
     { clip_id: clipId, layout: oneOf(['fill', 'fit', 'blur'], 'fill llena el cuadro, fit muestra todo, blur agrega fondo desenfocado.') }),
   tool('auto_pace', 'Corta un clip cada pocos segundos y alterna zooms para dar ritmo; no cambia la duración total.', { clip_id: clipId }),
   tool('select_clip', 'Selecciona un clip para que la persona lo vea.', { clip_id: clipId }),
+  tool('read_transcript', 'Devuelve lo que se dice en un clip de video, frase por frase, con su inicio y fin en la línea de tiempo. Transcribe el video si hace falta.',
+    { clip_id: clipId }),
+  tool('find_scenes', 'Devuelve los cambios de escena (cortes de cámara) dentro de un clip de video, en segundos de la línea de tiempo.', { clip_id: clipId }),
+  tool('find_strong_moments', 'Devuelve los momentos fuertes (gritos, risas, golpes) de un clip de video, en segundos de la línea de tiempo.', { clip_id: clipId }),
+  tool('find_best_clips', 'Busca en un medio de la biblioteca los mejores momentos para publicar como clips cortos; devuelve título, inicio y fin en segundos del medio original y un puntaje.',
+    { media_id: num('Id del medio (ver get_project).', 1, 1e9), count: num('Cuántos clips buscar.', 1, 10),
+      min: num('Duración mínima de cada clip, en segundos.', 3, 600), max: num('Duración máxima de cada clip, en segundos.', 5, 900) }, ['media_id']),
+  tool('add_clip', 'Agrega al final de la línea de tiempo un clip con el tramo «from»–«to» (segundos del medio original) de un medio de la biblioteca.',
+    { media_id: num('Id del medio (ver get_project).', 1, 1e9), from: num('Inicio en el medio original, en segundos.', 0, MAX_TIME),
+      to: num('Fin en el medio original, en segundos.', 0, MAX_TIME) }),
 ];
+
+// Tools that only look; they are not listed as changes of the run.
+export const READ_TOOLS = new Set(['get_project', 'read_transcript', 'find_scenes', 'find_strong_moments', 'find_best_clips']);
 
 // Rules that involve two arguments; each returns an error message or nothing.
 const CROSS_CHECKS = {
   delete_range: a => a.to <= a.from && '«to» tiene que ser mayor que «from».',
+  add_clip: a => a.to - a.from < .5 && '«to» tiene que ser al menos medio segundo mayor que «from».',
+  find_best_clips: a => a.min !== undefined && a.max !== undefined && a.max <= a.min && '«max» tiene que ser mayor que «min».',
   set_caption_style: a => a.preset === undefined && a.emojis === undefined && 'Indicá «preset» o «emojis».',
   set_volume: a => a.volume === undefined && a.mute === undefined && 'Indicá «volume» o «mute».',
 };

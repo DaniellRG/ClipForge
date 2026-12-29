@@ -1,9 +1,9 @@
 // Runs one assistant tool call with the editor's own functions. It never opens a dialog or a file picker and never
 // exports, downloads, publishes or deletes files. The caller groups the undo steps of a whole run.
-import { S, change, clipById, assetById, trackById, loadAssets, placeAssetClip, ensureTrack, addClip, newClip, splitClip, removeClips, cutRange, srcSpan, endOf, select } from './store.js';
+import { S, change, clipById, assetById, addAssetClip, trackById, loadAssets, placeAssetClip, ensureTrack, addClip, newClip, splitClip, removeClips, cutRange, srcSpan, endOf, select } from './store.js';
 import { api, runJob } from './api.js';
 import { fmtDur, clone } from './util.js';
-import { ensureTranscribed, autoCaptions, reframe, cleanVoice, applyLayout, addSoundEffect } from './actions.js';
+import { ensureTranscribed, detectScenes, autoCaptions, reframe, cleanVoice, applyLayout, addSoundEffect } from './actions.js';
 import { silenceCuts, totalCut } from './silence.js';
 import { findRetakes, takeCuts } from './retakes.js';
 import { zoomKeys } from './autozoom.js';
@@ -15,6 +15,7 @@ import { scaleKfTime } from './keyframes.js';
 import { isVoiceClean } from './audiofx.js';
 import { SFX_LABELS } from './sfx.js';
 import { validateCall } from './agent_schema.js';
+import { clipTranscript, timesInClip } from './assistant_logic.js';
 
 const TEXT_Y = { top: .15, middle: .5, bottom: .82 };
 const VISUAL = ['video', 'image'], MEDIA = ['video', 'image', 'audio'];
@@ -60,12 +61,14 @@ const HANDLERS = {
     const clips = [...S.p.clips].sort((a, b) => a.start - b.start).map(c => {
       const asset = c.asset != null ? assetById(c.asset) : null;
       return { id: c.id, name: clipName(c), type: c.type, track: (trackById(c.track) || {}).name || c.track,
-        start: round2(c.start), end: round2(endOf(c)), ...(asset ? { media: asset.name } : {}),
+        start: round2(c.start), end: round2(endOf(c)), ...(asset ? { media: asset.name, media_id: asset.id, media_from: round2(c.in || 0) } : {}),
         ...(c.text ? { text: String(c.text).slice(0, 200) } : {}) };
     });
     const duration = round2(Math.max(0, ...S.p.clips.map(endOf)));
     return done(`Revisé el proyecto: ${clips.length} clips, ${fmtDur(duration)}.`,
-      { aspect: S.p.aspect, duration, selected: S.sel || null, clips: clips.slice(0, 200) });
+      { aspect: S.p.aspect, duration, selected: S.sel || null, clips: clips.slice(0, 200),
+        library: S.assets.slice(0, 50).map(a => ({ media_id: a.id, name: a.name, kind: a.kind,
+          seconds: round2((a.duration_ms || 0) / 1000), transcribed: !!a.transcribed })) });
   },
 
   split_clip({ clip_id, at }) {
@@ -282,6 +285,56 @@ const HANDLERS = {
       ids.forEach((k, i) => { const part = clipById(k); if (part && plan.scales[i] != null) part.scale = plan.scales[i]; });
     });
     return done(`Di ritmo al ${name} con ${plan.cuts.length} cortes.`);
+  },
+
+  async read_transcript({ clip_id }, ctx, pid) {
+    const { asset } = findVideoWithAudio(clip_id);
+    if (!(await ensureTranscribed(asset))) bail('No pude transcribir el video.');
+    guard(pid, ctx);
+    const segments = await api(`/api/assets/${asset.id}/transcript`);
+    guard(pid, ctx);
+    const clip = findClip(clip_id), out = clipTranscript(clip, segments);
+    return done(`Leí lo que se dice en el ${clipName(clip)} (${out.segments.length} frases).`, out);
+  },
+
+  async find_scenes({ clip_id }, ctx, pid) {
+    const clip = findClip(clip_id, ['video']);
+    const asset = assetById(clip.asset) || bail('El medio de ese clip ya no está en la biblioteca.');
+    const times = await detectScenes(asset);
+    guard(pid, ctx);
+    const current = findClip(clip_id), cuts = timesInClip(current, times);
+    return done(`Encontré ${cuts.length} cambios de escena en el ${clipName(current)}.`, { scene_changes: cuts });
+  },
+
+  async find_strong_moments({ clip_id }, ctx, pid) {
+    const { clip } = findVideoWithAudio(clip_id);
+    const r = await api(`/api/assets/${clip.asset}/strong-moments`, { method: 'POST', body: { start: clip.in || 0, end: (clip.in || 0) + srcSpan(clip) } });
+    guard(pid, ctx);
+    const current = findClip(clip_id), moments = timesInClip(current, r.moments || []);
+    return done(`Encontré ${moments.length} momentos fuertes en el ${clipName(current)}.`, { moments });
+  },
+
+  async find_best_clips({ media_id, count = 5, min = 20, max = 60 }, ctx, pid) {
+    const asset = assetById(media_id) || bail('Ese medio no está en la biblioteca.');
+    if (asset.kind !== 'video') bail('Solo puedo buscar clips en un video.');
+    if (max <= min) max = min + 10;
+    await runJob('Buscando los mejores momentos…', `/api/assets/${asset.id}/ai-clips`, { count: Math.round(count), min, max }, { silent: true });
+    guard(pid, ctx);
+    const list = await api(`/api/assets/${asset.id}/ai-clips`);
+    guard(pid, ctx);
+    const clips = list.slice(0, Math.round(count)).map(c => ({ title: c.title, from: round2(c.start_ms / 1000), to: round2(c.end_ms / 1000),
+      score: Math.round(c.total), why: (c.reasons || []).slice(0, 3) }));
+    return done(`Encontré ${clips.length} momentos para clips en «${asset.name}».`, { media_id: asset.id, clips });
+  },
+
+  add_clip({ media_id, from, to }) {
+    const asset = assetById(media_id) || bail('Ese medio no está en la biblioteca.');
+    const total = (asset.duration_ms || 0) / 1000;
+    if (asset.kind !== 'image' && total && from >= total - .5) bail('Ese tramo empieza después del final del medio.');
+    const end = asset.kind !== 'image' && total ? Math.min(to, total) : to;
+    const id = addAssetClip(asset, { in: asset.kind === 'image' ? 0 : from, dur: end - from });
+    const clip = clipById(id);
+    return done(`Agregué un clip de «${asset.name}» (${fmtDur(from)} – ${fmtDur(end)}) en ${fmtDur(clip.start)} de la línea de tiempo.`, { clip_id: id });
   },
 
   select_clip({ clip_id }) {

@@ -116,7 +116,18 @@ AGENT = (
     "get_project para conocer los ids y los tiempos de los clips; los tiempos de las herramientas son de la "
     "línea de tiempo. Si una herramienta falla, leé el error y probá otra cosa o explicalo. No repitas un "
     "cambio que ya hiciste. Al terminar, contá en pocas líneas qué cambiaste; la persona puede deshacerlo todo "
-    "de una vez."
+    "de una vez.\n\n"
+    "Para mirar el video usá read_transcript (qué se dice y cuándo), find_scenes (cortes de cámara), "
+    "find_strong_moments (gritos, risas, golpes) y find_best_clips (los mejores tramos de un medio); con add_clip "
+    "armás clips nuevos con esos tramos.\n"
+    "Recetas, si no te piden otra cosa:\n"
+    "- Editar todo: quitar silencios y tomas repetidas, subtítulos, zoom en momentos fuertes y un título de gancho "
+    "en los primeros segundos.\n"
+    "- Gracioso: ritmo rápido (auto_pace o cortes cortos), subtítulos con estilo llamativo y emojis, zoom fuerte en "
+    "las risas y los gritos, efectos de sonido (pop, whoosh) en los remates y textos cortos de reacción.\n"
+    "- Serio: cortes limpios, sin efectos de sonido ni emojis, subtítulos sobrios, zoom suave o ninguno, voz limpia "
+    "y fundidos suaves.\n"
+    "- Crear clips mejores: find_best_clips en el medio, add_clip con los mejores tramos y después editarlos."
 )
 
 

@@ -1997,6 +1997,25 @@ def main():
             step("with editing off the chat sends no tools and remembers what the agent changed",
                  bool(chatted) and "tools" not in agent_bodies[-1]
                  and "Cambios que hice en el proyecto" in agent_bodies[-1]["messages"][-2]["content"])
+            looked = page.evaluate("""async () => {
+                const {runTool} = await import('/js/agent_tools.js');
+                const {S, undo} = await import('/js/store.js');
+                const v = S.p.clips.find(c => c.type === 'video');
+                const project = await runTool('get_project', {});
+                const scenes = await runTool('find_scenes', {clip_id: v.id});
+                const moments = await runTool('find_strong_moments', {clip_id: v.id});
+                const before = S.p.clips.length;
+                const added = await runTool('add_clip', {media_id: v.asset, from: 1, to: 3});
+                const grew = S.p.clips.length === before + 1;
+                if (added.ok) undo();
+                return {project: project.ok && project.data.library.some(m => m.media_id === v.asset),
+                        scenes: scenes.ok && Array.isArray(scenes.data.scene_changes),
+                        moments: moments.ok && Array.isArray(moments.data.moments),
+                        added: added.ok && grew, restored: S.p.clips.length === before,
+                        errors: [scenes.error, moments.error, added.error].filter(Boolean)};
+            }""")
+            step("the agent's inspection tools read the real project and add_clip adds a range of a media",
+                 all(looked[k] for k in ("project", "scenes", "moments", "added", "restored")), str(looked))
             chat_panel.locator("#ai-edits").check()
             chat_panel.locator("#ai-input").fill("borrador local")   # the next check sends this draft
             page.unroute("**/api/assistant/chat")
