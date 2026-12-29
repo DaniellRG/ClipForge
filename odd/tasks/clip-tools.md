@@ -16,7 +16,7 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 - [x] T0 — S0: job labels. Route: inline. RED (track, listen unnamed) → GREEN; node 377.
 - [x] T1 — S1: auto zoom. Route: inline. `peaks.strong_moments` + `POST /api/assets/<id>/strong-moments`, `autozoom.js` → `kf.scale` keys (existing keyframes, so preview/export already match). RED → GREEN: 9 pytest, 4 node; e2e 166/166.
 - [x] T2 — S2: caption emojis. Route: inline. Commit: (this commit) feat(captions): add colour emojis over captions. GREEN: test_caption_emojis 22 passed, emojis.test.mjs 2, e2e 169/169, pytest 1194, node 383.
-- [ ] T3 — S3: one-click voice cleanup. Route: inline.
+- [x] T3 — S3: one-click voice cleanup. Route: inline. Commit: feat(audio): clean the voice in one click. GREEN: audiofx.test 13, e2e 174/174, pytest 1195, node 385.
 - [ ] T4 — S4: automatic facecam. Route: inline.
 - [ ] T5 — S5: thumbnail maker. Route: inline.
 
@@ -26,3 +26,4 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 - L3 — T1: 10 min of audio scanned in 0.36 s (20/20 bursts found). Zoom uses the clip's scale keyframes, so the existing preview/export path renders it; existing camera keys (follow subject/speaker) untouched.
 - L4 (2026-12-29): T2 done. Colour Noto 2D PNGs (Apache-2.0, row in THIRD-PARTY-NOTICES) overlaid above the caption in the export, `<img>` in the preview. Found while checking: the emoji was anchored to the caption centre and covered the first line of a two-line caption; now the export estimates libass lines (measured: line = 1.0 fs, glyph 0.42-0.52 fs) and the preview anchors to the drawn text top. Also found a pre-existing mismatch, out of scope: the preview uses CSS font-size = fs (em) while libass `\fs` is ascent+descent, so preview captions/texts look ~1.1x (Arial) to ~1.4x (Arial Black) bigger than in the export. Next: T3.
 - L5 (2026-12-29): user: "si dale, arreglalo ahora y después seguí con T3". Preview text size fixed to match libass: CSS size = fs / (ascent+descent ratio measured with canvas), line-height = fs, weight 700 (at 800 Windows draws "Arial" as Arial Black), width max-content capped at 88% (an absolute box at left 50% only got half the stage, so it wrapped early). e2e: Arial Black 0.464 fs/char vs libass 0.461; Arial 0.523 vs 0.52. Also fixed a Windows race in media cache publish (os.replace denied while another request reads the published waveform). Checks: pytest 1195, node 383, e2e 171/171.
+- L6 (2026-12-29): T3 done. «Limpiar voz» (AI tab tool + button in the clip's Audio → Tratamientos) sets denoise + voice + normalize in one change(): the selected clip with sound, else every unmuted video with sound; music/audio clips only when selected; locked tracks skipped. Next: T4.

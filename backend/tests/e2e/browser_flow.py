@@ -1697,11 +1697,11 @@ def main():
             need = {"silences", "retakes", "pace", "reframe-follow", "reframe-subject", "auto-zoom", "reframe-person", "titles"}
             off_ok = all(t["disabled"] and "Seleccioná un clip" in t["title"] for t in tools_off if t["tool"] in need)
             step("with no clip selected the clip tools are disabled with an explanatory title",
-                 len(tools_off) == 11 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
+                 len(tools_off) == 12 and {t["tool"] for t in tools_off if t["disabled"]} == need and off_ok, f"{[t['tool'] for t in tools_off if t['disabled']]}")
             page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
             page.wait_for_timeout(500)
             tools_on = page.evaluate(TOOLS_JS)
-            step("with a clip selected the clip tools are enabled", len(tools_on) == 11 and not any(t["disabled"] for t in tools_on),
+            step("with a clip selected the clip tools are enabled", len(tools_on) == 12 and not any(t["disabled"] for t in tools_on),
                  f"{[t['tool'] for t in tools_on if t['disabled']]}")
             tall = [(t["tool"], t["h"]) for t in tools_on if t["h"] > 40]
             step("AI tool buttons do not wrap (each is at most 40px tall)", not tall and all(t["h"] > 0 for t in tools_on), f"{tall}")
@@ -1745,6 +1745,25 @@ def main():
             page.wait_for_timeout(300)
             step("undo removes the auto zoom", page.evaluate("import('/js/store.js').then(m => { const c = m.S.p.clips.find(c => c.id === m.S.sel); return !(c.kf && c.kf.scale && c.kf.scale.length); })"))
             page.unroute("**/strong-moments")
+            # --- Limpiar voz: the three treatments on the selected clip, then on every video with sound, one undo step each ---
+            VOICE_JS = "import('/js/store.js').then(m => ({ undo: m.S.undo.length, clips: m.S.p.clips.filter(c => c.type === 'video' || c.type === 'audio').map(c => ({ id: c.id, type: c.type, sel: c.id === m.S.sel, sound: c.type === 'audio' || !!(m.assetById(c.asset) || {}).has_audio, mute: !!c.mute, a: c.audio || {} })) }))"
+            clean = lambda a: bool(a.get("denoise") and a.get("voice") and a.get("normalize"))
+            v0 = page.evaluate(VOICE_JS)
+            page.locator("#library [data-tool=clean-voice]").click()
+            v1 = wait_for(lambda: (lambda s: s if s["undo"] == v0["undo"] + 1 else None)(page.evaluate(VOICE_JS)), 5) or page.evaluate(VOICE_JS)
+            step("Limpiar voz turns on Reducir ruido, Mejorar voz and Normalizar on the selected clip only, as one undo step",
+                 v1["undo"] == v0["undo"] + 1 and all(clean(c["a"]) == c["sel"] for c in v1["clips"]), f"{v1}")
+            page.keyboard.press("Control+Z")
+            page.evaluate("import('/js/store.js').then(m => m.select(null))")
+            page.locator("#library [data-tool=clean-voice]").click()
+            v2 = wait_for(lambda: (lambda s: s if s["undo"] == v0["undo"] + 1 else None)(page.evaluate(VOICE_JS)), 5) or page.evaluate(VOICE_JS)
+            want = [c["id"] for c in v2["clips"] if c["type"] == "video" and c["sound"] and not c["mute"]]
+            step("with nothing selected Limpiar voz cleans every unmuted video with sound and leaves music clips alone, as one undo step",
+                 v2["undo"] == v0["undo"] + 1 and bool(want) and [c["id"] for c in v2["clips"] if clean(c["a"])] == want, f"want={want} got={v2}")
+            page.keyboard.press("Control+Z")
+            page.wait_for_timeout(300)
+            step("undo removes the voice cleanup", not any(clean(c["a"]) for c in page.evaluate(VOICE_JS)["clips"]))
+            page.evaluate("import('/js/store.js').then(m => m.select(m.S.p.clips.find(c => c.type === 'video').id))")
             # --- title ideas: a clip whose asset already has a transcript opens the ideas without listening again ---
             listens = []
             page.on("request", lambda rq: listens.append(rq.url) if rq.method == "POST" and rq.url.endswith("/listen") else None)

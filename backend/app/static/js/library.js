@@ -17,7 +17,7 @@ import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
 import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, autoZoom, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
+import { importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, autoZoom, cleanVoice, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
 export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['stickers', 'Stickers', 'image'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
@@ -445,6 +445,7 @@ async function pAI() {
     tool('silences', 'scissors', 'Quitar silencios', 'Corta los silencios del clip seleccionado', () => removeSilences(), 'clip'),
     tool('retakes', 'split', 'Quitar repetidas', 'Detecta y quita las tomas repetidas del clip seleccionado', () => removeRetakes(), 'clip', 'Quitar tomas repetidas'),
     tool('pace', 'ripple', 'Auto-ritmo', 'Ajusta el ritmo del clip seleccionado', () => autoPace(), 'visual'),
+    tool('clean-voice', 'mic', 'Limpiar voz', 'Menos ruido, voz más clara y volumen parejo en el clip seleccionado o en todos los videos con voz', () => cleanVoice()),
     tool('voiceover', 'mic', 'Voz en off', 'Grabá o generá una voz en off', () => openVoiceOver()),
     tool('styles', 'type', 'Mi estilo', 'Tus estilos de subtítulos guardados', openStyles),
     tool('reframe-follow', 'user', 'Seguir al que habla', 'Reencuadre: la cámara virtual sigue a quien habla', () => reframe('follow'), 'clip', 'Reencuadre: seguir a quien habla'),

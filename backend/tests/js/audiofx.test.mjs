@@ -61,3 +61,24 @@ test('meter attacks instantly, falls steadily, holds the peak for one second, an
   stepMeter(s, -Infinity, 2500); assert.ok(s.peak < -10);
   stepMeter(s, -Infinity, 6000); assert.equal(s.level, -Infinity); assert.equal(s.peak, -Infinity);
 });
+
+import { voiceTargets, cleanVoicePatch, isVoiceClean } from '../../app/static/js/audiofx.js';
+
+test('Limpiar voz works on the selected clip with sound, else on every video with sound', () => {
+  const sound = c => c.sound;
+  const clips = [{ id: 'v1', type: 'video', sound: true }, { id: 'v2', type: 'video', sound: false },
+    { id: 'm', type: 'audio', sound: true }, { id: 'v3', type: 'video', sound: true, mute: true }, { id: 't', type: 'text' }];
+  assert.deepEqual(voiceTargets(clips, 'm', sound).map(c => c.id), ['m']);           // a selected music/voice-over clip
+  assert.deepEqual(voiceTargets(clips, 'v1', sound).map(c => c.id), ['v1']);
+  assert.deepEqual(voiceTargets(clips, null, sound).map(c => c.id), ['v1']);         // no music, no silent or muted videos
+  assert.deepEqual(voiceTargets(clips, 't', sound).map(c => c.id), ['v1']);          // a selected text falls back to all
+  assert.deepEqual(voiceTargets(clips, 'v2', sound).map(c => c.id), ['v1']);
+});
+
+test('the cleanup turns on noise reduction, voice and loudness and keeps the other audio settings', () => {
+  const a = cleanVoicePatch({ vol: .8, effect: 'echo', denoise: false });
+  assert.deepEqual(a, { vol: .8, effect: 'echo', denoise: true, voice: true, normalize: true });
+  assert.equal(isVoiceClean({ audio: a }), true);
+  assert.equal(isVoiceClean({ audio: { denoise: true, voice: true } }), false);
+  assert.equal(isVoiceClean({}), false);
+});

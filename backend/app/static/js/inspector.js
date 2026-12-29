@@ -4,7 +4,7 @@ import { FILTERS, VFX, vfxSpec, groupByCategory } from './effects.js';
 import { $, h, icon, hydrate, toast, labelFor, clamp } from './util.js';
 import { SHAPE_KINDS, kindOf, hasStroke, DEFAULT_STROKE } from './shapes.js';
 import { cropDialog, openHooks } from './dialogs.js';
-import { reframe, followSubject, autoZoom, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
+import { reframe, followSubject, autoZoom, cleanVoice, clearReframe, autoCaptions, removeSilences, removeRetakes, addSoundEffect, autoPace, reverseClip, stabilizeClip, STABILIZE_LEVELS } from './actions.js';
 import { PRESET_IDS, PRESET_LABELS, makeRamp, rampOf, timelineDuration, curvePath, speedToY, yToSpeed, addPoint, movePoint, removePoint } from './speedramp.js';
 import { derivedKind } from './clipops.js';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from './sfx.js';
@@ -504,6 +504,7 @@ function audioBasic(c) {
 function audioEffects(c) {
   const a = cleanAudio(c.audio);
   return h('div', {}, h('div', { class: 'sec' }, h('h4', {}, 'Tratamientos')),
+    h('button', { class: 'btn sm', 'data-act': 'clean-voice', onClick: () => cleanVoice() }, icon('mic'), 'Limpiar voz (los tres de una)'),
     ...TREATMENTS.map(([key, label]) => toggle(label, () => a[key], v => apply(k => setAudio(k, { [key]: v })))),
     h('div', { class: 'sec' }, h('h4', {}, 'Efecto')),
     select('Efecto', EFFECTS.map(([id, label]) => [id, label]), () => a.effect, v => change(() => setAudio(c, { effect: v }))),

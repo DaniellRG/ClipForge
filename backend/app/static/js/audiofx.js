@@ -75,6 +75,16 @@ export function cleanAudio(raw) {
     effect: EFFECT_IDS.includes(a.effect) ? a.effect : 'none', amount,
   };
 }
+// «Limpiar voz»: the three existing treatments at once, keeping every other audio setting of the clip.
+export const cleanVoicePatch = audio => ({ ...(audio || {}), denoise: true, voice: true, normalize: true });
+export const isVoiceClean = c => { const a = cleanAudio(c && c.audio); return a.denoise && a.voice && a.normalize; };
+// The clips it works on: the selected clip when it has sound, else every unmuted video with sound (music clips stay as they are).
+export function voiceTargets(clips, selId, hasSound) {
+  const sel = clips.find(c => c.id === selId);
+  if (sel && hasSound(sel)) return [sel];
+  return clips.filter(c => c.type === 'video' && !c.mute && hasSound(c));
+}
+
 // True when the clip has a treatment or effect that is only audible after server-side rendering (preview 15 s / export).
 export const hasRenderedAudioFx = c => { const a = cleanAudio(c && c.audio); return a.normalize || a.denoise || a.voice || a.effect !== 'none'; };
 

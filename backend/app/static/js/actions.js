@@ -9,6 +9,7 @@ import { SFX_LABELS } from './sfx.js';
 import { pacingPlan, PACING_DEFAULTS } from './pacing.js';
 import { cropDialog } from './dialogs.js';
 import { zoomKeys, ZOOM_LEVELS, ZOOM_LABELS } from './autozoom.js';
+import { voiceTargets, cleanVoicePatch, isVoiceClean } from './audiofx.js';
 import { splitPhrases, maxChars, layoutPhrases, overlapsAny, evenWords, parseCues, posY } from './subtitles.js';
 
 // ---------- importar ----------
@@ -571,6 +572,17 @@ const TEXT_DEFAULT = { content: 'Tu texto', font: 'Arial', size: .05, color: '#f
 const trackLockedWhy = trackId => { const tr = trackById(trackId); return tr && tr.locked ? 'La pista está bloqueada.' : null; };
 const insideWhy = c => insideClip(c, S.t) ? null : 'Poné el cabezal dentro del clip.';
 const hasAudio = c => c.type === 'audio' || (c.type === 'video' && !!(assetById(c.asset) || {}).has_audio);
+// «Limpiar voz»: Reducir ruido + Mejorar voz + Normalizar on the selected clip, or on every video with sound, in one undo step.
+export function cleanVoice() {
+  const free = c => !(trackById(c.track) || {}).locked;
+  const targets = voiceTargets(S.p.clips.filter(free), S.sel, hasAudio);
+  if (!targets.length) return toast('No encontré clips con voz para limpiar.');
+  const todo = targets.filter(c => !isVoiceClean(c));
+  if (!todo.length) return toast(targets.length === 1 ? 'Ese clip ya tiene la voz limpia.' : 'Todos los clips ya tienen la voz limpia.');
+  const ids = new Set(todo.map(c => c.id));
+  change(p => p.clips.forEach(k => { if (ids.has(k.id)) k.audio = cleanVoicePatch(k.audio); }));
+  toast(`Listo: voz limpia en ${todo.length} clip${todo.length === 1 ? '' : 's'} (menos ruido, voz más clara y volumen parejo). Ctrl+Z lo deshace.`, 'ok');
+}
 const nextOnTrack = c => S.p.clips.filter(x => x.track === c.track && x.id !== c.id && x.start > c.start).sort((a, b) => a.start - b.start)[0] || null;
 const patchClip = (id, patch) => change(p => { const k = p.clips.find(x => x.id === id); if (k) Object.assign(k, patch); });
 
