@@ -1,0 +1,26 @@
+# AI assistant, stage B (target 1.0.23)
+
+Objective: a chat panel opened from a top icon that talks to the AI provider the user picks and knows the clips. Branch `feat/ai-assistant`. Delivery: ask-on-risk. Test runner: pytest (`backend/tests`), node --test (`backend/tests/js`), e2e `tests/e2e/browser_flow.py`.
+
+## Specs
+
+- **S1 Top icon and panel.** Plan: "**Ícono arriba** (al lado de «IA») que abre un panel de chat."
+- **S2 Providers.** Plan: "**Proveedores:** Claude, GPT, Gemini, OpenRouter (Hermes y cientos más) y Ollama/LM Studio (local, gratis)." Verified against the official docs (L2): Claude through the official `anthropic` SDK (user's choice, L3); GPT, Gemini, OpenRouter, Ollama and LM Studio through the shared Chat Completions shape (`/chat/completions`, `Authorization: Bearer`, images as `image_url` base64 data URLs). Ollama `http://localhost:11434/v1`, LM Studio `http://localhost:1234/v1`, no key.
+- **S3 Keys.** Plan: "Se guardan en el almacén seguro del sistema (Windows o Linux), nunca en el proyecto ni en los logs." and "Un botón «Probar conexión»."
+- **S4 What the app sends.** Plan: "la transcripción del clip y algunos cuadros. Mandar algo a la nube pide tu OK la primera vez y queda avisado siempre; con Ollama no sale nada de tu PC."
+- **S5 What it does.** Plan: "ideas, títulos, ganchos, qué cortar y qué clip conviene más. Muestra el gasto aproximado por consulta." Assumption: the cost is shown only where the price is known (Claude, from Anthropic's price table) and as "gratis" for local providers; elsewhere the tokens used are shown.
+- **S6 Tests.** Plan: "Con un proveedor falso, sin red: cómo se arma el pedido, cómo se manejan los errores (clave inválida, sin saldo, sin conexión) y que la clave no aparezca en ninguna respuesta ni archivo." and "Una prueba real con tu clave, si querés, y solo cuando lo autorices."
+
+## Tasks
+
+- [x] T1 — S3: secure key store (Windows DPAPI via ctypes, Linux Secret Service via `secret-tool`, no plain text) + tests. Route: inline. Commit: feat(assistant): keep AI provider keys in the system secure store. GREEN: test_secret_store 10. Risk: item 2 (credentials).
+- [ ] T2 — S2, S5, S6: provider clients (Claude SDK, Chat Completions over urllib), error messages, cost, test connection + fake-provider tests. Route: inline.
+- [ ] T3 — S3, S4, S5: endpoints (config, key, test, chat), clip context (transcript + frames), cloud consent enforced by the server + tests. Route: inline.
+- [ ] T4 — S1, S4, S5: top icon, settings view, chat view, quick prompts, consent dialog, cost line + e2e. Route: inline.
+- [ ] T5 — packaging (requirements, PyInstaller spec, notices), full suites. Route: inline.
+
+## Log
+
+- L1 (2026-12-29, user, verbatim): "si dale, arrancá con la etapa B del asistente IA"
+- L2 — Docs checked: Gemini `https://generativelanguage.googleapis.com/v1beta/openai/` + Bearer; OpenRouter `https://openrouter.ai/api/v1/chat/completions` (+ optional `HTTP-Referer`, `X-OpenRouter-Title`; the first request with a new HTTP-Referer creates a public app, so none is sent); Ollama `http://localhost:11434/v1/` with vision via data URL; LM Studio `http://localhost:1234/v1` (`/v1/models`, `/v1/chat/completions`); OpenAI `image_url.url` accepts a base64 data URL. Anthropic: 401 authentication_error, 402 billing_error, 403 permission_error, 429 rate_limit_error, 529 overloaded_error.
+- L3 (2026-12-29, user choice): "Librería oficial (Recomendado)" for Claude. Installed `anthropic` 2.25.0 (Apache-2.0; deps anyio, docstring-parser, httpx2, jiter, opentelemetry-api, pydantic, sniffio, truststore, typing-extensions).
