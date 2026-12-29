@@ -1697,6 +1697,26 @@ def main():
             n_ideas = ideas.locator(".it").count()
             step("Ideas de título uses the existing transcript (no listening job) and shows ideas", n_ideas > 0 and not listens, f"ideas={n_ideas} listens={listens}")
             ideas.get_by_role("button", name="Cerrar", exact=True).last.click()
+            # --- a clip with no speech and a meaningless name: the dialog asks what it is about and uses the answer ---
+            silent = {"text": "", "topic": "video", "ideas": [], "options": [], "page": 0, "speech": False, "listened": True}
+            def no_speech(route):
+                if "about=" in route.request.url:
+                    return route.continue_()
+                return route.fulfill(status=200, content_type="application/json", body=json.dumps(silent))
+            page.route("**/hooks?*", no_speech)
+            page.locator("#library [data-tool=titles]").click()
+            ask = page.locator(".modal", has_text="¿De qué trata este clip?")
+            ask.wait_for(timeout=5000)
+            shot(page, "titles-ask-about")
+            ask.locator("input").fill("pelea con el jefe final")
+            ask.locator("input").press("Enter")
+            ideas = page.locator(".modal", has_text="Ideas de título")
+            ideas.wait_for(timeout=10000)
+            about_texts = ideas.locator(".it b").all_inner_texts()
+            step("with no speech the dialog asks what the clip is about and builds the ideas from it",
+                 bool(about_texts) and all("jefe final" in t.lower() for t in about_texts), f"{about_texts[:3]}")
+            ideas.get_by_role("button", name="Cerrar", exact=True).last.click()
+            page.unroute("**/hooks?*")
             page.evaluate("import('/js/library.js').then(m => m.setTab('media'))")
 
             # --- export, then cancel a second export ---

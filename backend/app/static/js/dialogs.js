@@ -961,8 +961,25 @@ async function copyText(t) {
   ta.remove(); return ok;
 }
 
+// "¿De qué trata este clip?": resolves the trimmed text, or '' when cancelled.
+export function askAbout() {
+  return new Promise(res => {
+    let done = false;
+    const input = h('input', { type: 'text', maxlength: 80, placeholder: 'Ej.: pelea con el jefe final, misión de la villa' });
+    const ok = () => { const v = input.value.trim(); if (!v) { input.focus(); return false; } done = true; res(v); return true; };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (ok()) m.close(); } });
+    const m = modal({ title: '¿De qué trata este clip?',
+      body: h('div', { class: 'col' }, h('p', { class: 'hint' }, 'No escuché voz en este clip. Contame en pocas palabras qué pasa y armo los títulos con eso.'), input),
+      actions: [{ label: 'Cancelar' }, { label: 'Ver ideas', primary: true, onClick: ok }],
+      onClose: () => { if (!done) res(''); } });
+    setTimeout(() => input.focus(), 50);
+  });
+}
+
 export async function openHooks(clip, addText) {
-  const url = page => `/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}&seed=${page}`;
+  let about = '';
+  const url = page => `/api/assets/${clip.asset}/hooks?start=${clip.in}&end=${clip.in + clip.dur * (clip.speed || 1)}&seed=${page}`
+    + (about ? `&about=${encodeURIComponent(about)}` : '');
   let r, page = 0, filter = 'Todas';
   try { r = await api(url(page)); } catch (e) { return toast(e.message, 'err'); }
   const asset = assetById(clip.asset);
@@ -974,11 +991,13 @@ export async function openHooks(clip, addText) {
       r = await api(url(page));
     } catch (e) { return; }
   }
-  if (!r.ideas || !r.ideas.length) {
-    return toast(r.speech === false
-      ? 'No escuché voz en este clip, así que no sé de qué trata. Ponele al video un nombre que lo describa y probá de nuevo.'
-      : 'No pude generar ideas para este clip.');
+  if ((!r.ideas || !r.ideas.length) && r.speech === false) {
+    // Nothing is said and the file name says nothing: ask, a few words beat any guess.
+    about = await askAbout();
+    if (!about) return;
+    try { r = await api(url(page)); } catch (e) { return toast(e.message, 'err'); }
   }
+  if (!r.ideas || !r.ideas.length) return toast('No pude generar ideas para este clip.');
   const chips = h('div', { class: 'seg' }), list = h('div', { class: 'list' });
   let m;
   const draw = () => {

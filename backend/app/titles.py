@@ -304,17 +304,20 @@ def _article(phrase):
     stem = head[:-1] if plural else head
     if stem.endswith(("a", "ción", "sión", "dad")):
         return "las" if plural else "la"
-    if stem.endswith("o"):
-        return "los" if plural else "el"
+    if stem[-1:].isalpha():
+        return "los" if plural else "el"        # masculine is the usual default ("el jefe final")
     return None
 
 
 
-def analyze(name, text=""):
-    """Everything the formulas can use, from the video name (strongest) and the transcript."""
+def analyze(name, text="", described=False):
+    """Everything the formulas can use, from the video name (strongest) and the transcript.
+
+    `described`: `name` is what the user typed the clip is about, so it is never junk and gets an article."""
     clean = _clean_name(name)
     junk = (not clean) or _JUNK_NAME.match(clean) or len(re.findall(r"[A-Za-zÁÉÍÓÚáéíóúñÑ]", clean)) < 3
     junk = junk or all(w in _GENERIC_WORDS for w in re.findall(r"[^\W\d_]+", clean.lower()))
+    junk = junk and not (described and clean)
     money, vs, rest = [], [], "" if junk else clean
     m = _MONEY_VS.search(rest)
     if m:
@@ -355,7 +358,9 @@ def analyze(name, text=""):
         topic_text = f"{vs[0]} vs {vs[1]}"
         det = None
     said = content(text)
-    spoken = False
+    spoken = described
+    if described and topic_text and det is None and not _gender(topic_text):
+        det = _article(topic_text)
     if not topic_text and said["phrase"]:
         topic_text, det, spoken = said["phrase"], _article(said["phrase"]), True
     if not topic_text:
@@ -582,11 +587,11 @@ def _candidates(a, text):
     return list(out.values())
 
 
-def generate(name, text="", seed=0, limit=PAGE):
+def generate(name, text="", seed=0, limit=PAGE, described=False):
     """Ideas for one page; a different `seed` gives the next batch. Returns {topic, topic_short, ideas, speech}.
 
     With no speech and a meaningless file name there is nothing to build on, so no ideas are made up."""
-    a = analyze(name, text)
+    a = analyze(name, text, described)
     speech = bool((text or "").strip())
     if not speech and not a["named"]:
         return {"topic": a["topic"], "topic_short": a["topic_short"], "ideas": [], "speech": False}

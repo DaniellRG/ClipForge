@@ -1036,7 +1036,7 @@ def track_subject(aid):
 
 @app.get("/api/assets/<int:aid>/hooks")
 def hooks(aid):
-    """Title ideas from the asset name and its transcript (the whole one, or the range given)."""
+    """Title ideas from `about` (what the user says the clip is about) or the asset name, plus its transcript."""
     a = need_asset(aid)
     seed = request_integer(request.args.get("seed", request.args.get("page", 0)), "La tanda de ideas")
     if seed < 0:
@@ -1055,7 +1055,10 @@ def hooks(aid):
     listened = bool(segs) or bool(a["transcribed"])
     if not segs and key in _HEARD:
         text, listened = _HEARD[key], True
-    r = titles.generate(a["name"] or "", text, seed)
+    about = (request.args.get("about") or "").strip()
+    if len(about) > 80:
+        raise InvalidRequest("La descripción del clip puede tener hasta 80 caracteres.")
+    r = titles.generate(about or a["name"] or "", text, seed, described=bool(about))
     return jsonify({"text": text, "topic": r["topic"], "ideas": r["ideas"], "options": [i["text"] for i in r["ideas"]],
                     "page": seed, "speech": r["speech"], "listened": listened})
 

@@ -289,3 +289,34 @@ def test_listen_uses_a_light_whisper_model_so_it_stays_fast(client, monkeypatch,
     aid = _asset()
     job = client.post(f"/api/assets/{aid}/listen", json={"start": 0, "end": 30, "model": asked}).get_json()
     assert wait_job(job["job_id"], 30)["status"] == "done" and seen == [used]
+
+
+# ---------- "¿De qué trata este clip?" when nothing is said (smart-titles S4) ----------
+
+def test_hooks_build_ideas_from_what_the_user_says_the_clip_is_about(client):
+    aid = _asset("VID_20251228_101010.mp4")
+    r = client.get(f"/api/assets/{aid}/hooks?start=0&end=30&about=pelea con Malenia").get_json()
+    assert r["ideas"] and r["topic"] == "pelea con Malenia"
+    assert all("pelea con malenia" in i["text"].lower() for i in r["ideas"]), r["ideas"]
+    texts = [i["text"] for i in r["ideas"]]
+    assert any("la pelea con Malenia" in t for t in texts), texts
+    assert not any(re.search(r"compr|estafa|vale la pena|cuesta", t, re.I) for t in texts), texts
+
+
+def test_what_is_said_still_counts_next_to_the_description(client):
+    aid = _asset("VID_20251228_101010.mp4", segs=[(0, 4000, GAMEPLAY)])
+    r = client.get(f"/api/assets/{aid}/hooks?start=0&end=10&about=jefe final").get_json()
+    texts = [i["text"] for i in r["ideas"]]
+    assert r["topic"] == "jefe final" and any("Malenia" in t or "«" in t for t in texts), texts
+
+
+def test_a_blank_description_is_ignored_and_a_long_one_is_rejected(client):
+    aid = _asset("VID_20251228_101010.mp4")
+    assert client.get(f"/api/assets/{aid}/hooks?about=%20%20").get_json()["ideas"] == []
+    r = client.get(f"/api/assets/{aid}/hooks?about=" + "a" * 81)
+    assert r.status_code == 400 and "80" in r.get_json()["error"]
+
+
+def test_a_description_without_a_known_gender_gets_the_usual_article():
+    texts = [i["text"] for i in titles.generate("jefe final", "", described=True)["ideas"]]
+    assert any("el jefe final" in t for t in texts), texts
