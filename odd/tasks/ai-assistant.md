@@ -14,7 +14,7 @@ Objective: a chat panel opened from a top icon that talks to the AI provider the
 ## Tasks
 
 - [x] T1 — S3: secure key store (Windows DPAPI via ctypes, Linux Secret Service via `secret-tool`, no plain text) + tests. Route: inline. Commit: feat(assistant): keep AI provider keys in the system secure store. GREEN: test_secret_store 10. Risk: item 2 (credentials).
-- [ ] T2 — S2, S5, S6: provider clients (Claude SDK, Chat Completions over urllib), error messages, cost, test connection + fake-provider tests. Route: inline.
+- [x] T2 — S2, S5, S6: provider clients (Claude SDK, Chat Completions over urllib), error messages, cost, test connection + fake-provider tests. Route: inline. Commit: feat(assistant): talk to Claude, GPT, Gemini, OpenRouter and local models. GREEN: test_assistant 28. Risk: item 2 (keys only in headers, scrubbed from errors; cloud hosts fixed).
 - [ ] T3 — S3, S4, S5: endpoints (config, key, test, chat), clip context (transcript + frames), cloud consent enforced by the server + tests. Route: inline.
 - [ ] T4 — S1, S4, S5: top icon, settings view, chat view, quick prompts, consent dialog, cost line + e2e. Route: inline.
 - [ ] T5 — packaging (requirements, PyInstaller spec, notices), full suites. Route: inline.
@@ -24,3 +24,4 @@ Objective: a chat panel opened from a top icon that talks to the AI provider the
 - L1 (2026-12-29, user, verbatim): "si dale, arrancá con la etapa B del asistente IA"
 - L2 — Docs checked: Gemini `https://generativelanguage.googleapis.com/v1beta/openai/` + Bearer; OpenRouter `https://openrouter.ai/api/v1/chat/completions` (+ optional `HTTP-Referer`, `X-OpenRouter-Title`; the first request with a new HTTP-Referer creates a public app, so none is sent); Ollama `http://localhost:11434/v1/` with vision via data URL; LM Studio `http://localhost:1234/v1` (`/v1/models`, `/v1/chat/completions`); OpenAI `image_url.url` accepts a base64 data URL. Anthropic: 401 authentication_error, 402 billing_error, 403 permission_error, 429 rate_limit_error, 529 overloaded_error.
 - L3 (2026-12-29, user choice): "Librería oficial (Recomendado)" for Claude. Installed `anthropic` 2.25.0 (Apache-2.0; deps anyio, docstring-parser, httpx2, jiter, opentelemetry-api, pydantic, sniffio, truststore, typing-extensions).
+- L4 — T2 done: `app/assistant.py`. Cloud providers ignore a custom base URL so the key never reaches a typed host; only Ollama/LM Studio accept one. `is_private` is true only for a local provider on a loopback host (a LAN Ollama counts as leaving the PC, for S4). Claude: `beta.messages.create` with `fallbacks="default"` only on models that support it (not Haiku), effort medium, max_tokens 8000 non-streaming; cost from the model that answered. Next: T3.
