@@ -1438,6 +1438,24 @@ def main():
                  abs((big["size"] or 0) - exp_size) < 1e-6 and big["undo"] == top["undo"] + 1 and "Grande" in big_active, f"size={big['size']} (expected {exp_size}), undo {top['undo']}→{big['undo']}, active={big_active}")
             page.locator("#library .cs-more summary").click()
             shot(page, "subs-style-more")
+            # Emojis: one switch in Más opciones; a caption saying "increíble" shows the colour fire above it in the preview
+            emo_before = page.evaluate(STORE + "({ on: !!m.S.p.captionStyle.emoji, undo: m.S.undo.length }))")
+            page.locator("#library .cs-more .f", has_text="Emojis").locator(".tog").click()
+            emo_on = wait_for(lambda: (lambda s: s if s["on"] else None)(page.evaluate(STORE + "({ on: !!m.S.p.captionStyle.emoji, undo: m.S.undo.length }))")), 5) or {"on": False, "undo": -1}
+            step("the Emojis switch turns captionStyle.emoji on as one undo step", not emo_before["on"] and emo_on["on"] and emo_on["undo"] == emo_before["undo"] + 1, f"{emo_before} → {emo_on}")
+            page.evaluate("""import('/js/preview.js').then(pv => import('/js/store.js').then(m => {
+                const tr = m.S.p.clips.find(c => c.type === 'caption').track;
+                const end = Math.max(...m.S.p.clips.filter(c => c.track === tr).map(c => c.start + c.dur));
+                m.change(p => p.clips.push(m.newClip('caption', { id: 'e2e-emoji', track: tr, start: end + 1, dur: 2, y: .8,
+                  caption: { words: [['Esto', 0, .3], ['es', .3, .5], ['increíble', .5, 1.2]] } })));
+                pv.seek(end + 1.6); }))""")
+            emo_img = wait_for(lambda: page.evaluate("""(() => { const i = document.querySelector('#preview img.cap-emoji'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : null; })()"""), 5)
+            shot(page, "subs-emoji-preview")
+            step("a caption saying «Esto es increíble» shows the loaded colour fire PNG above it in the preview", emo_img == "/emoji/1f525.png", f"src={emo_img}")
+            page.locator("#library .cs-more .f", has_text="Emojis").locator(".tog").click()
+            emo_gone = wait_for(lambda: page.evaluate("!document.querySelector('#preview img.cap-emoji')") or None, 5)
+            step("switching Emojis off removes the emoji from the preview", bool(emo_gone))
+            page.evaluate("""import('/js/store.js').then(m => { while (m.S.undo.length > %d) m.undo(); m.S.redo = []; })""" % emo_before["undo"])
             # Importar .SRT: cues at their own times, one undo step
             srt_file = scratch / "e2e-subs.srt"
             srt_file.write_bytes("\ufeff1\r\n00:00:50,000 --> 00:00:52,000\r\nPrimera línea\r\ncon salto\r\n\r\n2\r\n00:00:52,500 --> 00:00:54,000\r\n<i>Segunda</i> línea\r\n".encode("utf-8"))

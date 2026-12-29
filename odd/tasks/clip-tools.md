@@ -15,7 +15,7 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 ## Tasks
 - [x] T0 — S0: job labels. Route: inline. RED (track, listen unnamed) → GREEN; node 377.
 - [x] T1 — S1: auto zoom. Route: inline. `peaks.strong_moments` + `POST /api/assets/<id>/strong-moments`, `autozoom.js` → `kf.scale` keys (existing keyframes, so preview/export already match). RED → GREEN: 9 pytest, 4 node; e2e 166/166.
-- [ ] T2 — S2: caption emojis. Route: inline.
+- [x] T2 — S2: caption emojis. Route: inline. Commit: (this commit) feat(captions): add colour emojis over captions. GREEN: test_caption_emojis 22 passed, emojis.test.mjs 2, e2e 169/169, pytest 1194, node 383.
 - [ ] T3 — S3: one-click voice cleanup. Route: inline.
 - [ ] T4 — S4: automatic facecam. Route: inline.
 - [ ] T5 — S5: thumbnail maker. Route: inline.
@@ -24,3 +24,4 @@ Branch: feat/clip-tools · Delivery: ask-on-risk · Runners: `pytest` (backend/t
 - L1 (2026-12-29, user, verbatim): "me interesa del 1 al 5 y el 7" (from the ideas list) and later "antes de arrancar, realiza un plan detallado de cada cosa de cada paso que vas a realizar para que todo quede bien ordenado y todo funcionando".
 - L2 — Plan shown (stage A = this doc; B assistant; C agent mode; D MCP server). Found already present: autosave/recovery, per-clip voice fx, keyword highlight, manual facecam layouts. User: "si dale arranca".
 - L3 — T1: 10 min of audio scanned in 0.36 s (20/20 bursts found). Zoom uses the clip's scale keyframes, so the existing preview/export path renders it; existing camera keys (follow subject/speaker) untouched.
+- L4 (2026-12-29): T2 done. Colour Noto 2D PNGs (Apache-2.0, row in THIRD-PARTY-NOTICES) overlaid above the caption in the export, `<img>` in the preview. Found while checking: the emoji was anchored to the caption centre and covered the first line of a two-line caption; now the export estimates libass lines (measured: line = 1.0 fs, glyph 0.42-0.52 fs) and the preview anchors to the drawn text top. Also found a pre-existing mismatch, out of scope: the preview uses CSS font-size = fs (em) while libass `\fs` is ascent+descent, so preview captions/texts look ~1.1x (Arial) to ~1.4x (Arial Black) bigger than in the export. Next: T3.

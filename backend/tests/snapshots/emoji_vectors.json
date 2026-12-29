@@ -1,0 +1,124 @@
+{
+ "about": "Shared by tests/test_caption_emojis.py and tests/js/emojis.test.mjs: the preview and the export pick the same emoji.",
+ "pick": [
+  [
+   "¡No puede ser, me mató de un golpe!",
+   "1f480"
+  ],
+  [
+   "Esto es increíble",
+   "1f525"
+  ],
+  [
+   "Increíbles momentos",
+   "1f525"
+  ],
+  [
+   "jajaja qué gracioso",
+   "1f602"
+  ],
+  [
+   "Gané el torneo",
+   "1f3c6"
+  ],
+  [
+   "Ganas de comer",
+   "1f355"
+  ],
+  [
+   "Mirá esto",
+   "1f440"
+  ],
+  [
+   "Miramos todo",
+   null
+  ],
+  [
+   "MUERTO DE RISA",
+   "1f480"
+  ],
+  [
+   "Hola a todos",
+   null
+  ],
+  [
+   "",
+   null
+  ]
+ ],
+ "plan": {
+  "captions": [
+   [
+    0.0,
+    "Esto es increíble"
+   ],
+   [
+    1.0,
+    "jajaja qué gracioso"
+   ],
+   [
+    2.5,
+    "hola a todos"
+   ],
+   [
+    3.0,
+    "me mató"
+   ],
+   [
+    6.0,
+    "Gané"
+   ]
+  ],
+  "expect": [
+   [
+    0.0,
+    "1f525"
+   ],
+   [
+    3.0,
+    "1f480"
+   ],
+   [
+    6.0,
+    "1f3c6"
+   ]
+  ]
+ },
+ "lines": [
+  [
+   "increíble",
+   96,
+   1080,
+   false,
+   1
+  ],
+  [
+   "esto es increíble de verdad",
+   96,
+   1080,
+   false,
+   2
+  ],
+  [
+   "esto es increíble de verdad no lo puedo creer",
+   96,
+   1080,
+   false,
+   3
+  ],
+  [
+   "ESTO ES INCREÍBLE",
+   115.2,
+   1080,
+   true,
+   2
+  ],
+  [
+   "hola",
+   54,
+   1920,
+   false,
+   1
+  ]
+ ]
+}

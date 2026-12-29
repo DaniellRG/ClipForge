@@ -1,7 +1,7 @@
 """Convierte el proyecto (pistas + clips) en un comando FFmpeg y lo renderiza."""
 import math, re, shutil
 from pathlib import Path
-from . import faces, packs
+from . import emojis, faces, packs
 from .config import TEMP
 from . import encoders
 from .ffmpeg_utils import run_ffmpeg
@@ -1153,6 +1153,20 @@ def build_command(proj, assets, W, H, fps, window=None):
 
     if big_upscale:
         warns.append("Algún clip se agranda mucho respecto a su resolución original: se verá algo suave.")
+    # emojis over captions: colour PNGs (libass would draw them in one colour), one input per distinct emoji
+    uses = emojis.plan(proj, W, H, D)
+    for code in sorted({u["code"] for u in uses}):
+        mine = [u for u in uses if u["code"] == code]
+        inputs += ["-loop", "1", "-t", f"{D:.3f}", "-i", str(emojis.png(code))]
+        k = n_in
+        n_in += 1
+        fc.append(f"[{k}:v]format=rgba,split={len(mine)}" + "".join(f"[em{k}x{i}]" for i in range(len(mine)))
+                  if len(mine) > 1 else f"[{k}:v]format=rgba[em{k}x0]")
+        for i, u in enumerate(mine):
+            fc.append(f"[em{k}x{i}]scale={u['size']}:{u['size']}[es{k}x{i}]")
+            fc.append(f"[{cur}][es{k}x{i}]overlay=x={u['x']}:y={u['y']}:eof_action=pass:format=auto:"
+                      f"enable='between(t,{u['start']:.3f},{u['end']:.3f})'[eo{k}x{i}]")
+            cur = f"eo{k}x{i}"
     # texto y subtítulos (ASS)
     has_ass = any(c["type"] in ("text", "caption") for c in proj["clips"])
     if has_ass:

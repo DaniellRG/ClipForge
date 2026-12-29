@@ -8,6 +8,7 @@ import { transitionMap, transitionState, clipCss } from './transitions.js';
 import { vfxSpec, vfxState } from './effects.js';
 import { cssBlend } from './blendmodes.js';
 import { visualState, baseValue, setMotionProp, hasMotion } from './clipanim.js';
+import { planEmojis, emojiMap, SIZE_EM, GAP_EM } from './emojis.js';
 
 const stage = $('#stage'), wrap = $('#stage-wrap'), selbox = $('#sel-box');
 stage.append(h('div', { class: 'guides' }));
@@ -315,15 +316,35 @@ function updateText(n, c, tr, t, active, z) {
     let ai = -1; words.forEach((w, j) => { if (w[1] <= rel) ai = j; });
     const useHl = cs.word !== false && cs.hl, useKey = cs.keywords !== false && cs.key;
     el.childNodes.forEach(sp => {
-      if (sp.nodeType !== 1) return;
+      if (sp.nodeType !== 1 || sp.dataset.j === undefined) return;
       const j = +sp.dataset.j, w = words[j][0];
       sp.style.color = (useHl && j === ai) ? cs.hl : (useKey && isKey(w) ? cs.key : (cs.base || '#fff'));
     });
     if (cs.anim && rel < .12) scale = .85 + .15 * clamp(rel / .11, 0, 1);
+    const code = captionEmoji(c);
+    let img = el.querySelector(':scope > .cap-emoji');
+    if (code) {
+      if (!img) { img = h('img', { class: 'cap-emoji', alt: '', 'aria-hidden': 'true', draggable: 'false' }); el.append(img); }
+      const src = `/emoji/${code}.png`;
+      if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+      Object.assign(img.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', pointerEvents: 'none',
+        width: SIZE_EM * fs + 'px', height: SIZE_EM * fs + 'px', bottom: `calc(100% + ${GAP_EM * fs}px)` });   // above the first line of the text as drawn, like emojis.plan in the export
+    } else if (img) img.remove();
   }
   el.style.opacity = op;
   el.style.filter = blurPx > .05 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
   el.style.transform = `translate(-50%,-50%) translateY(${dyPx.toFixed(1)}px) rotate(${mv.rot}deg) scale(${scale * (c.sx ?? 1)},${scale * (c.sy ?? 1)})`;
+}
+
+// ---------- emojis over captions (same choice and place as the export: backend/app/emojis.py) ----------
+let emojiWords = [], emojiCache = { ver: -1, p: null, plan: new Map() };
+emojiMap().then(m => { emojiWords = m; emojiCache.ver = -1; });
+function captionEmoji(c) {
+  const ver = projectVersion();
+  if (emojiCache.ver !== ver || emojiCache.p !== S.p) {
+    emojiCache = { ver, p: S.p, plan: planEmojis(S.p.clips, S.p.captionStyle, emojiWords, id => { const tr = trackById(id); return !!tr && !tr.hidden; }) };
+  }
+  return emojiCache.plan.get(c.id) || null;
 }
 
 // ---------- render ----------

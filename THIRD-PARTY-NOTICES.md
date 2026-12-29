@@ -14,6 +14,7 @@ Full license texts are in each project's repository and inside the installed `_i
 | OpenCV (opencv-python-headless) | Apache-2.0 (its wheel also carries LGPL-2.1 FFmpeg-based video I/O libraries from OpenCV) |
 | YuNet face detector model (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo, Shiqi Yu) | MIT |
 | VitTrack tracker model (`object_tracking_vittrack_2023sep.onnx`, OpenCV Zoo) | Apache-2.0 |
+| Noto Emoji colour images (`backend/app/static/emoji/*.png`, googlefonts/noto-emoji) | Apache-2.0 |
 | faster-whisper | MIT |
 | CTranslate2 | MIT |
 | ONNX Runtime | MIT |

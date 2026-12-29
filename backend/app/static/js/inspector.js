@@ -65,8 +65,9 @@ const captionStyleOptions = () => {
 // Choosing a style keeps the current size and position, like the old chips did; one undo step.
 function applyCaptionStyle(opt) {
   change(pp => {
-    const { size, pos } = pp.captionStyle;
+    const { size, pos, emoji } = pp.captionStyle;
     const st = { ...opt.style, preset: opt.key, word: true, keywords: true, size };
+    if (emoji) st.emoji = true;          // a look change keeps the emojis switch
     delete st.label; delete st.cat;
     if (pos) st.pos = pos;
     pp.captionStyle = st;
@@ -140,7 +141,8 @@ export function captionFineControls(rerender) {
     color('Palabras clave', () => cs().key || '#7cff6b', v => set('key', v)), color('Contorno', () => cs().out, v => set('out', v)),
     slider('Grosor borde', 0, .25, .005, () => cs().ow ?? .08, v => set('ow', v)),
     toggle('Resaltar palabra', () => cs().word !== false, v => set('word', v)), toggle('Resaltar claves', () => cs().keywords !== false, v => set('keywords', v)),
-    toggle('MAYÚSCULAS', () => !!cs().upper, v => set('upper', v)), toggle('Caja de fondo', () => !!cs().box, v => set('box', v)), toggle('Animación pop', () => !!cs().anim, v => set('anim', v)));
+    toggle('MAYÚSCULAS', () => !!cs().upper, v => set('upper', v)), toggle('Caja de fondo', () => !!cs().box, v => set('box', v)), toggle('Animación pop', () => !!cs().anim, v => set('anim', v)),
+    toggle('Emojis', () => !!cs().emoji, v => set('emoji', v)));
   box.append(h('button', { class: 'btn sm mt', onClick: async () => {
     const name = prompt('Nombre para este estilo de subtítulos');
     if (!name || !name.trim()) return;
