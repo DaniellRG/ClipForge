@@ -451,6 +451,25 @@ def sfx_asset(name):
     return jsonify({"asset_id": aid}), 201 if created else 200
 
 
+@app.post("/api/sfx/<name>/download")
+def download_desktop_sound(name):
+    # WebView2 blocks browser downloads. Only copy a built-in effect to the app's exports folder.
+    if "EXISTING_DESKTOP_INSTALL" not in app.config or name not in sfx.LIBRARY:
+        return err("Ese efecto no existe.", 404)
+    aid, _ = sfx.ensure(name)
+    source = Path(need_asset(aid)["path"])
+    EXPORTS.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as stream:
+        output = tempfile.NamedTemporaryFile(dir=EXPORTS, prefix=f"{name}_", suffix=".wav", delete=False)
+        try:
+            with output:
+                shutil.copyfileobj(stream, output)
+        except OSError:
+            Path(output.name).unlink(missing_ok=True)
+            raise
+    return jsonify(asset_id=aid, filename=Path(output.name).name), 201
+
+
 def _media_asset(aid):
     a = one("SELECT * FROM assets WHERE id=?", (aid,))
     return a if a and a.get("source_type") != "youtube_clip_temp" else None

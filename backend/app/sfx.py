@@ -1,4 +1,4 @@
-"""Built-in sound effects, synthesized locally with FFmpeg so there is nothing to download or license."""
+"""Built-in sound effects synthesized locally with FFmpeg."""
 import threading
 import uuid
 from pathlib import Path
@@ -17,6 +17,13 @@ LIBRARY = {
     "swoosh": ("Swoosh", "anoisesrc=d=0.35:c=white:a=0.9,bandpass=f=3200:width_type=h:w=2600,"
                          "afade=t=in:d=0.15:curve=qsin,afade=t=out:st=0.15:d=0.2:curve=qsin,volume=2.5"),
     "ding": ("Ding", "aevalsrc='0.5*(sin(2*PI*1318.5*t)+0.5*sin(2*PI*2637*t)+0.25*sin(2*PI*3955.5*t))*exp(-t*3.5)':d=1.2:s=48000"),
+    "impact": ("Golpe grave", "aevalsrc='0.9*sin(2*PI*(52*t+6*(1-exp(-42*t))))*exp(-8*t)':d=0.8:s=48000"),
+    "laser": ("Láser", "aevalsrc='0.6*sin(2*PI*(120*t+270*(1-exp(-10*t))))*exp(-9*t)':d=0.55:s=48000"),
+    "static": ("Interferencia", "anoisesrc=d=0.48:c=white:a=0.4:seed=37,highpass=f=900,afade=t=out:st=0.35:d=0.13"),
+    "boing": ("Resorte", "aevalsrc='0.7*sin(2*PI*225*t+13*sin(54*t)*exp(-3*t))*exp(-5*t)':d=1:s=48000"),
+    "fail": ("Fracaso", "aevalsrc='0.65*tanh(3*sin(2*PI*(320*t-125*t*t)))*exp(-3*t)':d=1.1:s=48000"),
+    "panic": ("Pánico", "aevalsrc='0.45*sin(2*PI*810*t+38*sin(43*t))*sin(PI*t)':d=1:s=48000"),
+    "crickets": ("Grillos", "aevalsrc='0.4*sin(2*PI*3750*t)*pow(sin(PI*16*t),4)*pow(sin(PI*2*t),8)':d=1.5:s=48000"),
 }
 
 _lock = threading.Lock()

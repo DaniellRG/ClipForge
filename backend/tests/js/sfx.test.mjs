@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SFX_NAMES, SFX_LABELS, sfxFor } from '../../app/static/js/sfx.js';
 
-test('the library lists five effects with labels', () => {
-  assert.deepEqual(SFX_NAMES, ['whoosh', 'pop', 'click', 'swoosh', 'ding']);
+test('the library lists effects and meme reactions with labels', () => {
+  assert.deepEqual(SFX_NAMES, ['whoosh', 'pop', 'click', 'swoosh', 'ding', 'impact', 'laser', 'static',
+    'boing', 'fail', 'panic', 'crickets']);
   for (const n of SFX_NAMES) assert.ok(SFX_LABELS[n]);
 });
 

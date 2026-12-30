@@ -17,10 +17,11 @@ import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
 import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
-import { importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, autoZoom, cleanVoice, thumbnailMaker, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
+import { SFX_GROUPS } from './sfx.js';
+import { addSoundEffect, importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, autoZoom, cleanVoice, thumbnailMaker, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
-export const TABS = [['media', 'Medios', 'film'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['stickers', 'Stickers', 'image'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
+export const TABS = [['media', 'Medios', 'film'], ['sounds', 'Sonidos', 'wave'], ['text', 'Texto', 'type'], ['subs', 'Subtítulos', 'captions'], ['ai', 'IA', 'sparkle'], ['shapes', 'Formas', 'shapes'], ['stickers', 'Stickers', 'image'], ['scenes', 'Escenas', 'scenes'], ['fx', 'Filtros', 'fx'], ['vfx', 'Efectos', 'ripple'], ['tpl', 'Plantillas', 'layers']];
 export function buildRail() {
   const rail = $('#rail');
   rail.replaceChildren(...TABS.map(([k, l, i]) => h('button', { 'data-tab': k, class: S.tab === k ? 'on' : '', onClick: () => setTab(k) }, icon(i), l)));
@@ -680,11 +681,65 @@ function pTpl() {
     h('p', { class: 'hint mt' }, '“Cámara + juego” busca sola la cámara del streamer y te la muestra para confirmar (si no la encuentra, la marcás vos). “Dos personas” te pide marcar con un recuadro qué parte del video va en cada mitad.'))];
 }
 
-const PANELS = { media: pMedia, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, stickers: pStickersTab, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
+function pSounds() {
+  const saved = h('div', { hidden: true, 'aria-live': 'polite' });
+  const player = h('audio', { controls: true, hidden: true, 'aria-label': 'Vista previa', style: { width: '100%' } });
+  const choice = h('select', { class: 'inp', 'aria-label': 'Sonido', onChange: () => {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    player.hidden = true;
+  } }, Object.entries(SFX_GROUPS).map(([label, sounds]) =>
+    h('optgroup', { label }, Object.entries(sounds).map(([value, title]) => h('option', { value }, title)))));
+
+  async function prepare(download) {
+    const name = choice.value;
+    choice.disabled = listen.disabled = save.disabled = true;
+    try {
+      const desktopSave = download && S.health?.desktopTour != null;
+      const { asset_id, filename } = await api(`/api/sfx/${name}${desktopSave ? '/download' : ''}`, { method: 'POST' });
+      if (desktopSave) {
+        saved.hidden = false;
+        saved.replaceChildren(h('p', { class: 'hint mt' }, `Guardado en la carpeta de exportaciones: ${filename}`),
+          h('button', { class: 'btn sm', onClick: () => api('/api/open-exports-folder', { body: {} })
+            .catch(e => toast(e.message, 'err')) }, icon('folder'), 'Abrir carpeta'));
+      }
+      if (!assetById(asset_id)) await loadAssets();
+      if (desktopSave || !choice.isConnected) return;
+      const href = `/api/assets/${asset_id}/media`;
+      if (download) {
+        // The media endpoint supplies an internal filename in Content-Disposition.
+        const response = await fetch(href);
+        if (!response.ok) throw new Error('No se pudo descargar el archivo.');
+        const url = URL.createObjectURL(await response.blob());
+        h('a', { href: url, download: name + '.wav' }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } else {
+        player.src = href;
+        player.hidden = false;
+        await player.play();
+      }
+    } catch (e) {
+      if (choice.isConnected) toast('No se pudo preparar el sonido. ' + e.message, 'err');
+    } finally {
+      choice.disabled = listen.disabled = save.disabled = false;
+    }
+  }
+  const listen = h('button', { class: 'btn sm', onClick: () => prepare(false) }, icon('play'), 'Escuchar');
+  const save = h('button', { class: 'btn sm', onClick: () => prepare(true) }, icon('download'), 'Descargar WAV');
+  return [head('Sonidos'), body(sec('Efectos y reacciones',
+    h('p', { class: 'hint mb' }, 'Elegí un sonido. Se genera en tu PC y queda en Medios.'),
+    choice, h('div', { class: 'row mt', style: { flexWrap: 'wrap' } }, listen, save), saved, player,
+    h('button', { class: 'btn pri mt', onClick: () => addSoundEffect({ start: S.t }, choice.value) }, 'Agregar sonido'),
+    h('p', { class: 'hint mt' }, 'Se agrega en la pista “Efectos”, en la posición del cursor.')))];
+}
+
+const PANELS = { media: pMedia, sounds: pSounds, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, stickers: pStickersTab, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
 export async function renderLibrary() {
   if (!S.p) return;
   const keepScroll = root.querySelector('.pb') ? root.querySelector('.pb').scrollTop : 0;
   const parts = await PANELS[S.tab]();
+  root.querySelector('audio')?.pause();
   root.replaceChildren(...parts); hydrate(root);
   const pb = root.querySelector('.pb'); if (pb) pb.scrollTop = keepScroll;
 }

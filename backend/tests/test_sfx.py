@@ -7,7 +7,8 @@ import pytest
 
 from app import db
 
-NAMES = ["whoosh", "pop", "click", "swoosh", "ding"]
+NAMES = ["whoosh", "pop", "click", "swoosh", "ding", "impact", "laser", "static",
+         "boing", "fail", "panic", "crickets"]
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +60,25 @@ def test_unknown_effect_is_rejected(client):
     r = client.post("/api/sfx/explosion")
     assert r.status_code == 404
     assert r.get_json()["error"] == "Ese efecto no existe."
+
+
+def test_desktop_download_preserves_previous_files(client, tmp_path, monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "EXPORTS", tmp_path)
+    url = "/api/sfx/boing/download"
+    assert client.post(url).status_code == 404
+    monkeypatch.setitem(main.app.config, "EXISTING_DESKTOP_INSTALL", False)
+    assert client.post("/api/sfx/unknown/download").status_code == 404
+    files = []
+    for _ in range(2):
+        result = client.post(url)
+        assert result.status_code == 201
+        data = result.get_json()
+        target = tmp_path / data["filename"]
+        assert target.suffix == ".wav" and _peak(target) > 3000
+        assert target.read_bytes() == client.get(f"/api/assets/{data['asset_id']}/media").data
+        files.append(target)
+    assert files[0] != files[1] and all(p.exists() for p in files)
 
 
 def test_a_failure_while_registering_is_not_reported_as_an_unknown_effect(client, monkeypatch):
