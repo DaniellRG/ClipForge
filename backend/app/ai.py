@@ -188,6 +188,7 @@ def transcribe_range(path, start, seconds, upd, language=None, model=None):
 
 
 def _run_transcription(m, audio, language, a, upd):
+    aid = a["id"]
     segs, info = m.transcribe(audio, language=language or None, vad_filter=True, beam_size=1, word_timestamps=True)
     dur = max(1, a["duration_ms"] / 1000)
     n = 0

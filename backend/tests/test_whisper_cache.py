@@ -62,3 +62,17 @@ def test_idle_model_is_released(whisper):
     ai.release_whisper()
     ai.transcribe(aid, lambda *a, **k: None, model="base")
     assert len(loads) == 2
+
+
+def test_transcription_with_speech_stores_segments_and_words(whisper, monkeypatch):
+    """Regression: with real speech the rows were built with an undefined `aid`, so every transcription failed."""
+    _, aid = whisper
+    word = types.SimpleNamespace(start=0.1, end=0.3, word=" hola", probability=0.9)
+    segment = types.SimpleNamespace(start=0.1, end=0.4, text=" hola ", avg_logprob=-0.1, words=[word])
+    info = types.SimpleNamespace(language="es")
+    monkeypatch.setattr(sys.modules["faster_whisper"].WhisperModel, "transcribe", lambda self, audio, **k: (iter([segment]), info))
+
+    assert ai.transcribe(aid, lambda *a, **k: None) == {"segments": 1, "language": "es"}
+
+    assert [(r["asset_id"], r["start_ms"], r["text"]) for r in db.q("SELECT * FROM segments")] == [(aid, 100, "hola")]
+    assert [(r["asset_id"], r["end_ms"], r["text"]) for r in db.q("SELECT * FROM words")] == [(aid, 300, "hola")]
