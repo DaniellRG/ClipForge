@@ -454,9 +454,19 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
                         force_keyframes_at_cuts=True, progress_hooks=[hook],
                         **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
         try:
-            with yt_dlp.YoutubeDL(opts) as y:
-                result = y.extract_info(url, download=True)
-                clip_path = _downloaded_file(result, y, section_dir, "clip")
+            for attempt in range(1, LINK_ATTEMPTS + 1):
+                try:
+                    with yt_dlp.YoutubeDL(opts) as y:
+                        result = y.extract_info(url, download=True)
+                        clip_path = _downloaded_file(result, y, section_dir, "clip")
+                    break
+                except Exception as error:
+                    check_cancelled()
+                    if not _refused(error):
+                        raise
+                    if attempt == LINK_ATTEMPTS:
+                        raise LinkProblem(_refused_message(platform)) from error
+                    _wait_before_retry(attempt)
             if not clip_path:
                 raise RuntimeError("yt-dlp no dejó el archivo del tramo seleccionado.")
             clip_info = probe(clip_path)
@@ -493,15 +503,53 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
     return outputs
 
 
+# YouTube's CDN refuses (HTTP 403) some media URLs it has just signed; a new extraction gets others that work.
+LINK_ATTEMPTS = 4
+LINK_RETRY_WAIT_S = 2
+
+
+def _refused(error):
+    """A refused media URL. FFmpeg opens it for section downloads, so yt-dlp only reports FFmpeg's exit code."""
+    message = str(error).lower()
+    return "http error 403" in message or "ffmpeg exited with code" in message
+
+
+def _wait_before_retry(attempt):
+    for _ in range(LINK_RETRY_WAIT_S * attempt * 2):
+        check_cancelled()
+        time.sleep(.5)
+
+
 # Best stream whose smaller side is ≤1080 ("res" = smaller dimension, so vertical 1080x1920 counts as 1080p);
 # yt-dlp still takes a bigger one when nothing smaller exists.
 AI_CLIP_SORT = ["res:1080"]
 
 
 def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progress_span, browser, platform="youtube"):
-    """Extract video metadata once for the whole AI batch and keep completed ranges on later failure."""
+    """Download the AI ranges, asking again only for the ones YouTube refused, and keep completed ranges on later failure."""
+    done, pending, error = {}, list(enumerate(ranges)), None
+    for attempt in range(LINK_ATTEMPTS):
+        if attempt:
+            _wait_before_retry(attempt)
+        got, error, refused = _download_batch(url, pending, Path(work_dir) / "ranges" / str(attempt), upd, progress_start,
+                                              progress_span, browser, platform, len(ranges))
+        done.update(got)
+        pending = [(index, item) for index, item in pending if index not in done]
+        if not pending or not refused:
+            break
+    if not done:
+        raise RuntimeError(error or f"No se pudo descargar ningún clip de {PLATFORM_LABELS[platform]}.")
+    return [done[index] for index in sorted(done)], error if pending else None
+
+
+def _refused_message(platform):
+    return f"{PLATFORM_LABELS[platform]} rechazó la descarga varias veces. Esperá unos minutos e intentá de nuevo."
+
+
+def _download_batch(url, pending, work_dir, upd, progress_start, progress_span, browser, platform, overall):
+    """One extraction for every pending (index, range). Returns ({index: result}, error text or None, refused)."""
     import yt_dlp
-    work_dir = Path(work_dir) / "ranges"
+    ranges = [item for _, item in pending]
     work_dir.mkdir(parents=True, exist_ok=True)
     total = len(ranges)
     sections = [{"start_time": item["start_ms"] / 1000, "end_time": item["end_ms"] / 1000,
@@ -515,9 +563,9 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
             return
         size = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         fraction = min(1, d.get("downloaded_bytes", 0) / size) if size else 0
-        width = progress_span / total
-        progress = progress_start + width * (number - 1 + fraction)
-        upd(progress, f"Descargando clip {number} de {total}…")
+        width = progress_span / overall
+        progress = progress_start + width * (overall - total + number - 1 + fraction)
+        upd(progress, f"Descargando clip {pending[number - 1][0] + 1} de {overall}…")
 
     # AI clips end up as 1080p-or-smaller shorts: a 4K/1440p source only makes the download and every re-encode slower.
     opts = _yt_opts(youtube=platform == "youtube", format="bv*+ba/b", format_sort=AI_CLIP_SORT,
@@ -525,15 +573,16 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
                     merge_output_format="mp4", download_ranges=lambda _info, _ydl: sections,
                     force_keyframes_at_cuts=True, progress_hooks=[report_progress],
                     **(_youtube_cookie_opts(browser) if platform == "youtube" else {}))
-    download_error = None
+    download_error, refused = None, False
     try:
         with yt_dlp.YoutubeDL(opts) as y:
             y.extract_info(url, download=True)
     except Exception as error:
         check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
-        download_error = str(link_error(error, platform, browser))
+        refused = _refused(error)
+        download_error = _refused_message(platform) if refused else str(link_error(error, platform, browser))
 
-    outputs = []
+    outputs = {}
     for index, item in enumerate(ranges, 1):
         candidates = [path for path in work_dir.glob(f"clip_{index:03d}.*")
                       if path.is_file() and path.stat().st_size
@@ -557,11 +606,8 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
             continue
         result = dict(item)
         result["path"] = clip_path
-        outputs.append(result)
-
-    if not outputs:
-        raise RuntimeError(download_error or f"No se pudo descargar ningún clip de {PLATFORM_LABELS[platform]}.")
-    return outputs, download_error
+        outputs[pending[index - 1][0]] = result
+    return outputs, download_error, refused
 
 
 def register_temporary_asset(name, src, url):
