@@ -12,6 +12,7 @@ import { findShortcut, keyLabel } from './shortcuts.js';
 import { toggleRecording } from './recorder.js';
 import { toggle as toggleAssistant } from './assistant.js';
 import { startTour } from './tour.js';
+import { openVincular } from './vincular.js';
 
 async function init() {
   hydrate(document);
@@ -81,7 +82,7 @@ const clip = name => () => runClipCommand(name, selClip());
 // What each shortcut of shortcuts.js does. Returning false leaves the key to the browser.
 const HANDLERS = {
   save: saveWithToast, palette: () => openPalette(commands()), export: openExport, import: pickFiles, projects: openProjects,
-  downloads: openDownloads, jobs: openJobs, settings: openSettings, help: openHelp,
+  downloads: openDownloads, vincular: openVincular, jobs: openJobs, settings: openSettings, help: openHelp,
   play: toggle, frameBack: () => seek(S.t - 1 / fps()), frameFwd: () => seek(S.t + 1 / fps()), secBack: () => seek(S.t - 1), secFwd: () => seek(S.t + 1),
   jumpBack: () => seek(S.t - 5), jumpFwd: () => seek(S.t + 5), prevEdit: () => jumpEdit(-1), nextEdit: () => jumpEdit(1),
   start: () => seek(0), end: () => seek(duration()), fullscreen: toggleFullscreen, guides: clickEl('#tp-guides'),
@@ -106,7 +107,7 @@ function commands() {
     { label: 'Quitar silencios del clip seleccionado', run: () => removeSilences() }, { label: 'Quitar tomas repetidas del clip seleccionado', run: () => removeRetakes() }, { label: 'Auto-ritmo: cortes y zoom cada pocos segundos', run: () => autoPace() }, { label: 'Voz en off (texto a voz)', run: () => openVoiceOver() }, { label: 'Reencuadre IA: seguir persona', run: () => reframe('follow') },
     { label: 'Buscar mejores clips con IA', key: k('tab:ai'), run: () => setTab('ai') }, { label: 'Asistente IA (chat sobre tus clips)', run: () => toggleAssistant(true) }, { label: 'Importar medios', key: k('import'), run: pickFiles },
     { label: 'Cambiar formato (9:16, 16:9, 1:1…)', run: openAspect }, { label: 'Proyectos / nuevo proyecto', key: k('projects'), run: openProjects }, { label: 'Mi estilo (guardar y aplicar)', run: openStyles }, { label: 'Exportar lista de cortes (CSV)', run: () => exportCutList('csv') }, { label: 'Exportar lista de cortes (EDL)', run: () => exportCutList('edl') }, { label: 'Importar lista de cortes (CSV o EDL)', run: pickCutList }, { label: 'Videos exportados', key: k('downloads'), run: openDownloads }, { label: 'Trabajos en segundo plano', key: k('jobs'), run: openJobs }, { label: 'Versiones del proyecto (restaurar)', run: openVersions },
-    { label: 'Vista previa en pantalla completa', key: k('fullscreen'), run: toggleFullscreen }, { label: 'Ver toda la línea de tiempo', key: k('zoomFit'), run: () => fitZoom() },
+    { label: 'Vincular YouTube o Facebook', run: openVincular }, { label: 'Vista previa en pantalla completa', key: k('fullscreen'), run: toggleFullscreen }, { label: 'Ver toda la línea de tiempo', key: k('zoomFit'), run: () => fitZoom() },
     { label: 'Ajustes', key: k('settings'), run: openSettings }, { label: 'Ayuda y atajos', key: k('help'), run: openHelp }, { label: 'Ir al texto', key: k('tab:text'), run: () => setTab('text') }, { label: 'Ir a plantillas', key: k('tab:tpl'), run: () => setTab('tpl') },
   ];
 }
@@ -120,7 +121,7 @@ function bind() {
   $('#btn-search').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPalette(commands()); } };
   $('#btn-jobs').onclick = openJobs; refreshJobsBadge();
   setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('#modal-root .mask')) refreshJobsBadge(); }, 4000);
-  $('#btn-downloads').onclick = openDownloads; $('#btn-settings').onclick = openSettings; $('#btn-help').onclick = openHelp;
+  $('#btn-downloads').onclick = openDownloads; $('#btn-vincular').onclick = openVincular; $('#btn-settings').onclick = openSettings; $('#btn-help').onclick = openHelp;
   $('#btn-assistant').onclick = () => toggleAssistant(); $('#btn-ai').onclick = () => setTab('ai'); $('#btn-export').onclick = openExport;
   $('#tp-play').onclick = toggle; $('#tp-start').onclick = () => seek(0); $('#tp-end').onclick = () => seek(duration());
   $('#tp-back').onclick = () => seek(S.t - 1 / fps()); $('#tp-fwd').onclick = () => seek(S.t + 1 / fps());
