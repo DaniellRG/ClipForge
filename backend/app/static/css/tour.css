@@ -3,13 +3,16 @@
 .tour-spot{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.6);outline:2px solid var(--accent);transition:all .2s ease;pointer-events:none}
 .tour-spot[hidden]{display:none}
 .tour-shade:has(.tour-spot[hidden]){background:rgba(0,0,0,.6)}
-.tour-card{--arrow:50%;position:fixed;width:min(360px,calc(100vw - 20px));padding:14px 16px 12px;border-radius:12px;background:var(--panel2,#222);
+/* As tall as its text, never taller than the window: then only the text scrolls and the buttons stay in view. */
+.tour-card{--arrow:50%;position:fixed;box-sizing:border-box;display:flex;flex-direction:column;width:min(360px,calc(100vw - 20px));max-height:calc(100vh - 20px);padding:14px 16px 12px;border-radius:12px;background:var(--panel2,#222);
   border:1px solid var(--accent);box-shadow:0 12px 40px rgba(0,0,0,.5);color:var(--text)}
 .tour-card.center{left:50%;top:50%;transform:translate(-50%,-50%)}
 .tour-card h4{margin:2px 0 6px;font-size:15px}
-.tour-card p{margin:0 0 12px;line-height:1.45;font-size:13px}
+.tour-card p{margin:0 0 12px;line-height:1.45;font-size:13px;min-height:0;overflow-y:auto;overflow-wrap:anywhere}
 .tour-kicker{color:var(--accent);text-transform:uppercase;letter-spacing:.04em;font-weight:600}
-.tour-actions{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tour-actions{display:flex;flex-wrap:wrap;flex:none;align-items:center;gap:6px;white-space:nowrap}
+.tour-actions .btn{flex:none}
+.tour-skip{background:transparent;border-color:transparent;color:var(--muted)}
 .tour-actions .spacer{flex:1}
 .tour-actions [hidden]{display:none}
 .tour-card::before{content:"";position:absolute;width:14px;height:14px;background:inherit;border:inherit;border-right:0;border-bottom:0;display:none}

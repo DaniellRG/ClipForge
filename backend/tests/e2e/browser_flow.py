@@ -185,8 +185,20 @@ def tour_steps(browser):
     spot = page.locator("#tour .tour-spot").is_visible()
     shot(page, "tour-welcome")
     step("a first run shows the welcome tour, one card at a time with an arrow at the explained area",
-         "Bienvenido" in first and "Saltar tutorial" in first and "2 de 10" in second and "Medios" in second
+         "Bienvenido" in first and "Saltar" in first and "Saltar tutorial" not in first and "2 de 10" in second and "Medios" in second
          and "arrow-" in arrow and spot, f"{arrow!r} {second[:80]!r}")
+    overflowing = []
+    for size in ((1440, 900), (480, 360), (320, 240)):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        page.wait_for_timeout(300)
+        bad = page.evaluate("""() => { const card = document.querySelector('.tour-card'), r = card.getBoundingClientRect();
+            const out = b => { const q = b.getBoundingClientRect(); return b.scrollWidth > b.clientWidth + 1 || q.left < r.left || q.right > r.right || q.bottom > r.bottom; };
+            return [...card.querySelectorAll('button')].filter(b => !b.hidden && out(b)).map(b => b.id)
+              .concat(r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight ? ['card'] : []); }""")
+        if bad:
+            overflowing.append(f"{size}: {bad}")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    step("the tour card and its buttons fit their text and the window at normal and small sizes", not overflowing, str(overflowing))
     page.locator("#tour-skip").click()
     saved = page.evaluate("localStorage.getItem('cfs.tour')")
     page.reload()

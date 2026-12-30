@@ -70,7 +70,7 @@ function run(tour, current) {
   const count = h('span', { class: 'small muted tour-count' });
   const prev = h('button', { class: 'btn sm', type: 'button', id: 'tour-prev' }, 'Anterior');
   const next = h('button', { class: 'btn sm pri', type: 'button', id: 'tour-next' }, 'Siguiente');
-  const skip = h('button', { class: 'btn sm ghost', type: 'button', id: 'tour-skip' }, tour.kind === 'welcome' ? 'Saltar tutorial' : 'Saltar');
+  const skip = h('button', { class: 'btn sm tour-skip', type: 'button', id: 'tour-skip' }, 'Saltar');
   const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tour-title', 'aria-describedby': 'tour-text' },
     h('div', { class: 'tour-kicker small' }, tour.title), title, text,
     h('div', { class: 'tour-actions' }, skip, h('span', { class: 'spacer' }), count, prev, next));

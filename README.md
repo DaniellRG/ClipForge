@@ -4,7 +4,7 @@ Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Inc
 
 ## Tutorial
 
-La primera vez que abres ClipForge aparece un recorrido corto con carteles que señalan cada parte del editor. Puedes avanzar con **Siguiente** o cerrarlo con **Saltar tutorial**, y volver a verlo desde **Ayuda → Ver tutorial**. Cuando una actualización trae funciones nuevas, los carteles muestran dónde están; las actualizaciones de mantenimiento no muestran nada.
+La primera vez que abres ClipForge aparece un recorrido corto con carteles que señalan cada parte del editor. Puedes avanzar con **Siguiente** o cerrarlo con **Saltar**, y volver a verlo desde **Ayuda → Ver tutorial**. Cuando una actualización trae funciones nuevas, los carteles muestran dónde están; las actualizaciones de mantenimiento no muestran nada.
 
 ## Asistente de IA
 
