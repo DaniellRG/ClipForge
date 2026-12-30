@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.0.27
+
+### Corregido
+
+- **La transcripción vuelve a funcionar.** Desde la 1.0.16 fallaba con cualquier audio que tuviera voz, y con ella los subtítulos automáticos, «Buscar mejores clips», «Quitar repetidas» y «Clips con IA» (el error «name 'aid' is not defined»).
+- **Clips desde un enlace de YouTube:** cuando YouTube pide una sesión iniciada, un solo mensaje claro te dice que elijas tu navegador en «Sesión», en lugar del error en inglés repetido dos veces.
+- **«Clips con IA» ya no falla** cuando el mejor momento está justo al final del video.
+- **Tutorial:** el botón para cerrarlo ahora dice «Saltar» y ya no se sale de la tarjeta. Las tarjetas se adaptan a su texto y a ventanas chicas.
+- **Errores más claros:** los videos no disponibles, la falta de conexión y los fallos internos se explican en español.
+
 ## 1.0.26
 
 ### Mejorado
