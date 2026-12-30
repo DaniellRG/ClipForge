@@ -28,7 +28,7 @@ async function init() {
   }
   renderLibrary(); renderInspector(); renderTimeline(); fit();
   bind();
-  startTour(S.health.version);
+  startTour(S.health.version, S.health.desktopTour);
 }
 
 function refreshTop() {

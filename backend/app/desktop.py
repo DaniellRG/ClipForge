@@ -81,6 +81,16 @@ def request_shutdown(delay: float = 0.6) -> bool:
     return True
 
 
+def _desktop_main():
+    # main initializes the database on import, even on a brand new installation.
+    from .config import DB_PATH
+    existing_install = DB_PATH.exists()
+    from . import main
+
+    main.app.config["EXISTING_DESKTOP_INSTALL"] = existing_install
+    return main
+
+
 def run() -> int:
     """Start a private loopback server and show it in a native desktop window."""
     lock = _acquire_single_instance()
@@ -94,7 +104,8 @@ def run() -> int:
     from . import av_stub
     av_stub.ensure()
 
-    from . import main, recorder, updates
+    main = _desktop_main()
+    from . import recorder, updates
 
     updates.register(main.app)
     server = create_server(

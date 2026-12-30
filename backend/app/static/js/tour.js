@@ -1,7 +1,7 @@
 // Guided tour: one card at a time with an arrow at the part of the screen it explains.
 // First run → welcome tour; after a feature release → its news; maintenance releases → nothing.
 import { h } from './util.js';
-import { WELCOME, tourFor, doneState } from './tour_steps.js';
+import { WELCOME, tourFor, doneState, cmpVersion } from './tour_steps.js';
 
 const KEY = 'cfs.tour';
 const read = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -11,7 +11,11 @@ const usedBefore = read('cfs.lastVersion') || (read('cfs.last') ? true : false);
 function savedState() {
   try { return JSON.parse(read(KEY) || 'null'); } catch (e) { return null; }
 }
-function save(current) {
+function save(current, desktop) {
+  if (desktop && cmpVersion(current, desktop.seen) > 0) {
+    fetch('/api/tour/seen', { method: 'POST', keepalive: true }).catch(() => {});
+  }
+  if (cmpVersion(savedState()?.seen, current) >= 0) return;
   try { localStorage.setItem(KEY, JSON.stringify(doneState(current))); } catch (e) { /* storage unavailable */ }
 }
 
@@ -62,8 +66,8 @@ function place(card, spot, rect) {
   card.style.top = y + 'px';
 }
 
-function run(tour, current) {
-  if (live) live.close(false);
+function run(tour) {
+  if (live) live.close();
   let i = 0;
   const title = h('h4', { id: 'tour-title' });
   const text = h('p', { id: 'tour-text' });
@@ -88,10 +92,9 @@ function run(tour, current) {
     place(card, spot, visibleRect(step.target));
     next.focus();
   };
-  const close = (remember = true) => {
+  const close = () => {
     if (live !== api) return;
     live = null;
-    if (remember) save(current);
     shade.remove();
     removeEventListener('resize', show);
     document.removeEventListener('keydown', keys, true);
@@ -121,13 +124,18 @@ function whenNoDialog(fn) {
   obs.observe(root, { childList: true });
 }
 
-export function startTour(current) {
+export function startTour(current, desktop) {
   if (!current) return;
-  const tour = tourFor(savedState(), usedBefore, current);
-  if (!tour) { save(current); return; }
-  setTimeout(() => whenNoDialog(() => run(tour, current)), 600);
+  let state = savedState();
+  if (desktop?.seen && cmpVersion(desktop.seen, state?.seen) > 0) state = doneState(desktop.seen);
+  const tour = tourFor(state, usedBefore || desktop?.existing, current);
+  if (!tour) { save(current, desktop); return; }
+  setTimeout(() => whenNoDialog(() => {
+    if (!live) run(tour);
+    save(current, desktop);
+  }), 600);
 }
 
-export function replayTour(current) {
-  run({ kind: 'welcome', title: 'Tutorial', steps: WELCOME }, current || (savedState() || {}).seen || '');
+export function replayTour() {
+  run({ kind: 'welcome', title: 'Tutorial', steps: WELCOME });
 }

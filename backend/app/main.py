@@ -148,6 +148,30 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+def desktop_tour():
+    # WebView localStorage belongs to a random loopback port. Keep the desktop
+    # high-water mark alongside user data, outside the installation directory.
+    if "EXISTING_DESKTOP_INSTALL" not in app.config:
+        return None
+    try:
+        seen = (STORAGE / "tour-version").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        seen = ""
+    if not updates.parse_version(seen):
+        seen = ""
+    return {"seen": seen, "existing": app.config["EXISTING_DESKTOP_INSTALL"]}
+
+
+@app.post("/api/tour/seen")
+def mark_tour_seen():
+    state = desktop_tour()
+    if state is None:
+        abort(404)
+    if not state["seen"] or updates.is_newer(__version__, state["seen"]):
+        (STORAGE / "tour-version").write_text(__version__, encoding="ascii")
+    return "", 204
+
+
 @app.get("/api/health")
 def health():
     t = check_tools()
@@ -161,7 +185,7 @@ def health():
     mods["cv2"] = faces.opencv_ok()
     return jsonify({"ffmpeg": bool(t["ffmpeg"]), "ffprobe": bool(t["ffprobe"]), "modules": mods, "storage": str(STORAGE),
                     "whisper_model": WHISPER_MODEL, "aspects": list(ASPECTS), "platform": sys.platform,
-                    "version": __version__})
+                    "version": __version__, "desktopTour": desktop_tour()})
 
 
 @app.get("/api/presets")
