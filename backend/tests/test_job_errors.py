@@ -32,3 +32,14 @@ def test_a_missing_module_is_named_in_spanish():
     from conftest import wait_job
     shown = _failed(wait_job, ModuleNotFoundError("No module named 'yt_dlp'", name="yt_dlp"))
     assert "yt_dlp" in shown and "No module" not in shown
+
+
+def test_exports_folder_that_cannot_open_says_where_the_videos_are(client, monkeypatch):
+    from app import main
+
+    def broken(*a, **k):
+        raise FileNotFoundError(2, "No such file or directory", "xdg-open")
+    monkeypatch.setattr(main.subprocess, "Popen", broken)
+    monkeypatch.setattr(main.os, "startfile", broken, raising=False)
+    error = client.post("/api/open-exports-folder", json={}).get_json()["error"]
+    assert str(main.EXPORTS) in error and "Errno" not in error

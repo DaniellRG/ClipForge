@@ -2076,8 +2076,9 @@ def open_folder():
             subprocess.Popen(["open", str(EXPORTS)])
         else:
             subprocess.Popen(["xdg-open", str(EXPORTS)])
-    except Exception as e:
-        return err(str(e))
+    except OSError as e:      # no file manager, or the folder was removed
+        print(f"[clipforge] could not open the exports folder: {e}", file=sys.stderr)
+        return err(f"No pude abrir la carpeta. Los videos están en: {EXPORTS}")
     return jsonify({"ok": True, "path": str(EXPORTS)})
 
 

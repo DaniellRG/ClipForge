@@ -33,8 +33,12 @@ BROWSER_LABELS = {"chrome": "Google Chrome", "edge": "Microsoft Edge"}
 _COOKIE_READ_ERRORS = ("cookie database", "cookies database", "failed to load cookies", "decrypt with dpapi")
 
 
+_GONE_ERRORS = ("video unavailable", "video is unavailable", "this video has been removed", "video does not exist")
+_NETWORK_ERRORS = ("failed to resolve", "getaddrinfo", "name resolution", "network is unreachable", "connection refused", "timed out")
+
+
 def link_problem(error, platform="youtube", browser=None, session_choice=True):
-    """Spanish explanation for the session errors of yt-dlp, or None for any other error.
+    """Spanish explanation for the usual errors of yt-dlp, or None for any other one.
     `session_choice` is False where the window has no session selector (the full YouTube download)."""
     message = clean_err(error).lower()
     label = BROWSER_LABELS.get(browser, (browser or "").capitalize())
@@ -43,6 +47,12 @@ def link_problem(error, platform="youtube", browser=None, session_choice=True):
         return f"No pude leer la sesión de {label}. Cerrá ese navegador e intentá de nuevo, o elegí {other} en «Sesión»."
     # Matched without the apostrophe of "you're": YouTube writes it curly. yt-dlp adds "--cookies" to every login error.
     if "sign in to confirm" not in message and "--cookies" not in message:
+        if any(text in message for text in _GONE_ERRORS):
+            return "El video no existe, es privado o ya fue retirado."
+        if any(text in message for text in _NETWORK_ERRORS):
+            return f"No pude conectar con {PLATFORM_LABELS[platform]}. Revisá tu conexión a internet e intentá de nuevo."
+        if "http error 429" in message:
+            return f"{PLATFORM_LABELS[platform]} está limitando los pedidos. Esperá unos minutos e intentá de nuevo."
         return None
     if platform != "youtube":
         return f"{PLATFORM_LABELS[platform]} pide iniciar sesión para ver este video, así que no se puede usar acá."

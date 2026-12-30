@@ -222,6 +222,19 @@ def test_info_unreadable_browser_session_is_explained(client, fake_ydl, monkeypa
     assert error.startswith("No pude leer la sesión de Google Chrome.") and "Firefox" in error and "http" not in error
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("ERROR: [youtube] aaaaaaaaaaa: This video is unavailable", "El video no existe, es privado o ya fue retirado."),
+    ("ERROR: [youtube] aaaaaaaaaaa: Video unavailable. This video has been removed by the uploader", "El video no existe, es privado o ya fue retirado."),
+    ("ERROR: [youtube] aaaaaaaaaaa: Unable to download API page: Failed to resolve 'www.youtube.com' ([Errno 11001] getaddrinfo failed)",
+     "No pude conectar con YouTube. Revisá tu conexión a internet e intentá de nuevo."),
+    ("ERROR: unable to download video data: HTTP Error 429: Too Many Requests", "YouTube está limitando los pedidos. Esperá unos minutos e intentá de nuevo."),
+])
+def test_common_link_failures_are_explained_in_spanish(client, fake_ydl, monkeypatch, raw, expected):
+    _fail_with(monkeypatch, raw)
+    for path in ("/api/youtube/clips/info", "/api/youtube/info"):
+        assert client.get(path, query_string={"url": YOUTUBE}).get_json()["error"] == expected
+
+
 @pytest.mark.parametrize("path,body", [
     ("/api/youtube/clips/manual", {"ranges": [{"start_ms": 0, "end_ms": 1500}]}),
     ("/api/youtube/clips/ai", {"count": 1, "duration": 20}),
