@@ -2263,9 +2263,9 @@ def main():
             recorder_fallback_steps(browser)
             browser.close()
         step("no JavaScript exceptions in the page", not js_errors, "; ".join(js_errors[:5]))
-        # Expected: the deliberate stale save (409), the assistant asking for cloud consent (409)
+        # Expected: the deliberate stale save (409), the assistant asking for cloud consent (409), the faked session error (400)
         # and media requests while the source was missing (404).
-        expected = lambda e: e.startswith("409 PUT /api/projects/") or e in ("409 POST /api/assistant/chat", "429 POST /api/assistant/chat") or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
+        expected = lambda e: e.startswith("409 PUT /api/projects/") or e in ("409 POST /api/assistant/chat", "429 POST /api/assistant/chat") or e.startswith("400 GET /api/youtube/clips/info?") or (e.startswith("404 GET /api/assets/") and e.endswith(("/media", "/thumb", "/peaks")))
         unexpected = [e for e in http_errors if not expected(e)]
         step("no unexpected HTTP errors", not unexpected, "; ".join(unexpected[:5]) or f"{len(http_errors)} expected")
         print("HTTP errors seen:", http_errors)

@@ -715,7 +715,7 @@ export function openYoutubeClips() {
     videoId = requestedId;
     showPlatform(detected.platform);
     previewButton.disabled = true;
-    status.textContent = 'Cargando información del video…';
+    status.textContent = 'Cargando información del video…'; status.style.color = '';
     let iframeInserted = false;
     try {
       const result = await api('/api/youtube/clips/info?url=' + encodeURIComponent(link) + (browser.value ? '&browser=' + encodeURIComponent(browser.value) : ''));
@@ -789,6 +789,7 @@ export function openYoutubeClips() {
     } catch (e) {
       if (!closed && url.value.trim() === link) {
         // Said once, next to the link and the session selector: no toast repeating it.
+        status.style.color = 'var(--danger)';
         status.textContent = iframeInserted
           ? `El video quedó en vista previa, pero no pude activar el control de tiempos: ${e.message || 'falló el reproductor de YouTube.'}`
           : e.message || `No pude cargar la vista previa de ${PLATFORM_NAMES[detected.platform]}.`;
@@ -859,7 +860,7 @@ export function openYoutubeClips() {
     previewUntil = null; barBox.replaceChildren();
     setMarking(false); newClipButton.style.display = 'none'; addRangeButton.textContent = 'Agregar clip'; createManual.disabled = true;
     outputList.replaceChildren(); drawRanges();
-    status.textContent = 'El enlace cambió. Cargá la vista previa antes de elegir o analizar clips.';
+    status.textContent = 'El enlace cambió. Cargá la vista previa antes de elegir o analizar clips.'; status.style.color = '';
   });
 }
 
