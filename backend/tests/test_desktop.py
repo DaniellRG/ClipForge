@@ -11,6 +11,13 @@ def _no_blueprint_registration(monkeypatch):
     monkeypatch.setattr(updates, "register", lambda app: None)
     from app import main
     monkeypatch.setattr(main, "startup_housekeeping", lambda: None)
+    had_existing = "EXISTING_DESKTOP_INSTALL" in main.app.config
+    prev_existing = main.app.config.get("EXISTING_DESKTOP_INSTALL")
+    yield
+    if had_existing:
+        main.app.config["EXISTING_DESKTOP_INSTALL"] = prev_existing
+    else:
+        main.app.config.pop("EXISTING_DESKTOP_INSTALL", None)
 
 
 class _Server:
