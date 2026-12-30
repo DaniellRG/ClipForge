@@ -65,6 +65,10 @@ kbd{font:11px var(--font);background:var(--panel3);border-radius:4px;padding:1px
 .vincular-hint{padding:9px 11px;border:1px solid var(--line2);border-radius:8px;background:var(--panel2)}
 .vincular-provider{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);flex-wrap:wrap}
 .vincular-provider-name{display:flex;flex:1;min-width:180px;flex-direction:column;gap:3px}
+.vincular-provider-title{display:flex;align-items:center;gap:7px;min-width:0}
+.vincular-brand-logo{display:inline-block;flex:none;vertical-align:middle}
+.vincular-provider .pill{margin-right:0;flex:none}
+.vincular-provider .btn{flex:none;white-space:nowrap}
 .vincular-account,.vincular-job{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2)}
 .vincular-account .t,.vincular-job .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .vincular-account .t b,.vincular-job .t b{font-weight:500;overflow-wrap:anywhere}
@@ -81,6 +85,7 @@ kbd{font:11px var(--font);background:var(--panel3);border-radius:4px;padding:1px
 .vincular-destinations{display:flex;flex-direction:column;gap:5px}
 .vincular-choice{display:flex;align-items:center;gap:8px;color:var(--text);font-size:12px}
 .vincular-choice input{flex:none;width:auto;margin:0;accent-color:var(--accent)}
+.vincular-choice span{min-width:0;overflow-wrap:anywhere}
 .vincular-publish>.btn{align-self:flex-end}
 .vincular-error{color:var(--danger)}
 .pill.ok{color:var(--ok);border-color:rgba(76,217,138,.4)}

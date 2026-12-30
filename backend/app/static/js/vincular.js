@@ -19,6 +19,38 @@ const LABELS = {
   cancelled: 'Cancelado',
 };
 const PROVIDERS = { youtube: 'YouTube', facebook: 'Facebook' };
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs = {}) => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+};
+function providerLogo(provider, size = 18) {
+  if (provider !== 'youtube' && provider !== 'facebook') return null;
+  const svg = svgEl('svg', {
+    class: 'vincular-brand-logo',
+    width: String(size),
+    height: String(size),
+    viewBox: '0 0 24 24',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  if (provider === 'youtube') {
+    svg.append(
+      svgEl('rect', { x: '1', y: '4', width: '22', height: '16', rx: '4.5', fill: '#FF0000' }),
+      svgEl('path', { d: 'M9.5 8.2L16.2 12L9.5 15.8Z', fill: '#FFFFFF' }),
+    );
+  } else {
+    svg.append(
+      svgEl('circle', { cx: '12', cy: '12', r: '11', fill: '#1877F2' }),
+      svgEl('path', {
+        d: 'M13.2 19.1V12.6H15.4L15.75 10.1H13.2V8.5C13.2 7.78 13.4 7.29 14.44 7.29H15.85V5.06C15.61 5.03 14.77 4.95 13.8 4.95C11.77 4.95 10.38 6.19 10.38 8.46V10.1H8.2V12.6H10.38V19.1Z',
+        fill: '#FFFFFF',
+      }),
+    );
+  }
+  return svg;
+}
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 export function openVincular() {
@@ -85,11 +117,11 @@ export function openVincular() {
         'div',
         { class: 'row vincular-provider' },
         h('div', { class: 'vincular-provider-name' },
-          h('b', {}, PROVIDERS[provider]),
+          h('div', { class: 'vincular-provider-title' }, providerLogo(provider, 20), h('b', {}, PROVIDERS[provider])),
           h('span', { class: 'small muted' }, subtitle),
           info.redirect_uri ? h('span', { class: 'small muted' }, `Redirect: ${info.redirect_uri}`) : null),
         h('span', { class: 'pill' + (ready ? ' ok' : '') }, ready ? 'Conexión real' : 'Sin configurar'),
-        h('button', { class: 'btn sm', disabled: !ready, onClick: () => connect(provider) }, 'Vincular cuenta'),
+        h('button', { class: 'btn sm', disabled: !ready, onClick: () => connect(provider) }, providerLogo(provider, 16), 'Vincular cuenta'),
       );
       content.push(connectRow);
       if (authLinks[provider]) {
@@ -98,13 +130,13 @@ export function openVincular() {
           href: authLinks[provider],
           target: '_blank',
           rel: 'noopener noreferrer',
-        }, `Continuar autorización de ${PROVIDERS[provider]}`)));
+        }, providerLogo(provider, 16), `Continuar autorización de ${PROVIDERS[provider]}`)));
       }
       for (const account of accounts) {
         content.push(h(
           'div',
           { class: 'it vincular-account' },
-          h('div', { class: 'it-ico', 'aria-hidden': 'true' }, icon(provider === 'youtube' ? 'yt' : 'link')),
+          h('div', { class: 'it-ico', 'aria-hidden': 'true' }, providerLogo(provider, 20) || icon('link')),
           h('div', { class: 't' }, h('b', {}, account.name), h('span', { class: 'small muted' }, provider === 'youtube' ? 'Canal de YouTube' : 'Página de Facebook')),
           h('button', { class: 'btn sm', onClick: () => disconnect(account.dest) }, 'Desvincular'),
         ));
@@ -128,7 +160,7 @@ export function openVincular() {
         content.push(h(
           'div',
           { class: `it vincular-job ${job.status}` },
-          h('div', { class: 'it-ico', 'aria-hidden': 'true' }, icon('upload')),
+          h('div', { class: 'it-ico', 'aria-hidden': 'true' }, providerLogo(providerKey, 20) || icon('upload')),
           h('div', { class: 't' },
             h('b', {}, `${job.name} · ${LABELS[job.status] || job.status}`),
             h('span', { class: 'small muted' }, `${PROVIDERS[providerKey] || job.dest} · ${formatJobDue(job)}${job.remote ? ` · ID ${job.remote}` : ''}`),
@@ -221,7 +253,7 @@ function openPublish(exports, links, onDone) {
           sync();
         },
       });
-      return h('label', { class: 'vincular-choice' }, input, h('span', {}, PROVIDERS[link.provider], ' · ', link.name));
+      return h('label', { class: 'vincular-choice' }, input, providerLogo(link.provider, 18), h('span', {}, PROVIDERS[link.provider] || link.provider, ' · ', link.name));
     }));
   };
 
