@@ -31,7 +31,7 @@ def launch(browser, version):
         page = browser.new_page()
         page.set_default_timeout(6000)
         fixture = """export const WHATS_NEW = {
-          '1.0.29': [{target:'#btn-help', title:'Fixture tool', text:'Fixture summary'}],"""
+          '1.0.99': [{target:'#btn-help', title:'Fixture tool', text:'Fixture summary'}],"""
         source = (BACKEND / "app/static/js/tour_steps.js").read_text(encoding="utf8")
         page.route("**/js/tour_steps.js", lambda route: route.fulfill(
             content_type="text/javascript", body=source.replace("export const WHATS_NEW = {", fixture)))
@@ -63,13 +63,22 @@ def check(browser):
         assert "Bienvenido" in page.inner_text("#tour")
         page.keyboard.press("Escape")
     with launch(browser, "1.0.29") as page:
+        text = page.inner_text("#tour")
+        assert "Exportación simplificada" in text
+        page.click("#tour-next")
+        assert "Sonidos" in page.inner_text("#tour")
+        page.click("#tour-next")
+        assert "Vincular" in page.inner_text("#tour")
+    with launch(browser, "1.0.29") as page:
+        assert not page.locator("#tour").count(), "1.0.29 notice repeated"
+    with launch(browser, "1.0.99") as page:
         assert "Fixture summary" in page.inner_text("#tour")
         spot = page.locator("#tour .tour-spot").bounding_box()
         button = page.locator("#btn-help").bounding_box()
         for axis in ("x", "y"):
             assert abs(spot[axis] - button[axis]) < 12
         # Exit with the notice open.
-    for version in ("1.0.29", "1.0.28", "1.0.30"):
+    for version in ("1.0.99", "1.0.98", "1.0.100"):
         with launch(browser, version) as page:
             assert not page.locator("#tour").count(), version
     # Simulate a pre-marker installation with its original database.

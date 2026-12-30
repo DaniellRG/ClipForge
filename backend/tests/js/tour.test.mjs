@@ -33,6 +33,28 @@ test('a maintenance release has no news, so nothing shows', () => {
   assert.equal(tourFor({ welcome: true, seen: '1.0.26' }, true, '1.0.27'), null);
 });
 
+test('upgrading to 1.0.29 shows the three new tool notices once without repeating the welcome tour', () => {
+  assert.deepEqual(
+    WHATS_NEW['1.0.29'].map(step => step.target),
+    ['#btn-export', '#rail [data-tab="sounds"]', '#btn-vincular'],
+  );
+  const update = tourFor({ welcome: true, seen: '1.0.28' }, true, '1.0.29');
+  assert.equal(update.kind, 'new');
+  assert.equal(update.title, 'Novedades de la versión 1.0.29');
+  assert.deepEqual(update.steps, WHATS_NEW['1.0.29']);
+  assert.equal(tourFor(doneState('1.0.29'), true, '1.0.29'), null);
+  assert.equal(tourFor(doneState('1.0.29'), true, '1.0.30'), null);
+});
+
+test('a fresh install on 1.0.29 shows only the welcome tour and does not repeat on restart or update', () => {
+  const firstRun = tourFor(null, false, '1.0.29');
+  assert.equal(firstRun.kind, 'welcome');
+  assert.deepEqual(firstRun.steps, WELCOME);
+  const seen = doneState('1.0.29');
+  assert.equal(tourFor(seen, true, '1.0.29'), null);
+  assert.equal(tourFor(seen, true, '1.0.30'), null);
+});
+
 test('someone who used the app before the tour existed sees only the news, not the welcome', () => {
   const t = tourFor(null, '1.0.25', '1.0.26');
   assert.equal(t.kind, 'new');
