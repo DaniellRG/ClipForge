@@ -635,7 +635,12 @@ def yt_info():
     except ImportError:
         return err("Falta yt-dlp. Ejecutá install.bat otra vez.")
     except Exception as e:
-        return err("No pude leer ese link: " + ingest.clean_err(e))
+        return _link_info_error(ingest.link_error(e, session_choice=False), e)
+
+
+def _link_info_error(e, original):
+    print(f"[clipforge] link info failed: {ingest.clean_err(original)}", file=sys.stderr)
+    return err(str(e) if isinstance(e, ingest.LinkProblem) else "No pude leer ese link: " + ingest.clean_err(e))
 
 
 @app.get("/api/youtube/clips/info")
@@ -655,7 +660,7 @@ def youtube_clips_info():
     except ImportError:
         return err("Falta yt-dlp. Ejecutá install.bat otra vez.")
     except Exception as e:
-        return err("No pude leer ese link: " + ingest.clean_err(e))
+        return _link_info_error(e, e.__cause__ or e)
 
 
 @app.post("/api/assets/import-youtube")
@@ -1442,7 +1447,7 @@ def _youtube_manual_job(url, ranges, upd, browser=None, platform="youtube"):
         except ImportError:
             raise
         except Exception as e:
-            raise RuntimeError(ingest._youtube_clip_error(e, platform)) from e
+            raise ingest.link_error(e, platform, browser) from e
         return _materialize_youtube_ranges(url, source_info, ranges, work, upd, 5, 90, browser=browser, platform=platform)
 
 

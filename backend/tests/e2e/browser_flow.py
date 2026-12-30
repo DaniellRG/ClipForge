@@ -1053,6 +1053,21 @@ def main():
             page.unroute("**/api/stream-preview/x/*")
             clip_modal.get_by_role("button", name="Cerrar", exact=True).first.click()
             step("clips from link: the dialog closes", wait_for(lambda: page.locator(".modal").count() == 0, 5))
+            session_text = "YouTube pide una sesión iniciada para este video."
+            page.route("**/api/youtube/clips/info*", lambda route: route.fulfill(
+                status=400, content_type="application/json", body=json.dumps({"error": session_text})))
+            import_menu_item(page, "Clips desde enlace")
+            clip_modal = page.locator(".modal").last
+            clip_modal.locator(".youtube-clip-url").fill("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+            clip_modal.get_by_role("button", name="Vista previa").click()
+            shown = wait_for(lambda: (page.wait_for_timeout(50), clip_modal.get_by_text(session_text, exact=True).count() == 1)[1], 5)
+            page.wait_for_timeout(300)
+            step("clips from link: a preview error is said once, inside the dialog",
+                 shown and session_text not in page.locator("#toast-root").inner_text())
+            shot(page, "link-session-error")
+            page.unroute("**/api/youtube/clips/info*")
+            clip_modal.get_by_role("button", name="Cerrar", exact=True).first.click()
+            wait_for(lambda: page.locator(".modal").count() == 0, 5)
 
             # --- timeline context menu: right-click a clip, keyboard shortcuts, freeze frame and detach audio ---
             STORE = "import('/js/store.js').then(m => "

@@ -788,11 +788,10 @@ export function openYoutubeClips() {
       clock = setInterval(tick, 300);
     } catch (e) {
       if (!closed && url.value.trim() === link) {
-        const name = PLATFORM_NAMES[detected.platform];
+        // Said once, next to the link and the session selector: no toast repeating it.
         status.textContent = iframeInserted
           ? `El video quedó en vista previa, pero no pude activar el control de tiempos: ${e.message || 'falló el reproductor de YouTube.'}`
-          : `No pude cargar la vista previa: ${e.message || 'falló el reproductor de ' + name + '.'}`;
-        toast(e.message || 'No pude cargar el video.', 'err');
+          : e.message || `No pude cargar la vista previa de ${PLATFORM_NAMES[detected.platform]}.`;
       }
     }
     finally { previewButton.disabled = false; }

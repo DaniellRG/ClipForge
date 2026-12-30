@@ -28,11 +28,41 @@ PLATFORM_LABELS = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick"}
 PLATFORM_FALLBACK_TITLES = {"youtube": "Video de YouTube", "twitch": "Video de Twitch", "kick": "VOD de Kick"}
 
 
-def _youtube_clip_error(error, platform="youtube"):
-    message = clean_err(error)
-    if platform == "youtube" and "sign in to confirm you're not a bot" in message.lower():
-        return "YouTube pidió verificar la sesión. Elegí el navegador donde tenés iniciada la sesión e intentá de nuevo."
-    return message
+BROWSER_LABELS = {"chrome": "Google Chrome", "edge": "Microsoft Edge"}
+# What yt-dlp says when it cannot read the cookies of the browser the user chose.
+_COOKIE_READ_ERRORS = ("cookie database", "cookies database", "failed to load cookies", "decrypt with dpapi")
+
+
+def link_problem(error, platform="youtube", browser=None, session_choice=True):
+    """Spanish explanation for the session errors of yt-dlp, or None for any other error.
+    `session_choice` is False where the window has no session selector (the full YouTube download)."""
+    message = clean_err(error).lower()
+    label = BROWSER_LABELS.get(browser, (browser or "").capitalize())
+    if browser and any(text in message for text in _COOKIE_READ_ERRORS):
+        other = "otro navegador" if browser == "firefox" else "otro navegador (Firefox suele funcionar)"
+        return f"No pude leer la sesión de {label}. Cerrá ese navegador e intentá de nuevo, o elegí {other} en «Sesión»."
+    # Matched without the apostrophe of "you're": YouTube writes it curly. yt-dlp adds "--cookies" to every login error.
+    if "sign in to confirm" not in message and "--cookies" not in message:
+        return None
+    if platform != "youtube":
+        return f"{PLATFORM_LABELS[platform]} pide iniciar sesión para ver este video, así que no se puede usar acá."
+    if not session_choice:
+        return "YouTube pide una sesión iniciada para este video. Usá «Clips desde enlace», donde podés elegir tu navegador en «Sesión»."
+    if browser:
+        return f"YouTube no aceptó la sesión de {label}. Entrá a YouTube con tu cuenta en ese navegador, o elegí otro navegador en «Sesión»."
+    return "YouTube pide una sesión iniciada para este video. Elegí en «Sesión» el navegador donde usás YouTube e intentá de nuevo."
+
+
+class LinkProblem(RuntimeError):
+    """A link error already explained to the user in full."""
+
+
+def link_error(error, platform="youtube", browser=None, session_choice=True):
+    """The exception to raise for a yt-dlp failure."""
+    if isinstance(error, LinkProblem):
+        return error
+    problem = link_problem(error, platform, browser, session_choice)
+    return LinkProblem(problem) if problem else RuntimeError(clean_err(error))
 
 
 def _yt_opts(youtube=True, **extra):
@@ -254,7 +284,7 @@ def yt_clip_info(url, platform, browser=None):
     except ImportError:
         raise
     except Exception as e:
-        raise RuntimeError(_youtube_clip_error(e, platform)) from e
+        raise link_error(e, platform, browser) from e
     info = _info_summary(i)
     info["platform"] = platform
     source = None
@@ -363,7 +393,7 @@ def yt_download_audio_temp(url, work_dir, upd, progress_start=5, progress_span=5
             raise RuntimeError("yt-dlp no dejó un archivo de audio utilizable.")
         return result, source
     except Exception as e:
-        raise RuntimeError(_youtube_clip_error(e, platform)) from e
+        raise link_error(e, platform, browser) from e
 
 
 RANGE_DOWNLOAD_WORKERS = 2  # manual sections downloaded at once (each one is a separate yt-dlp + FFmpeg run)
@@ -430,7 +460,7 @@ def yt_download_ranges(url, ranges, work_dir, upd, progress_start=0, progress_sp
             item_result["info"] = result
             return item_result
         except Exception as e:
-            raise RuntimeError(_youtube_clip_error(e, platform)) from e
+            raise link_error(e, platform, browser) from e
         finally:
             _CURRENT.event = previous
 
@@ -491,7 +521,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
             y.extract_info(url, download=True)
     except Exception as error:
         check_cancelled()  # a cancel raised inside a progress hook arrives wrapped by yt-dlp
-        download_error = _youtube_clip_error(error, platform)
+        download_error = str(link_error(error, platform, browser))
 
     outputs = []
     for index, item in enumerate(ranges, 1):
@@ -513,7 +543,7 @@ def _yt_download_ranges_batch(url, ranges, work_dir, upd, progress_start, progre
                 raise RuntimeError(f"{PLATFORM_LABELS[platform]} devolvió más video del tramo solicitado; no se guardó el archivo.")
         except Exception as error:
             if download_error is None:
-                download_error = _youtube_clip_error(error, platform)
+                download_error = clean_err(error)
             continue
         result = dict(item)
         result["path"] = clip_path
@@ -608,7 +638,7 @@ def yt_download(url, height, upd):
         for leftover in IMPORTS.glob(stem + ".*"):  # .part, .ytdl and per-format fragments
             leftover.unlink(missing_ok=True)
         check_cancelled()
-        raise RuntimeError(clean_err(e))
+        raise link_error(e, session_choice=False) from e
     return register_asset(i.get("title") or "YouTube", path, "youtube", url, upd)
 
 

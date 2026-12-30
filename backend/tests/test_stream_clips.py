@@ -184,6 +184,70 @@ def test_info_bot_check_explains_how_to_continue(client, fake_ydl, monkeypatch):
     assert r.status_code == 400 and "navegador" in error and "--cookies" not in error
 
 
+# YouTube's own text has a curly apostrophe; yt-dlp appends its command line advice in English.
+BOT_CHECK = ("ERROR: [youtube] a-b_2mAk-WU: Sign in to confirm you\u2019re not a bot. This helps protect our community. "
+             "Use --cookies-from-browser or --cookies for the authentication. See https://github.com/yt-dlp/yt-dlp/wiki/FAQ")
+
+
+def _fail_with(monkeypatch, text):
+    def blocked(self, url, download=True):
+        raise RuntimeError(text)
+    monkeypatch.setattr(_FakeYDL, "extract_info", blocked)
+
+
+def test_info_real_bot_check_text_becomes_one_short_spanish_message(client, fake_ydl, monkeypatch):
+    _fail_with(monkeypatch, BOT_CHECK)
+    r = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE})
+    assert r.status_code == 400
+    assert r.get_json()["error"] == ("YouTube pide una sesión iniciada para este video. Elegí en «Sesión» el navegador "
+                                     "donde usás YouTube e intentá de nuevo.")
+
+
+def test_info_bot_check_with_a_session_asks_to_sign_in_there(client, fake_ydl, monkeypatch):
+    _fail_with(monkeypatch, BOT_CHECK)
+    r = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE, "browser": "firefox"})
+    error = r.get_json()["error"]
+    assert "Firefox" in error and "Sign in" not in error and "--cookies" not in error
+
+
+@pytest.mark.parametrize("raw", [
+    "Could not copy Chrome cookie database. See  https://github.com/yt-dlp/yt-dlp/issues/7271  for more info",
+    "ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927  for more info",
+    'could not find chrome cookies database in "C:/x"',
+    "failed to load cookies",
+])
+def test_info_unreadable_browser_session_is_explained(client, fake_ydl, monkeypatch, raw):
+    _fail_with(monkeypatch, raw)
+    error = client.get("/api/youtube/clips/info", query_string={"url": YOUTUBE, "browser": "chrome"}).get_json()["error"]
+    assert error.startswith("No pude leer la sesión de Google Chrome.") and "Firefox" in error and "http" not in error
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/api/youtube/clips/manual", {"ranges": [{"start_ms": 0, "end_ms": 1500}]}),
+    ("/api/youtube/clips/ai", {"count": 1, "duration": 20}),
+])
+def test_clip_jobs_show_the_same_session_message(client, fake_ydl, monkeypatch, path, body):
+    _fail_with(monkeypatch, BOT_CHECK)
+    r = client.post(path, json={"url": YOUTUBE, **body})
+    row = wait_job(r.get_json()["job_id"], timeout=60)
+    assert row["status"] == "failed" and row["error"].startswith("YouTube pide una sesión iniciada")
+
+
+def test_full_download_points_to_the_dialog_that_has_a_session(client, fake_ydl, monkeypatch):
+    _fail_with(monkeypatch, BOT_CHECK)
+    info = client.get("/api/youtube/info", query_string={"url": YOUTUBE}).get_json()["error"]
+    r = client.post("/api/assets/import-youtube", json={"url": YOUTUBE})
+    job = wait_job(r.get_json()["job_id"], timeout=60)["error"]
+    for error in (info, job):
+        assert "Clips desde enlace" in error and "--cookies" not in error
+
+
+def test_twitch_login_error_does_not_mention_the_hidden_session_selector(client, fake_ydl, monkeypatch):
+    _fail_with(monkeypatch, "ERROR: [twitch:vod] 1: This video is only available to subscribers. Use --cookies-from-browser")
+    error = client.get("/api/youtube/clips/info", query_string={"url": TWITCH}).get_json()["error"]
+    assert "Twitch" in error and "«Sesión»" not in error and "--cookies" not in error
+
+
 def test_info_rejects_foreign_links_without_calling_ytdlp(client, fake_ydl):
     r = client.get("/api/youtube/clips/info", query_string={"url": "https://twitch.tv.evil.com/videos/1"})
     assert r.status_code == 400 and "Twitch" in r.get_json()["error"]
