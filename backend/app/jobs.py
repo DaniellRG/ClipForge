@@ -26,6 +26,19 @@ def check_cancelled():
         raise JobCancelled("Cancelado por el usuario")
 
 
+# A bug or a broken install, not something the app wrote for the user: the console keeps the traceback.
+_INTERNAL_ERRORS = (NameError, TypeError, AttributeError, LookupError, ArithmeticError, AssertionError)
+
+
+def _public_error(e):
+    """Text of a failed job for the user: messages the app raises are kept, Python's own are replaced."""
+    if isinstance(e, ImportError):
+        return f"Falta un componente de ClipForge{f' ({e.name})' if e.name else ''}. Volvé a instalar la aplicación."
+    if isinstance(e, _INTERNAL_ERRORS):
+        return "Ocurrió un error interno. Revisá la consola de la aplicación para ver los detalles."
+    return str(e)
+
+
 def start_job(type_, fn, retry_data=None, cleanup=None, lock=None):
     """lock: serialises this job on a lock of its own instead of the shared heavy-job lock (e.g. a download)."""
     run_lock = lock or _LOCK
@@ -66,7 +79,7 @@ def start_job(type_, fn, retry_data=None, cleanup=None, lock=None):
                 if event.is_set():
                     ex("UPDATE jobs SET status='cancelled', message='Cancelado', retry_data=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?", (jid,))
                 else:
-                    ex("UPDATE jobs SET status='failed', error=?, message='Error' WHERE id=?", (str(e), jid))
+                    ex("UPDATE jobs SET status='failed', error=?, message='Error' WHERE id=?", (_public_error(e), jid))
             finally:
                 _CURRENT.event = None
                 _CANCEL.pop(jid, None)
