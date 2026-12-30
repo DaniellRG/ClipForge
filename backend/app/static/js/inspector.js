@@ -427,7 +427,7 @@ function tabLook(c) {
 }
 // ---------- audio ----------
 let audioSub = 'basic';
-const AUDIO_NOTE = 'Los tratamientos y efectos se escuchan en la vista previa de 15 s y en la exportación.';
+const AUDIO_NOTE = 'Los tratamientos y efectos se escuchan en el video exportado.';
 const setAudio = (k, patch) => { k.audio = { ...(k.audio || {}), ...patch }; };
 function addVolumeKey(c) {
   change(() => {

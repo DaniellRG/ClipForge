@@ -1,5 +1,5 @@
 import { helpRows } from './shortcuts.js';
-import { S, change, saveSettings, openProject, newProject, projectAssets, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration, canvasDims } from './store.js';
+import { S, change, saveSettings, openProject, newProject, projectAssets, saveNow, emit, ASPECTS, assetById, loadAssets, addAssetClip, newClip, addClip, selClip, duration } from './store.js';
 import { api, pollJob, runJob, cancelJob } from './api.js';
 import { JOB_LABEL, observeJobs, soundEnabled, setSoundEnabled, playChime } from './notifications.js';
 import { exportCutList } from './actions.js';
@@ -28,35 +28,8 @@ export function openExport() {
   const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', hardware: false };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
-  // 15 s preview: starts by itself when the dialog opens; temporary file on the server, deleted when the dialog closes.
-  const pvBox = { width: '146px', aspectRatio: '9 / 16', maxHeight: '260px', borderRadius: '8px', background: '#000' };
-  const [cw, ch] = canvasDims(); pvBox.aspectRatio = `${cw} / ${ch}`; if (cw > ch) { pvBox.width = '100%'; pvBox.maxWidth = '420px'; }
-  const pvMsg = h('div', { class: 'small muted', 'aria-live': 'polite' }, 'Preparando vista previa…');
-  const pvBar = h('div', { class: 'prog', style: { width: '80%' } }, h('div'));
-  const pv = h('div', { class: 'mb' }, h('div', { style: { ...pvBox, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '10px', boxSizing: 'border-box', textAlign: 'center' } }, pvMsg, pvBar));
-  let previewId = null, previewJob = null, closed = false;
-  const dropPreview = () => {
-    closed = true;
-    const v = pv.querySelector('video'); if (v) { v.removeAttribute('src'); v.load(); }
-    if (previewJob) cancelJob(previewJob).catch(() => {});
-    if (previewId) api(`/api/previews/${previewId}`, { method: 'DELETE' }).catch(() => {});
-    previewId = previewJob = null;
-  };
-  const makePreview = async () => {
-    try {
-      const { job_id } = await api(`/api/projects/${S.pid}/preview`, { body: { data: S.p, start: Math.min(S.t, Math.max(0, duration() - .5)), seconds: 15, fps: o.fps } });
-      previewJob = job_id;
-      if (closed) return dropPreview();
-      const r = await pollJob(job_id, j => { pvBar.firstChild.style.width = j.progress + '%'; pvMsg.textContent = `Generando vista previa… ${Math.round(j.progress)}%`; });
-      previewJob = null;
-      if (closed) { api(`/api/previews/${r.preview_id}`, { method: 'DELETE' }).catch(() => {}); return; }
-      previewId = r.preview_id;
-      pv.replaceChildren(h('video', { src: `/api/previews/${previewId}/stream`, controls: true, autoplay: true, 'aria-label': 'Vista previa de 15 segundos', style: { ...pvBox, display: 'block' } }));
-    } catch (e) {
-      previewJob = null;
-      if (!closed && !e.cancelled) { pvMsg.textContent = 'No se pudo generar la vista previa: ' + e.message; pvBar.remove(); }
-    }
-  };
+  let closed = false;
+  const folder = h('button', { class: 'btn', onClick: () => api('/api/open-exports-folder', { body: {} }).catch(er => toast(er.message, 'err')) }, icon('folder'), 'Abrir carpeta');
   // Codecs this PC can really encode (detected by the server; hardware ones only after a successful test encode).
   let codecs = [{ id: 'h264', label: 'H.264', note: 'Compatible con casi todo. Archivos más pesados.', hardware: null }];
   const codecSel = h('select', { onChange: e => { o.codec = e.target.value; S.settings.codec = o.codec; saveSettings(); drawCodecs(); } });
@@ -87,12 +60,12 @@ export function openExport() {
     h('p', { class: 'hint' }, `Duración: ${fmtDur(duration())} · Formato ${S.p.aspect}. Los textos y subtítulos se queman en el video.`),
     h('div', { class: 'row mb' }, h('span', { class: 'small muted' }, 'Lista de cortes para otro editor:'),
       h('button', { class: 'btn sm', onClick: () => exportCutList('csv') }, 'CSV'), h('button', { class: 'btn sm', onClick: () => exportCutList('edl') }, 'EDL')),
-    h('p', { class: 'small muted' }, 'Vista previa de 15 s desde el cursor, en 480p. No se guarda en tus videos.'), pv,
     prog, msg, out);
   let busy = false;
-  const m = modal({ title: 'Exportar video', body, onClose: dropPreview, actions: [{ label: 'Cerrar' }, {
+  const m = modal({ title: 'Exportar video', body, onClose: () => { closed = true; out.querySelector('video')?.pause(); }, actions: [{ label: 'Cerrar' }, {
     label: 'Exportar', primary: true, keepOpen: true, onClick: async (e) => {
       if (busy) return false; busy = true; e.target.disabled = true;
+      folder.remove();
       prog.style.display = 'block'; out.replaceChildren();
       try {
         await saveNow();
@@ -100,18 +73,24 @@ export function openExport() {
         const stop = h('button', { class: 'btn sm', onClick: () => { stop.disabled = true; cancelJob(job_id).catch(er => toast(er.message, 'err')); } }, 'Cancelar exportación');
         out.replaceChildren(stop);
         const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
-        out.replaceChildren();
+        if (closed) return false;
+        prog.style.display = 'none';
         msg.textContent = 'Listo.';
-        out.append(h('video', { src: `/api/exports/${r.export_id}/stream`, controls: true, style: { maxHeight: '300px', maxWidth: '100%', borderRadius: '8px', background: '#000' } }),
-          r.warning ? h('p', { class: 'hint' }, '⚠ ' + r.warning) : null,
-          h('div', { class: 'row mt' }, h('a', { class: 'btn pri', href: `/api/exports/${r.export_id}/download` }, icon('download'), 'Descargar'),
-            h('button', { class: 'btn', onClick: () => api('/api/open-exports-folder', { body: {} }).catch(er => toast(er.message, 'err')) }, icon('folder'), 'Abrir carpeta')));
-        hydrate(out);
+        const video = h('video', { src: `/api/exports/${r.export_id}/stream`, controls: true, 'aria-label': 'Video final' });
+        video.addEventListener('loadedmetadata', () => {
+          video.style.maxWidth = `min(100%, ${60 * video.videoWidth / video.videoHeight}vh)`;
+          video.scrollIntoView({ block: 'center' });
+        }, { once: true });
+        out.replaceChildren(video);
+        if (r.warning) out.append(h('p', { class: 'hint' }, '⚠ ' + r.warning));
+        if (!S.health?.desktopTour) out.append(h('a', { class: 'btn mt', href: `/api/exports/${r.export_id}/download` }, icon('download'), 'Descargar'));
+        e.target.before(folder);
+        hydrate(m.el);
       } catch (er) { out.replaceChildren(); msg.textContent = er.cancelled ? 'Exportación cancelada.' : ''; if (!er.cancelled) toast(er.message, 'err'); }
       busy = false; e.target.disabled = false; return false;
     } }] });
   drawCodecs();
-  makePreview();
+  m.el.classList.add('export-dialog');
 }
 
 // ---------- descargas ----------
@@ -138,7 +117,7 @@ export async function openDownloads() {
       h('span', { class: 'small muted meta' }, r.exists ? null : h('span', { class: 'pill warn' }, 'Archivo borrado'),
         h('span', { class: 'pill' }, `${r.width}×${r.height}`), [fmtDur(r.duration_ms / 1000), fmtSize(r.size_bytes), ago(r.created_at)].join(' · '))),
     h('div', { class: 'acts' },
-      r.exists ? h('a', { class: 'btn sm', href: `/api/exports/${r.id}/download` }, icon('download'), 'Descargar') : null,
+      r.exists && !S.health?.desktopTour ? h('a', { class: 'btn sm', href: `/api/exports/${r.id}/download` }, icon('download'), 'Descargar') : null,
       h('button', { class: 'btn sm icon danger', title: r.exists ? 'Eliminar del disco' : 'Quitar de la lista', 'aria-label': r.exists ? 'Eliminar del disco' : 'Quitar de la lista', onClick: async () => {
         if (r.exists && !await confirmBox('Eliminar exportación', `¿Querés eliminar “${r.name}” del disco? Esta acción no se puede deshacer.`, 'Eliminar')) return;
         try { await api('/api/exports/' + r.id, { method: 'DELETE' }); await draw(); }

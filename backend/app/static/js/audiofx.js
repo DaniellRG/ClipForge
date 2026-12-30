@@ -85,7 +85,7 @@ export function voiceTargets(clips, selId, hasSound) {
   return clips.filter(c => c.type === 'video' && !c.mute && hasSound(c));
 }
 
-// True when the clip has a treatment or effect that is only audible after server-side rendering (preview 15 s / export).
+// True when the clip has a treatment or effect that is only audible after server-side rendering.
 export const hasRenderedAudioFx = c => { const a = cleanAudio(c && c.audio); return a.normalize || a.denoise || a.voice || a.effect !== 'none'; };
 
 // ---------- level meter math ----------

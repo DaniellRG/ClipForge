@@ -604,23 +604,18 @@ def main():
             page.keyboard.press("Escape")
             page.evaluate("import('/js/store.js').then(m => m.change(p => { p.aspect = '9:16'; }))")
 
-            # --- 15 s preview from the playhead: real render, not listed in exports, deleted on close ---
-            exports_before = len(api("/api/exports")[1])
-            page.evaluate("import('/js/preview.js').then(m => m.seek(30))")
-            page.evaluate("import('/js/dialogs.js').then(m => m.openExport())")
-            exp_dlg = page.locator(".modal", has_text="Exportar video")
-            # The preview starts by itself when the dialog opens: no button to press.
-            pv_no_button = exp_dlg.get_by_role("button", name="Vista previa (15 s desde el cursor)").count() == 0
-            pv_video = exp_dlg.get_by_label("Vista previa de 15 segundos")
-            pv_ready = wait_for(lambda: pv_video.count() == 1, 120)
-            pv_src = pv_video.get_attribute("src") if pv_ready else ""
-            pv_dur = wait_for(lambda: page.evaluate("(() => { const v = document.querySelector('video[aria-label=\"Vista previa de 15 segundos\"]'); return v && v.readyState >= 1 ? v.duration : 0; })()"), 20)
-            exports_mid = len(api("/api/exports")[1])
+            # Opening export should never start a sample render.
+            samples = []
+            def record_sample(request):
+                if request.url.endswith("/preview"):
+                    samples.append(request.url)
+
+            page.on("request", record_sample)
+            page.click("#btn-export")
+            page.locator("#exp-name-hint").wait_for()
+            step("export opens without a sample", not samples and not page.locator(".modal video").count())
             page.keyboard.press("Escape")
-            gone = wait_for(lambda: status_of(pv_src) == 404, 10) if pv_src else False
-            step("15 s preview renders by itself from the playhead when export opens, stays out of the exports list and is deleted on close",
-                 pv_no_button and pv_ready and pv_dur and abs(pv_dur - 15) < 0.6 and exports_mid == exports_before and gone,
-                 f"automatic={pv_no_button}, video={bool(pv_ready)}, duration={pv_dur}, exports {exports_before}->{exports_mid}, deleted on close={bool(gone)}")
+            page.remove_listener("request", record_sample)
 
             # --- typewriter text: preview reveals characters progressively; inspector offers the option ---
             page.evaluate("""import('/js/store.js').then(m => { const tr = m.ensureTrack('text', 'Texto');
@@ -1193,7 +1188,7 @@ def main():
             step("toggling Reducir ruido sets clip.audio.denoise", dn["audio"].get("denoise") is True and dn["undo"] == vol_state["undo"] + 1, f"{dn['audio']}, undo {dn['undo']}")
             page.locator("#inspector select").select_option("echo")
             ec = au_state()
-            hint_ok = "se escuchan en la vista previa de 15 s y en la exportación" in page.locator("#inspector").inner_text()
+            hint_ok = "se escuchan en el video exportado" in page.locator("#inspector").inner_text()
             step("selecting Eco sets the effect and the tab explains where it is heard", ec["audio"].get("effect") == "echo" and hint_ok, f"{ec['audio']}")
             page.locator("#inspector .subtabs button", has_text="Básico").click()
             meter_info = page.evaluate("(() => { const m = document.querySelector('#meter'); return m ? { state: m.dataset.state, l: m.dataset.l } : null; })()")
@@ -2186,12 +2181,13 @@ def main():
             running_row = panel.locator(".it.job.running, .it.job.queued").first
             running_row.wait_for(timeout=15000)
             listed = panel.locator(".it.job.done").count() >= 1 and panel.locator(".it.job.cancelled").count() >= 1
-            badge = page.locator("#btn-jobs .badge").inner_text()
+            # The panel renders its rows before the separate badge request completes.
+            badge = wait_for(lambda: page.locator("#btn-jobs .badge").inner_text() == "1", 5)
             running_row.get_by_role("button", name="Cancelar").click()
             stopped = wait_for(lambda: api(f"/api/jobs/{job_id}")[1]["status"] == "cancelled", 30)
             shown = wait_for(lambda: panel.locator(".it.job.cancelled").count() >= 2, 10)
             step("jobs panel lists past jobs and cancels a running export",
-                 listed and badge == "1" and stopped and shown, f"listed={listed} badge={badge!r} stopped={bool(stopped)} shown={bool(shown)}")
+                 listed and badge and stopped and shown, f"listed={listed} badge_ready={bool(badge)} stopped={bool(stopped)} shown={bool(shown)}")
             shot(page, "05-jobs-panel")
             page.keyboard.press("Escape")
             shot(page, "05-export-cancelled")
