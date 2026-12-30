@@ -53,6 +53,21 @@ def test_each_length_gets_its_own_count_without_overlap(client, fake_source):
     _assert_no_overlap(clips)
 
 
+@pytest.mark.parametrize("info_seconds", [600, 599])    # YouTube reports whole seconds, sometimes under the real length
+def test_a_clip_at_the_very_end_stays_inside_the_video(client, fake_source, monkeypatch, info_seconds):
+    """Regression: the 200 ms tail added after the last sentence went past the end and the whole job was rejected."""
+    def transcribe(aid, *a, **k):
+        for i in range(111, 120):
+            db.ex("INSERT INTO segments(asset_id,start_ms,end_ms,text,confidence) VALUES(?,?,?,?,?)",
+                  (aid, i * 5000, (i + 1) * 5000, f"Esta es la idea número {i} del video.", .9))
+    monkeypatch.setattr(ai, "transcribe", transcribe)
+    monkeypatch.setattr(ingest, "yt_download_audio_temp", lambda *a, **k: ({"title": "Charla", "duration": info_seconds}, "a.m4a"))
+    monkeypatch.setattr(main.link_cache, "load", lambda *a: None)      # not the analysis another test saved
+    monkeypatch.setattr(main.link_cache, "save", lambda *a: None)
+    clips = _run(client, count=1, duration=45)
+    assert len(clips) == 1 and clips[0]["end_ms"] == info_seconds * 1000
+
+
 def test_longer_lengths_are_picked_first(client, fake_source, monkeypatch):
     real, order = ai.pick_clips, []
 

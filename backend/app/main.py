@@ -1362,6 +1362,8 @@ def _score_asset(aid, count, tmin, tmax, upd, replace=True, heatmap=None):
     chosen = ai.pick_clips(segs, count, tmin, tmax, avoid, heatmap=heatmap) if segs else ai.fallback_windows(a["path"], a["duration_ms"], count, tmin, tmax, avoid)
     ids = []
     for c in chosen:
+        if a["duration_ms"]:
+            c["end_ms"] = min(c["end_ms"], a["duration_ms"])     # the tail added after the last sentence can pass the end
         title = ai.title_from(c["text"]) if c["text"] else f"Momento {c['start_ms'] // 60000}:{c['start_ms'] // 1000 % 60:02d}"
         ids.append(ex("""INSERT INTO ai_clips(asset_id,start_ms,end_ms,title,total,label,parts_json,reasons_json,text,batch)
                          VALUES(?,?,?,?,?,?,?,?,?,?)""",
@@ -1514,7 +1516,9 @@ def _youtube_ai_job(url, count, duration_seconds, language, model, upd, browser=
             suggestions = [_aiclip(row) for row in rows]
             if not suggestions:
                 raise RuntimeError("No encontré momentos para sugerir en ese video.")
-            ranges = [{"start_ms": c["start_ms"], "end_ms": c["end_ms"], "title": c["title"],
+            # The link's own duration is in whole seconds, so it can be a little shorter than the audio.
+            link_ms = int(float(source_info.get("duration") or 0) * 1000)
+            ranges = [{"start_ms": c["start_ms"], "end_ms": link_ms if 0 < c["end_ms"] - link_ms < 1500 else c["end_ms"], "title": c["title"],
                        "total": c["total"], "text": c["text"]} for c in suggestions]
             upd(81, "Descargando solo los mejores tramos de video…")
             # The section batch extracts again right before downloading: signed media URLs and stream tokens expire
