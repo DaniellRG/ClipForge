@@ -48,6 +48,16 @@ Filename: "{app}\{#AppExeName}"; Description: "Iniciar ClipForge Studio"; Flags:
 Filename: "{app}\{#AppExeName}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
 [Code]
+#if AppExeName == "ClipForgeStudio.exe"
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // The previous editor needs both scripts if the upgrade rolls back.
+  if CurStep <> ssDone then Exit;
+  DeleteFile(ExpandConstant('{app}\_internal\app\static\js\vincular.js'));
+  DeleteFile(ExpandConstant('{app}\_internal\app\static\js\vincular_logic.js'));
+end;
+#endif
+
 function RelaunchRequested: Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
