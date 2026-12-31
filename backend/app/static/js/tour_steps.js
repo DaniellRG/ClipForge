@@ -28,7 +28,9 @@ export const WHATS_NEW = {
   '1.0.29': [
     { target: '#btn-export', title: 'Exportación simplificada', text: 'En Exportar y Descargas quitamos la vista previa de 15 s y la descarga redundante en escritorio. El video final queda centrado con «Abrir carpeta» en el pie.' },
     { target: '#rail [data-tab="sounds"]', title: 'Nuevo: biblioteca Sonidos', text: 'En la barra lateral izquierda, pestaña «Sonidos», tienes 12 efectos locales para escuchar, descargar en WAV e insertar en la línea de tiempo.' },
-    { target: '#btn-vincular', title: 'Nuevo: Vincular', text: 'En la barra superior, junto a Descargas, vincula canales de YouTube y páginas de Facebook para elegir destinos, confirmar y publicar o programar localmente (el modo en vivo requiere configurar OAuth externo).' },
+  ],
+  '1.0.30': [
+    { target: '#rail [data-tab="sounds"]', title: 'Sonidos renovados', text: 'Explora los efectos, escucha una muestra y descarga el WAV desde cada fila.' },
   ],
 };
 

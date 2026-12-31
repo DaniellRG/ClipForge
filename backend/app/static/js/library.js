@@ -17,7 +17,7 @@ import { pStickers } from './stickers.js';
 import { refreshPackFonts, installedFamilies } from './fonts.js';
 import { textBase, searchStyles, resolveStyle, byId } from './textstyles.js';
 import { FILTERS, SORTS, countByCategory, effectiveFilter, visibleCategories, visibleAssets, showSearch, peakBars } from './mediapanel.js';
-import { SFX_GROUPS } from './sfx.js';
+import { SFX_GROUPS, buildSfxCatalog, sfxCategories, filterSfx, formatSfxDuration, sfxProgressRatio } from './sfx.js';
 import { addSoundEffect, importMany, uploadFile, autoCaptions, removeSilences, reframe, followSubject, autoZoom, cleanVoice, thumbnailMaker, ensureTranscribed, detectScenes, splitAtScenes, applyLayout, pickCutList, removeRetakes, autoPace, openVoiceOver, addScriptCaptions, importSubtitleFile } from './actions.js';
 
 const root = $('#library');
@@ -681,63 +681,490 @@ function pTpl() {
     h('p', { class: 'hint mt' }, '“Cámara + juego” busca sola la cámara del streamer y te la muestra para confirmar (si no la encuentra, la marcás vos). “Dos personas” te pide marcar con un recuadro qué parte del video va en cada mitad.'))];
 }
 
-function pSounds() {
-  const saved = h('div', { hidden: true, 'aria-live': 'polite' });
-  const player = h('audio', { controls: true, hidden: true, 'aria-label': 'Vista previa', style: { width: '100%' } });
-  const choice = h('select', { class: 'inp', 'aria-label': 'Sonido', onChange: () => {
-    player.pause();
-    player.removeAttribute('src');
-    player.load();
-    player.hidden = true;
-  } }, Object.entries(SFX_GROUPS).map(([label, sounds]) =>
-    h('optgroup', { label }, Object.entries(sounds).map(([value, title]) => h('option', { value }, title)))));
+// ---------- Sonidos ----------
+const soundsUi = {
+  query: '',
+  category: 'all',
+  apiItems: [],
+  fetched: false,
+  fetching: false,
+  durations: new Map(),
+  savedNotice: null,
+  busyDownload: new Set(),
+  audio: null,
+  raf: 0,
+  playToken: 0,
+  playback: { name: null, state: 'idle', currentTime: 0, duration: 0 },
+  syncCards: null,
+};
 
-  async function prepare(download) {
-    const name = choice.value;
-    choice.disabled = listen.disabled = save.disabled = true;
-    try {
-      const desktopSave = download && S.health?.desktopTour != null;
-      const { asset_id, filename } = await api(`/api/sfx/${name}${desktopSave ? '/download' : ''}`, { method: 'POST' });
-      if (desktopSave) {
-        saved.hidden = false;
-        saved.replaceChildren(h('p', { class: 'hint mt' }, `Guardado en la carpeta de exportaciones: ${filename}`),
-          h('button', { class: 'btn sm', onClick: () => api('/api/open-exports-folder', { body: {} })
-            .catch(e => toast(e.message, 'err')) }, icon('folder'), 'Abrir carpeta'));
-      }
-      if (!assetById(asset_id)) await loadAssets();
-      if (desktopSave || !choice.isConnected) return;
-      const href = `/api/assets/${asset_id}/media`;
-      if (download) {
-        // The media endpoint supplies an internal filename in Content-Disposition.
-        const response = await fetch(href);
-        if (!response.ok) throw new Error('No se pudo descargar el archivo.');
-        const url = URL.createObjectURL(await response.blob());
-        h('a', { href: url, download: name + '.wav' }).click();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      } else {
-        player.src = href;
-        player.hidden = false;
-        await player.play();
-      }
-    } catch (e) {
-      if (choice.isConnected) toast('No se pudo preparar el sonido. ' + e.message, 'err');
-    } finally {
-      choice.disabled = listen.disabled = save.disabled = false;
+function ensureSoundsAudio() {
+  if (soundsUi.audio) return soundsUi.audio;
+  const audio = new Audio();
+  audio.preload = 'metadata';
+  audio.addEventListener('loadedmetadata', () => {
+    const name = soundsUi.playback.name;
+    if (name && Number.isFinite(audio.duration) && audio.duration > 0) {
+      soundsUi.durations.set(name, audio.duration);
+      soundsUi.playback.duration = audio.duration;
+      soundsUi.syncCards?.();
+    }
+  });
+  audio.addEventListener('timeupdate', () => {
+    if (!soundsUi.playback.name) return;
+    soundsUi.playback.currentTime = audio.currentTime || 0;
+    soundsUi.syncCards?.();
+  });
+  audio.addEventListener('ended', () => {
+    stopSoundsRaf();
+    soundsUi.playback.state = 'idle';
+    soundsUi.playback.currentTime = 0;
+    soundsUi.syncCards?.();
+  });
+  audio.addEventListener('error', () => {
+    if (!soundsUi.playback.name || !audio.getAttribute('src')) return;
+    stopSoundsRaf();
+    soundsUi.playback.state = 'idle';
+    soundsUi.playback.currentTime = 0;
+    soundsUi.syncCards?.();
+    toast('No se pudo reproducir el sonido.', 'err');
+  });
+  soundsUi.audio = audio;
+  return audio;
+}
+
+function stopSoundsRaf() {
+  if (soundsUi.raf) {
+    cancelAnimationFrame(soundsUi.raf);
+    soundsUi.raf = 0;
+  }
+}
+
+function startSoundsRaf() {
+  stopSoundsRaf();
+  const tick = () => {
+    if (soundsUi.playback.state !== 'playing' || !soundsUi.audio) {
+      soundsUi.raf = 0;
+      return;
+    }
+    soundsUi.playback.currentTime = soundsUi.audio.currentTime || 0;
+    if (Number.isFinite(soundsUi.audio.duration) && soundsUi.audio.duration > 0) {
+      soundsUi.playback.duration = soundsUi.audio.duration;
+    }
+    soundsUi.syncCards?.();
+    soundsUi.raf = requestAnimationFrame(tick);
+  };
+  soundsUi.raf = requestAnimationFrame(tick);
+}
+
+function stopSoundsPreview() {
+  soundsUi.playToken++;
+  stopSoundsRaf();
+  if (soundsUi.audio) {
+    soundsUi.audio.pause();
+    soundsUi.audio.removeAttribute('src');
+    soundsUi.audio.load();
+  }
+  soundsUi.playback = { name: null, state: 'idle', currentTime: 0, duration: 0 };
+  soundsUi.syncCards?.();
+}
+
+function soundsCatalog() {
+  const items = buildSfxCatalog(soundsUi.apiItems, SFX_GROUPS, S.assets);
+  for (const item of items) {
+    if (soundsUi.durations.has(item.name)) {
+      item.durationSec = soundsUi.durations.get(item.name);
+    } else if (item.durationSec != null) {
+      soundsUi.durations.set(item.name, item.durationSec);
     }
   }
-  const listen = h('button', { class: 'btn sm', onClick: () => prepare(false) }, icon('play'), 'Escuchar');
-  const save = h('button', { class: 'btn sm', onClick: () => prepare(true) }, icon('download'), 'Descargar WAV');
-  return [head('Sonidos'), body(sec('Efectos y reacciones',
-    h('p', { class: 'hint mb' }, 'Elegí un sonido. Se genera en tu PC y queda en Medios.'),
-    choice, h('div', { class: 'row mt', style: { flexWrap: 'wrap' } }, listen, save), saved, player,
-    h('button', { class: 'btn pri mt', onClick: () => addSoundEffect({ start: S.t }, choice.value) }, 'Agregar sonido'),
-    h('p', { class: 'hint mt' }, 'Se agrega en la pista “Efectos”, en la posición del cursor.')))];
+  return items;
+}
+
+function pSounds() {
+  let catalog = soundsCatalog();
+  const countBadge = h('span', { class: 'sfx-count', 'aria-live': 'polite' });
+  const chipsWrap = h('div', { class: 'sfx-chips', role: 'group', 'aria-label': 'Filtrar sonidos por categoría' });
+  const savedBox = h('div', { class: 'sfx-saved', hidden: true, 'aria-live': 'polite' });
+  const listEl = h('div', { class: 'sfx-list', role: 'list', 'aria-label': 'Lista de efectos de sonido' });
+  const cardRefs = new Map();
+
+  const renderSavedNotice = () => {
+    const info = soundsUi.savedNotice;
+    if (!info) {
+      savedBox.hidden = true;
+      savedBox.replaceChildren();
+      return;
+    }
+    savedBox.hidden = false;
+    savedBox.replaceChildren(
+      h('div', { class: 'sfx-saved-main' },
+        icon('folder'),
+        h('div', { class: 'sfx-saved-copy' },
+          h('strong', {}, 'WAV guardado'),
+          h('span', { class: 'sfx-saved-file', title: info.filename }, `Guardado en la carpeta de exportaciones: ${info.filename}`))),
+      h('div', { class: 'sfx-saved-acts' },
+        h('button', {
+          class: 'btn sm',
+          type: 'button',
+          onClick: () => api('/api/open-exports-folder', { body: {} }).catch(e => toast(e.message, 'err')),
+        }, 'Abrir carpeta'),
+        h('button', {
+          class: 'sfx-saved-close',
+          type: 'button',
+          title: 'Ocultar aviso',
+          'aria-label': 'Ocultar aviso',
+          onClick: () => { soundsUi.savedNotice = null; renderSavedNotice(); },
+        }, icon('x'))));
+    hydrate(savedBox);
+  };
+
+  const syncCardStates = () => {
+    if (!listEl.isConnected) return;
+    const pb = soundsUi.playback;
+    for (const [name, ref] of cardRefs.entries()) {
+      const isCurrent = pb.name === name;
+      const state = isCurrent ? pb.state : 'idle';
+      const isPlaying = state === 'playing';
+      const isPaused = state === 'paused';
+      const isLoading = state === 'loading';
+      const dur = (isCurrent && pb.duration > 0 ? pb.duration : null) ?? soundsUi.durations.get(name) ?? ref.item.durationSec ?? 0;
+      const cur = isCurrent ? pb.currentTime : 0;
+      const ratio = sfxProgressRatio(cur, dur);
+      const active = isPlaying || isPaused || isLoading;
+
+      ref.card.classList.toggle('is-active', active);
+      ref.card.classList.toggle('is-playing', isPlaying);
+      ref.card.classList.toggle('is-loading', isLoading);
+
+      ref.playBtn.setAttribute('aria-label', `${isPlaying ? 'Pausar' : 'Reproducir'} ${ref.item.label}`);
+      ref.playBtn.setAttribute('aria-pressed', String(isPlaying));
+      ref.playBtn.title = isLoading ? 'Generando sonido…' : isPlaying ? 'Pausar' : 'Escuchar';
+      const nextIcon = isPlaying ? 'pause' : 'play';
+      if (ref.playBtn.dataset.icon !== nextIcon) {
+        ref.playBtn.dataset.icon = nextIcon;
+        ref.playBtn.replaceChildren(icon(nextIcon));
+      }
+
+      const durText = formatSfxDuration(dur);
+      const metaDur = active && dur > 0
+        ? `${cur.toFixed(1)} / ${durText}`
+        : durText;
+      ref.durEl.textContent = metaDur;
+      ref.durEl.hidden = !metaDur;
+
+      ref.fillEl.style.width = `${(ratio * 100).toFixed(2)}%`;
+      ref.progEl.classList.toggle('is-seekable', isCurrent && (isPlaying || isPaused) && dur > 0);
+      ref.progEl.setAttribute('aria-valuemax', dur > 0 ? dur.toFixed(2) : '0');
+      ref.progEl.setAttribute('aria-valuenow', cur.toFixed(2));
+      ref.progEl.tabIndex = isCurrent && dur > 0 ? 0 : -1;
+
+      const busyDl = soundsUi.busyDownload.has(name);
+      ref.dlBtn.disabled = busyDl;
+      ref.dlBtn.classList.toggle('is-busy', busyDl);
+    }
+  };
+  soundsUi.syncCards = syncCardStates;
+
+  const togglePlay = async (item) => {
+    const audio = ensureSoundsAudio();
+    const pb = soundsUi.playback;
+
+    if (pb.name === item.name && pb.state === 'playing') {
+      audio.pause();
+      stopSoundsRaf();
+      pb.state = 'paused';
+      syncCardStates();
+      return;
+    }
+
+    if (pb.name === item.name && pb.state === 'paused' && audio.getAttribute('src')) {
+      try {
+        if (audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration - 0.02)) {
+          audio.currentTime = 0;
+        }
+        pb.state = 'playing';
+        syncCardStates();
+        await audio.play();
+        startSoundsRaf();
+      } catch (e) {
+        pb.state = 'idle';
+        stopSoundsRaf();
+        syncCardStates();
+        toast('No se pudo reproducir el sonido. ' + e.message, 'err');
+      }
+      return;
+    }
+
+    const token = ++soundsUi.playToken;
+    stopSoundsRaf();
+    audio.pause();
+    soundsUi.playback = {
+      name: item.name,
+      state: 'loading',
+      currentTime: 0,
+      duration: soundsUi.durations.get(item.name) ?? item.durationSec ?? 0,
+    };
+    syncCardStates();
+
+    try {
+      const { asset_id } = await api(`/api/sfx/${encodeURIComponent(item.name)}`, { method: 'POST' });
+      if (token !== soundsUi.playToken) return;
+      if (!assetById(asset_id)) await loadAssets();
+      const asset = assetById(asset_id);
+      if (asset && typeof asset.duration_ms === 'number' && asset.duration_ms > 0) {
+        const sec = asset.duration_ms / 1000;
+        soundsUi.durations.set(item.name, sec);
+        soundsUi.playback.duration = sec;
+      }
+      if (token !== soundsUi.playToken || !listEl.isConnected) return;
+      audio.src = `/api/assets/${asset_id}/media`;
+      audio.currentTime = 0;
+      await audio.play();
+      if (token !== soundsUi.playToken) {
+        audio.pause();
+        return;
+      }
+      soundsUi.playback.state = 'playing';
+      syncCardStates();
+      startSoundsRaf();
+    } catch (e) {
+      if (token !== soundsUi.playToken) return;
+      stopSoundsRaf();
+      soundsUi.playback = { name: null, state: 'idle', currentTime: 0, duration: 0 };
+      syncCardStates();
+      if (listEl.isConnected) toast('No se pudo preparar el sonido. ' + e.message, 'err');
+    }
+  };
+
+  const downloadSound = async (item) => {
+    if (soundsUi.busyDownload.has(item.name)) return;
+    soundsUi.busyDownload.add(item.name);
+    syncCardStates();
+    try {
+      const desktopSave = S.health?.desktopTour != null;
+      const { asset_id, filename } = await api(`/api/sfx/${encodeURIComponent(item.name)}${desktopSave ? '/download' : ''}`, { method: 'POST' });
+      if (desktopSave) {
+        soundsUi.savedNotice = { name: item.name, label: item.label, filename };
+        renderSavedNotice();
+        toast(`Guardado en exportaciones: ${filename}`, 'ok', 4200);
+      }
+      if (!assetById(asset_id)) await loadAssets();
+      const asset = assetById(asset_id);
+      if (asset && typeof asset.duration_ms === 'number' && asset.duration_ms > 0) {
+        soundsUi.durations.set(item.name, asset.duration_ms / 1000);
+      }
+      if (desktopSave || !listEl.isConnected) return;
+      const href = `/api/assets/${asset_id}/media`;
+      // The media endpoint supplies an internal filename in Content-Disposition.
+      const response = await fetch(href);
+      if (!response.ok) throw new Error('No se pudo descargar el archivo.');
+      const url = URL.createObjectURL(await response.blob());
+      h('a', { href: url, download: `${item.name}.wav` }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      if (listEl.isConnected) toast('No se pudo preparar el sonido. ' + e.message, 'err');
+    } finally {
+      soundsUi.busyDownload.delete(item.name);
+      syncCardStates();
+    }
+  };
+
+  const seekCard = (item, clientX, progEl) => {
+    const audio = soundsUi.audio;
+    if (!audio || soundsUi.playback.name !== item.name) return;
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : soundsUi.playback.duration;
+    if (!dur) return;
+    const rect = progEl.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const target = ratio * dur;
+    audio.currentTime = target;
+    soundsUi.playback.currentTime = target;
+    syncCardStates();
+  };
+
+  const renderCard = (item) => {
+    const playBtn = h('button', {
+      class: 'sfx-play',
+      type: 'button',
+      'data-icon': 'play',
+      'aria-label': `Reproducir ${item.label}`,
+      'aria-pressed': 'false',
+      title: 'Escuchar',
+      onClick: () => togglePlay(item),
+    }, icon('play'));
+
+    const durEl = h('span', { class: 'sfx-dur', hidden: true });
+    const fillEl = h('span', { class: 'sfx-progress-fill' });
+    const progEl = h('div', {
+      class: 'sfx-progress',
+      role: 'slider',
+      tabindex: '-1',
+      'aria-label': `Progreso de ${item.label}`,
+      'aria-valuemin': '0',
+      'aria-valuemax': '0',
+      'aria-valuenow': '0',
+      onPointerdown: e => {
+        if (soundsUi.playback.name !== item.name || !['playing', 'paused'].includes(soundsUi.playback.state)) return;
+        e.preventDefault();
+        seekCard(item, e.clientX, progEl);
+      },
+      onKeydown: e => {
+        const audio = soundsUi.audio;
+        if (!audio || soundsUi.playback.name !== item.name) return;
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : soundsUi.playback.duration;
+        if (!dur) return;
+        let next = null;
+        if (e.key === 'ArrowRight') next = Math.min(dur, (audio.currentTime || 0) + 0.1);
+        else if (e.key === 'ArrowLeft') next = Math.max(0, (audio.currentTime || 0) - 0.1);
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = dur;
+        if (next == null) return;
+        e.preventDefault();
+        audio.currentTime = next;
+        soundsUi.playback.currentTime = next;
+        syncCardStates();
+      },
+    }, h('span', { class: 'sfx-progress-track' }, fillEl));
+
+    const dlBtn = h('button', {
+      class: 'sfx-act-btn sfx-dl',
+      type: 'button',
+      title: 'Descargar WAV',
+      'aria-label': `Descargar ${item.label} en WAV`,
+      onClick: () => downloadSound(item),
+    }, icon('download'));
+
+    const addBtn = h('button', {
+      class: 'sfx-act-btn sfx-add',
+      type: 'button',
+      title: 'Agregar en la pista Efectos',
+      'aria-label': `Agregar ${item.label} a la línea de tiempo`,
+      onClick: () => addSoundEffect({ start: S.t }, item.name),
+    }, icon('plus'), h('span', { class: 'sfx-add-lbl' }, 'Agregar'));
+
+    const card = h('article', { class: 'sfx-card', role: 'listitem', 'data-sfx': item.name },
+      playBtn,
+      h('div', { class: 'sfx-mid' },
+        h('div', { class: 'sfx-head-line' },
+          h('span', { class: 'sfx-name', title: item.label }, item.label)),
+        h('div', { class: 'sfx-meta' },
+          h('span', { class: 'sfx-cat' }, item.category),
+          durEl),
+        progEl),
+      h('div', { class: 'sfx-actions' }, dlBtn, addBtn));
+
+    cardRefs.set(item.name, { item, card, playBtn, durEl, progEl, fillEl, dlBtn });
+    return card;
+  };
+
+  const drawChips = () => {
+    const categories = sfxCategories(catalog);
+    if (soundsUi.category !== 'all' && !categories.some(c => c.id === soundsUi.category)) {
+      soundsUi.category = 'all';
+    }
+    chipsWrap.replaceChildren(...categories.map(c =>
+      h('button', {
+        class: 'chip sfx-chip' + (soundsUi.category === c.id ? ' on' : ''),
+        type: 'button',
+        'data-cat': c.id,
+        'aria-pressed': String(soundsUi.category === c.id),
+        onClick: () => {
+          soundsUi.category = c.id;
+          drawChips();
+          drawList();
+          const btn = chipsWrap.querySelector(`.sfx-chip[data-cat="${CSS.escape ? CSS.escape(c.id) : c.id}"]`);
+          btn?.focus();
+        },
+      }, c.label, h('span', { class: 'n' }, String(c.count)))));
+  };
+
+  const drawList = () => {
+    const filtered = filterSfx(catalog, { category: soundsUi.category, query: soundsUi.query });
+    countBadge.textContent = filtered.length === catalog.length
+      ? String(catalog.length)
+      : `${filtered.length} / ${catalog.length}`;
+    cardRefs.clear();
+
+    if (!filtered.length) {
+      listEl.replaceChildren(
+        h('div', { class: 'sfx-empty', role: 'status' },
+          icon('search'),
+          h('p', { class: 'sfx-empty-title' }, 'No se encontraron sonidos'),
+          h('p', { class: 'sfx-empty-sub' }, 'Probá con otro nombre o cambiá de categoría.'),
+          (soundsUi.query || soundsUi.category !== 'all') ? h('button', {
+            class: 'btn sm',
+            type: 'button',
+            onClick: () => {
+              soundsUi.query = '';
+              soundsUi.category = 'all';
+              searchInput.value = '';
+              drawChips();
+              drawList();
+              searchInput.focus();
+            },
+          }, 'Limpiar filtros') : null));
+      hydrate(listEl);
+      return;
+    }
+
+    listEl.replaceChildren(...filtered.map(renderCard));
+    hydrate(listEl);
+    syncCardStates();
+  };
+
+  const searchInput = h('input', {
+    type: 'search',
+    class: 'sfx-search-inp',
+    placeholder: 'Buscar sonido o categoría…',
+    'aria-label': 'Buscar sonidos',
+    value: soundsUi.query,
+    onInput: e => {
+      soundsUi.query = e.target.value;
+      drawList();
+    },
+  });
+
+  const panelBody = h('div', { class: 'pb sfx-panel' },
+    h('div', { class: 'sfx-top' },
+      h('p', { class: 'sfx-sub' }, 'Se generan localmente y se insertan en la pista «Efectos» en el cursor.'),
+      h('div', { class: 'sfx-search' }, icon('search'), searchInput),
+      chipsWrap,
+      savedBox),
+    listEl);
+
+  drawChips();
+  renderSavedNotice();
+  drawList();
+
+  if (!soundsUi.fetched && !soundsUi.fetching) {
+    soundsUi.fetching = true;
+    api('/api/sfx').then(items => {
+      soundsUi.fetched = true;
+      if (Array.isArray(items) && items.length) {
+        soundsUi.apiItems = items;
+        if (S.tab === 'sounds' && listEl.isConnected) {
+          catalog = soundsCatalog();
+          drawChips();
+          drawList();
+        }
+      }
+    }).catch(() => { /* Keep built-in SFX_GROUPS catalog when offline or unavailable. */ })
+      .finally(() => { soundsUi.fetching = false; });
+  }
+
+  return [head('Sonidos', countBadge), panelBody];
 }
 
 const PANELS = { media: pMedia, sounds: pSounds, text: pText, subs: pSubs, ai: pAI, shapes: pShapes, stickers: pStickersTab, scenes: pScenes, fx: pFx, vfx: pVfx, tpl: pTpl };
 export async function renderLibrary() {
   if (!S.p) return;
   const keepScroll = root.querySelector('.pb') ? root.querySelector('.pb').scrollTop : 0;
+  if (S.tab !== 'sounds') {
+    stopSoundsPreview();
+    soundsUi.syncCards = null;
+  }
   const parts = await PANELS[S.tab]();
   root.querySelector('audio')?.pause();
   root.replaceChildren(...parts); hydrate(root);

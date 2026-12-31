@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, make_response, Response
 
-from . import ai, assistant, assistant_session, beats, secret_store, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, thumbnail, titles, tts, vincular
+from . import ai, assistant, assistant_session, beats, secret_store, child_env, tracking, derive, encoders, export_names, facecam, faces, ingest, link_cache, media, peaks, projects, sfx, ssl_certs, thumbnail, titles, tts
 
 ssl_certs.ensure_ca_bundle()   # before any HTTPS: Linux builds may not find the distro's CA certificates otherwise
 child_env.restore_system_library_path()   # the distro's FFmpeg must not load the bundle's libraries
@@ -2163,7 +2163,6 @@ def startup_housekeeping():
         except Exception:
             import traceback
             traceback.print_exc()   # housekeeping must never stop the app from starting
-    vincular.start()
 
 
 # In-app updates from GitHub Releases (routes behind guard_local_origin like every other API route).
@@ -2178,7 +2177,6 @@ giphy.register(app)
 # Native screen recorder (Windows) and its global hotkey.
 from . import recorder  # noqa: E402
 recorder.register(app)
-app.register_blueprint(vincular.api)
 
 
 def run(host="127.0.0.1", port=None, open_browser=False):

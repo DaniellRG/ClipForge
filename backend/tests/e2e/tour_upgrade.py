@@ -67,10 +67,10 @@ def check(browser):
         assert "Exportación simplificada" in text
         page.click("#tour-next")
         assert "Sonidos" in page.inner_text("#tour")
-        page.click("#tour-next")
-        assert "Vincular" in page.inner_text("#tour")
-    with launch(browser, "1.0.29") as page:
-        assert not page.locator("#tour").count(), "1.0.29 notice repeated"
+    with launch(browser, "1.0.30") as page:
+        assert "Sonidos renovados" in page.inner_text("#tour")
+    with launch(browser, "1.0.30") as page:
+        assert not page.locator("#tour").count(), "1.0.30 notice repeated"
     with launch(browser, "1.0.99") as page:
         assert "Fixture summary" in page.inner_text("#tour")
         spot = page.locator("#tour .tour-spot").bounding_box()

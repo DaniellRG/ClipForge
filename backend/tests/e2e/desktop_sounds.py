@@ -23,9 +23,9 @@ def check(window, root):
     wait_for(lambda: js("!!document.querySelector('#tour-skip')"))
     js("document.querySelector('#tour-skip').click()")
     js("document.querySelector('[data-tab=sounds]').click()")
-    wait_for(lambda: js("!!document.querySelector('select[aria-label=Sonido]')"))
-    js("document.querySelector('select[aria-label=Sonido]').value = 'boing'")
-    js("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Descargar WAV').click()")
+    download = """document.querySelector('[aria-label="Descargar Resorte en WAV"]')"""
+    wait_for(lambda: js(f"!!{download}"))
+    js(f"{download}.click()")
 
     def downloaded():
         return any((root / 'exports').glob('*.wav'))
