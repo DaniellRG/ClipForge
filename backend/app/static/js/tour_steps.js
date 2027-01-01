@@ -32,6 +32,9 @@ export const WHATS_NEW = {
   '1.0.30': [
     { target: '#rail [data-tab="sounds"]', title: 'Sonidos renovados', text: 'Explora los efectos, escucha una muestra y descarga el WAV desde cada fila.' },
   ],
+  '1.0.31': [
+    { target: '#btn-export', title: 'Elige cómo exportar', text: 'En Exportar → Codificación, Automático intenta usar la GPU y puede reiniciar la exportación con la CPU si falla. Elige GPU o CPU para usar solo esa opción.' },
+  ],
 };
 
 export function cmpVersion(a, b) {

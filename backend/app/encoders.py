@@ -3,8 +3,12 @@
 Software encoders are listed from `ffmpeg -encoders`. A hardware encoder is offered only after a tiny test encode
 succeeds on this PC (a driver or GPU can be missing even when the build lists the encoder). Both results are cached
 for the life of the process."""
+import os
 import re
+import sys
 import threading
+from functools import lru_cache
+from pathlib import Path
 
 from .ffmpeg_utils import ffbin, run_capture
 
@@ -24,9 +28,9 @@ MAX_FPS = 60
 
 # Preference order: the first encoder that exists (software) or passes the test encode (hardware) wins.
 SOFTWARE = {"h264": ("libx264",), "hevc": ("libx265",), "av1": ("libsvtav1", "libaom-av1")}
-HARDWARE = {"h264": ("h264_nvenc", "h264_qsv", "h264_amf"),
-            "hevc": ("hevc_nvenc", "hevc_qsv", "hevc_amf"),
-            "av1": ("av1_nvenc", "av1_qsv", "av1_amf")}
+HARDWARE = {"h264": ("h264_nvenc", "h264_qsv", "h264_amf", "h264_vaapi"),
+            "hevc": ("hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_vaapi"),
+            "av1": ("av1_nvenc", "av1_qsv", "av1_amf", "av1_vaapi")}
 
 # quality name -> value, per encoder family
 _X265_CRF = {"alta": 20, "media": 25, "ligera": 30}
@@ -39,6 +43,10 @@ _QSV_Q = {"alta": 23, "media": 27, "ligera": 31}
 _AMF_Q = {"alta": 22, "media": 26, "ligera": 30}
 _AMF_MODE = {"alta": "quality", "media": "balanced", "ligera": "speed"}
 
+LINUX = sys.platform.startswith("linux")
+VAAPI_UPLOAD = "format=nv12,hwupload"
+_VAAPI_Q = {"alta": 23, "media": 27, "ligera": 31}
+
 _lock = threading.Lock()
 _listed = None            # set of encoder names, None until first use
 _hw_checked = {}          # encoder name -> bool
@@ -46,6 +54,7 @@ _hw_checked = {}          # encoder name -> bool
 
 def reset_cache():
     global _listed
+    vaapi_device.cache_clear()
     with _lock:
         _listed = None
         _hw_checked.clear()
@@ -73,8 +82,47 @@ def available_encoders():
         return set(_listed)
 
 
+def render_nodes():
+    try:
+        return sorted(str(p) for p in Path("/dev/dri").glob("renderD*") if p.name[7:].isdigit())
+    except OSError:
+        return []
+
+
+def can_access(node):
+    return os.access(node, os.R_OK | os.W_OK)
+
+
+def _vaapi_args(name, quality):
+    return ["-c:v", name, "-rc_mode", "CQP", "-global_quality", str(_VAAPI_Q[quality])]
+
+
+@lru_cache(maxsize=len(CODECS))
+def vaapi_device(name):
+    """Pin each codec to the first accessible DRM node that can encode an uploaded frame."""
+    if not LINUX:
+        return None
+    binary = ffbin("ffmpeg")
+    if not binary:
+        return None
+    for node in render_nodes():
+        if not can_access(node):
+            continue
+        cmd = [binary, "-hide_banner", "-loglevel", "error", "-vaapi_device", node,
+               "-f", "lavfi", "-i", "color=s=256x256:r=10:d=0.1", "-frames:v", "1",
+               "-vf", VAAPI_UPLOAD, *_vaapi_args(name, "alta"), "-f", "null", "-"]
+        try:
+            if run_capture(cmd).returncode == 0:
+                return node
+        except OSError:
+            continue
+    return None
+
+
 def hardware_works(name):
     """True when a 0.1 s test encode with this hardware encoder succeeds on this PC (cached)."""
+    if name.endswith("_vaapi"):
+        return vaapi_device(name) is not None
     with _lock:
         if name in _hw_checked:
             return _hw_checked[name]
@@ -94,10 +142,10 @@ def hardware_works(name):
 
 
 def software_encoder(codec):
-    """The software encoder for `codec` in this FFmpeg, or None. H.264 always resolves to libx264 (the unchanged default)."""
-    if codec == "h264":
-        return "libx264"
+    """The software encoder for `codec` in this FFmpeg, or None. Keep the H.264 default if listing failed."""
     have = available_encoders()
+    if codec == "h264" and not have:
+        return "libx264"
     return next((e for e in SOFTWARE[codec] if e in have), None)
 
 
@@ -146,6 +194,10 @@ def validate_export_options(opts):
         if not isinstance(opts["hardware"], bool):
             raise ValueError("La opción de usar la placa de video debe ser verdadero o falso.")
         clean["hardware"] = opts["hardware"]
+    if "encoderMode" in opts:
+        if opts["encoderMode"] not in ("auto", "gpu", "cpu"):
+            raise ValueError("Elegí Automático, GPU o CPU para la codificación.")
+        clean["encoderMode"] = opts["encoderMode"]
     return clean
 
 
@@ -160,6 +212,39 @@ def resolve_encoder(codec, hardware=False):
     if not soft:
         raise ValueError(f"Tu FFmpeg no incluye un codificador para {CODEC_LABELS[codec]}. Elegí otro códec.")
     return soft
+
+
+def gpu_error(codec):
+    hint = " Verificá el acceso a /dev/dri/renderD* para VAAPI." if LINUX else ""
+    return (f"GPU no disponible para {CODEC_LABELS[codec]}. "
+            "Elegí CPU u otro códec o actualizá el controlador." + hint)
+
+
+def export_args(codec, quality, opts):
+    """Preserve the original boolean API for older projects, jobs and previews."""
+    mode = opts.get("encoderMode")
+    if mode is None:
+        return video_args(codec, quality, bool(opts.get("hardware")))
+    if mode != "cpu" and hardware_encoder(codec):
+        return video_args(codec, quality, True)
+    if mode == "gpu":
+        raise ValueError(gpu_error(codec))
+    if not software_encoder(codec):
+        raise ValueError(f"CPU no disponible para {CODEC_LABELS[codec]}. Elegí otro códec o GPU.")
+    return video_args(codec, quality)
+
+
+def hardware_failure(encoder, error):
+    """Limit retries to encoder errors. FFmpeg may also name the encoder on mux failures."""
+    message = str(error).lower()
+    if encoder.endswith("_vaapi") and any(key in message for key in (
+            "device creation failed", "failed to set value", "hwupload", "va display", "vaapi_device")):
+        return True
+    if any(key in message for key in ("no space left", "permission denied", "writing trailer",
+                                      "writing header", "muxing", "error opening input", "filter graph")):
+        return False
+    return any(key in message for key in (encoder, "opening encoder", "initializing output stream",
+                                          "no capable devices", "amf error", "mfx session", "cannot load nvcuda"))
 
 
 def video_args(codec, quality, hardware=False):
@@ -180,10 +265,13 @@ def video_args(codec, quality, hardware=False):
         args = ["-c:v", enc, "-preset", _NV_PRESET[q], "-rc", "vbr", "-cq", str(_NV_CQ[q]), "-b:v", "0"]
     elif enc.endswith("_qsv"):
         args = ["-c:v", enc, "-global_quality", str(_QSV_Q[q])]
+    elif enc.endswith("_vaapi"):
+        args = _vaapi_args(enc, q)
     else:  # *_amf
         qp = str(_AMF_Q[q])
         args = ["-c:v", enc, "-quality", _AMF_MODE[q], "-rc", "cqp", "-qp_i", qp, "-qp_p", qp]
-    args += ["-pix_fmt", "yuv420p"]
+    if not enc.endswith("_vaapi"):
+        args += ["-pix_fmt", "yuv420p"]
     if codec == "hevc":
         args += ["-tag:v", "hvc1"]       # Apple players only open HEVC in mp4 with this tag
     return args

@@ -2,6 +2,12 @@
 
 Editor de video local para crear y editar clips para Shorts, Reels y TikTok. Incluye línea de tiempo, sugerencias con IA, subtítulos, reencuadre, herramientas de audio y exportación con FFmpeg. Los proyectos y videos se procesan en tu PC. Internet se necesita para funciones conectadas y para descargar modelos o componentes la primera vez.
 
+## Exportación MP4
+
+- En **Exportar → Codificación**, Automático intenta usar la GPU. Si no está disponible o falla, puede volver a empezar con la CPU para el mismo códec. Elige GPU o CPU para exigir ese modo.
+- La aplicación recuerda tu elección y muestra el codificador utilizado.
+- En Linux se añade detección de VAAPI para H.264, HEVC y AV1. La disponibilidad depende del equipo, los controladores, los permisos y FFmpeg.
+
 ## Tutorial
 
 El recorrido de bienvenida aparece una sola vez al abrir ClipForge por primera vez. Puedes avanzar con **Siguiente** o cerrarlo con **Saltar**. Para repetirlo, usa **Ayuda → Ver tutorial**. Al actualizar, cada herramienta nueva anunciada recibe un cartel que señala dónde está y resume para qué sirve. El cartel aparece una sola vez, incluso si cierras la aplicación sin descartarlo. Las actualizaciones de mantenimiento no muestran carteles.

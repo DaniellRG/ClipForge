@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.0.31
+
+- En **Exportar → Codificación**, Automático intenta usar la GPU. Si no está disponible o falla, puede volver a empezar con la CPU para el mismo códec. Elige GPU o CPU para exigir ese modo.
+- La aplicación recuerda tu elección y muestra el codificador utilizado.
+- En Linux se añade detección de VAAPI para H.264, HEVC y AV1. La disponibilidad depende del equipo, los controladores, los permisos y FFmpeg.
+
 ## 1.0.29
 
 ### Nuevo

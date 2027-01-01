@@ -9,7 +9,7 @@ import { formatClock, parseClock } from './timefmt.js';
 import { detectClipLink, PLATFORM_NAMES, HLS_LIBRARY_URL } from './streamlinks.js';
 import { createRangeBar, validateRange, nextSelection, defaultSelection } from './rangebar.js';
 import { clipLengthsRequest } from './aiclips_lengths.js';
-import { defaultExportName, useHardware } from './exportname.js';
+import { defaultExportName, encoderMode } from './exportname.js';
 import { parseUtc, clockTime, ago, dayLabel } from './when.js';
 
 const field = (label, el) => h('div', { class: 'f nov' }, labelFor(label, el), el);
@@ -25,7 +25,7 @@ export function openAspect() {
 // ---------- exportar ----------
 export function openExport() {
   if (!S.p.clips.length) return toast('La línea de tiempo está vacía.');
-  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', hardware: false };
+  const o = { resolution: S.settings.res, fps: String(S.p?.fps || S.settings.fps), quality: S.settings.quality, codec: S.settings.codec || 'h264', encoderMode: encoderMode(S.settings) };
   const prog = h('div', { class: 'prog', style: { display: 'none' } }, h('div')), msg = h('div', { class: 'small muted mt' });
   const out = h('div', { class: 'mt' });
   let closed = false;
@@ -34,20 +34,32 @@ export function openExport() {
   let codecs = [{ id: 'h264', label: 'H.264', note: 'Compatible con casi todo. Archivos más pesados.', hardware: null }];
   const codecSel = h('select', { onChange: e => { o.codec = e.target.value; S.settings.codec = o.codec; saveSettings(); drawCodecs(); } });
   const codecNotes = h('ul', { class: 'hint codec-notes', style: { margin: '0 0 8px', paddingLeft: '18px' } });
-  const hwBox = h('input', { type: 'checkbox', id: 'exp-hw', onChange: e => { o.hardware = e.target.checked; S.settings.hw = o.hardware; saveSettings(); } });
-  const hwLabel = h('label', { for: 'exp-hw', class: 'small' }, 'Usar la placa de video');
-  const hwRow = h('div', { class: 'row mb', style: { display: 'none' } }, hwBox, hwLabel);
+  const modeHint = h('p', { class: 'hint', role: 'status', id: 'exp-mode-hint' }, 'Detectando codificadores…');
+  const modeSel = sel([
+    ['auto', 'Automático (recomendado)'], ['gpu', 'GPU — Mayor velocidad'],
+    ['cpu', 'CPU — Priorizar fidelidad y compresión'],
+  ], o.encoderMode, value => {
+    o.encoderMode = S.settings.encoderMode = value;
+    saveSettings();
+    drawCodecs();
+  });
+  modeSel.setAttribute('aria-describedby', modeHint.id);
+  const hwRow = h('div', {}, field('Codificación', modeSel), modeHint);
   const drawCodecs = () => {
     if (!codecs.some(c => c.id === o.codec)) o.codec = 'h264';
     codecSel.replaceChildren(...codecs.map(c => h('option', { value: c.id, selected: c.id === o.codec }, c.label)));
     codecNotes.replaceChildren(...codecs.map(c => h('li', { class: c.id === o.codec ? 'on' : '' }, h('b', {}, c.label + ': '), c.note)));
     const cur = codecs.find(c => c.id === o.codec);
-    hwRow.style.display = cur && cur.hardware ? 'flex' : 'none';
-    hwLabel.textContent = cur && cur.hardware ? `Usar la placa de video (${cur.hardware})` : 'Usar la placa de video';
-    o.hardware = useHardware(cur, S.settings.hw);           // never ask for hardware the PC cannot do
-    hwBox.checked = o.hardware;
+    if (!cur || !('software' in cur)) return;
+    const gpu = o.encoderMode !== 'cpu' && cur.hardware;
+    const cpu = o.encoderMode !== 'gpu' && cur.software;
+    if (gpu) modeHint.textContent = 'GPU · ' + gpu + (o.encoderMode === 'auto' && cpu ? ' · Si falla, se usará CPU.' : '');
+    else if (cpu) modeHint.textContent = (o.encoderMode === 'auto' ? 'GPU no disponible. ' : '') + 'CPU · ' + cpu;
+    else modeHint.textContent = o.encoderMode.toUpperCase() + ' no disponible. Elegí otro modo o códec.';
   };
-  api('/api/encoders').then(r => { if (!closed && r.codecs && r.codecs.length) { codecs = r.codecs; drawCodecs(); } }).catch(() => {});
+  api('/api/encoders').then(r => { if (!closed && r.codecs && r.codecs.length) { codecs = r.codecs; drawCodecs(); } }).catch(() => {
+    modeHint.textContent = 'No se pudo verificar el equipo. Se comprobará al exportar.';
+  });
   // The file is saved with this name (the main clip's media name by default) instead of the project's.
   const nameIn = h('input', { type: 'text', maxlength: 120, value: defaultExportName(S.p, S.assets), spellcheck: false, 'aria-describedby': 'exp-name-hint' });
   const body = h('div', {},
@@ -69,13 +81,13 @@ export function openExport() {
       prog.style.display = 'block'; out.replaceChildren();
       try {
         await saveNow();
-        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, hardware: !!o.hardware, filename: nameIn.value.trim(), data: S.p } });
+        const { job_id } = await api(`/api/projects/${S.pid}/export`, { body: { ...o, filename: nameIn.value.trim(), data: S.p } });
         const stop = h('button', { class: 'btn sm', onClick: () => { stop.disabled = true; cancelJob(job_id).catch(er => toast(er.message, 'err')); } }, 'Cancelar exportación');
         out.replaceChildren(stop);
         const r = await pollJob(job_id, j => { prog.firstChild.style.width = j.progress + '%'; msg.textContent = j.message + ' ' + Math.round(j.progress) + '%'; });
         if (closed) return false;
         prog.style.display = 'none';
-        msg.textContent = 'Listo.';
+        msg.textContent = r.encoder ? 'Listo · ' + r.encoder : 'Listo.';
         const video = h('video', { src: `/api/exports/${r.export_id}/stream`, controls: true, 'aria-label': 'Video final' });
         video.addEventListener('loadedmetadata', () => {
           video.style.maxWidth = `min(100%, ${60 * video.videoWidth / video.videoHeight}vh)`;

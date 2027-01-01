@@ -18,3 +18,11 @@ test('never hardware when this codec has no working hardware encoder', () => {
   assert.equal(useHardware(soft, true), false);
   assert.equal(useHardware(undefined, undefined), false);
 });
+
+test('encoder preference preserves explicit choices and defaults to auto', async () => {
+  const { encoderMode } = await import('../../app/static/js/exportname.js');
+  assert.equal(encoderMode({}), 'auto');
+  assert.equal(encoderMode({ hw: false }), 'cpu');
+  assert.equal(encoderMode({ hw: true }), 'gpu');
+  assert.equal(encoderMode({ hw: false, encoderMode: 'auto' }), 'auto');
+});

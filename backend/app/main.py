@@ -1860,7 +1860,7 @@ def _do_export(pid, proj, opts, upd):
                 except OSError:
                     pass
         raise
-    return {"export_id": eid, "name": name, "warning": r["warning"]}
+    return {"export_id": eid, "name": name, "encoder": r.get("encoder"), "warning": r["warning"]}
 
 
 @app.get("/api/encoders")

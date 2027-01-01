@@ -1,5 +1,7 @@
 """Export formats (S8): encoder detection, option validation, FFmpeg arguments and the export endpoint."""
+import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -234,3 +236,152 @@ def test_the_15_second_preview_always_uses_h264(client, pid, fake_render):
     r = client.post(f"/api/projects/{pid}/preview", json={"data": project, "codec": "av1", "hardware": True})
     assert wait_job(r.get_json()["job_id"])["status"] == "done"
     assert fake_render[0].get("codec", "h264") == "h264" and not fake_render[0].get("hardware")
+
+
+@pytest.mark.parametrize("mode, expected", [("auto", "h264_amf"), ("gpu", "h264_amf"), ("cpu", "libx264")])
+def test_encoder_mode(fake_ffmpeg, ffmpeg_args, tmp_path, mode, expected):
+    result = _render(tmp_path, {"encoderMode": mode})
+    assert result["encoder"] == expected
+    assert ffmpeg_args[0][ffmpeg_args[0].index("-c:v") + 1] == expected
+
+
+def test_missing_gpu(fake_ffmpeg, ffmpeg_args, tmp_path):
+    with pytest.raises(ValueError, match="GPU.*CPU"):
+        _render(tmp_path, {"codec": "hevc", "encoderMode": "gpu"})
+    assert not ffmpeg_args
+    result = _render(tmp_path, {"codec": "hevc", "encoderMode": "auto"})
+    assert result["encoder"] == "libx265" and "CPU" in result["warning"]
+
+
+def test_amf_runtime_failure(fake_ffmpeg, monkeypatch, tmp_path):
+    attempts = []
+
+    def run(args, *a, **kw):
+        attempts.append(args[args.index("-c:v") + 1])
+        if attempts[-1] == "h264_amf":
+            raise RuntimeError("FFmpeg: [h264_amf] Error opening encoder")
+
+    monkeypatch.setattr(timeline_render, "run_ffmpeg", run)
+    with pytest.raises(RuntimeError, match="GPU.*CPU"):
+        _render(tmp_path, {"encoderMode": "gpu"})
+    assert attempts == ["h264_amf"]
+    result = _render(tmp_path, {"encoderMode": "auto"})
+    assert attempts == ["h264_amf", "h264_amf", "libx264"]
+    assert result["encoder"] == "libx264" and "CPU" in result["warning"]
+
+
+def test_invalid_encoder_mode():
+    with pytest.raises(ValueError):
+        encoders.validate_export_options({"encoderMode": "unknown"})
+
+
+def test_auto_does_not_retry_output_errors(fake_ffmpeg, monkeypatch, tmp_path):
+    attempts = []
+
+    def run(args, *a, **kw):
+        attempts.append(args)
+        raise RuntimeError("[vost#0:0/h264_amf] Error writing trailer: No space left on device")
+
+    monkeypatch.setattr(timeline_render, "run_ffmpeg", run)
+    with pytest.raises(RuntimeError, match="No space"):
+        _render(tmp_path, {"encoderMode": "auto"})
+    assert len(attempts) == 1
+
+
+def test_gpu_only_build_has_no_cpu_fallback(fake_ffmpeg, monkeypatch, tmp_path, ffmpeg_args):
+    monkeypatch.setattr(encoders, "available_encoders", lambda: {"h264_amf"})
+    assert encoders.codec_options()[0]["software"] is None
+    with pytest.raises(ValueError, match="CPU"):
+        _render(tmp_path, {"encoderMode": "cpu"})
+    assert not ffmpeg_args
+
+
+@pytest.fixture
+def vaapi(fake_ffmpeg, monkeypatch):
+    probes = []
+    monkeypatch.setattr(encoders, 'can_access', lambda node: True)
+    monkeypatch.setattr(encoders, "LINUX", True)
+    monkeypatch.setattr(encoders, "render_nodes", lambda: ["/dev/dri/renderD128", "/dev/dri/renderD130"])
+    monkeypatch.setattr(encoders, "available_encoders", lambda: {
+        "libx264", "libx265", "libsvtav1", "h264_vaapi", "hevc_vaapi", "av1_vaapi"})
+
+    def probe(cmd):
+        probes.append(cmd)
+        return _done(code=int("/dev/dri/renderD130" not in cmd))
+
+    monkeypatch.setattr(encoders, "run_capture", probe)
+    return probes
+
+
+@pytest.mark.parametrize("codec", ["h264", "hevc", "av1"])
+def test_vaapi_selected_node_and_upload(vaapi, monkeypatch, tmp_path, codec):
+    def run(args, *a, cwd):
+        graph = (Path(cwd) / "graph.txt").read_text()
+        assert args[:2] == ["-vaapi_device", "/dev/dri/renderD130"]
+        assert args[args.index("-map") + 1] == "[uploaded]"
+        assert graph.endswith("[vout]format=nv12,hwupload[uploaded]")
+        assert "yuv420p" not in args and "aac" in args
+        assert ("hvc1" in args) == (codec == "hevc")
+        assert args[args.index("-c:v"):args.index("-global_quality")+2] == [
+            "-c:v", codec + "_vaapi", "-rc_mode", "CQP", "-global_quality", "23"]
+
+    monkeypatch.setattr(timeline_render, "run_ffmpeg", run)
+    result = _render(tmp_path, {"encoderMode": "gpu", "codec": codec})
+    assert result["encoder"] == codec + "_vaapi"
+    assert len(vaapi) == 2
+    assert "format=nv12,hwupload" in vaapi[1] and codec + "_vaapi" in vaapi[1]
+
+
+@pytest.mark.parametrize("case", ["windows", "absent", "denied", "unsupported", "probe"])
+def test_vaapi_unavailable(vaapi, monkeypatch, ffmpeg_args, tmp_path, case):
+    if case == "windows":
+        monkeypatch.setattr(encoders, "LINUX", False)
+    if case == "absent":
+        monkeypatch.setattr(encoders, "render_nodes", lambda: [])
+    if case == "denied":
+        monkeypatch.setattr(encoders, "can_access", lambda node: False)
+    if case == "unsupported":
+        monkeypatch.setattr(encoders, "available_encoders", lambda: {"libx264", "av1_vaapi"})
+    if case == "probe":
+        monkeypatch.setattr(encoders, "render_nodes", lambda: ["/dev/dri/renderD128"])
+    with pytest.raises(ValueError, match="GPU"):
+        _render(tmp_path, {"encoderMode": "gpu"})
+    assert _render(tmp_path, {"encoderMode": "auto"})["encoder"] == "libx264"
+    assert len(vaapi) == int(case == "probe")
+
+
+def test_vaapi_runtime_failure_restores_cpu_graph(vaapi, monkeypatch, tmp_path):
+    attempts = []
+
+    def run(args, *a, cwd):
+        attempts.append(args)
+        if "-vaapi_device" in args:
+            raise RuntimeError("Device creation failed: Permission denied")
+        assert "hwupload" not in (Path(cwd) / "graph.txt").read_text()
+        assert "[vout]" in args and "libx264" in args
+
+    monkeypatch.setattr(timeline_render, "run_ffmpeg", run)
+    with pytest.raises(RuntimeError, match="GPU.*CPU"):
+        _render(tmp_path, {"encoderMode": "gpu"})
+    assert len(attempts) == 1
+    assert _render(tmp_path, {"encoderMode": "auto"})["encoder"] == "libx264"
+    assert len(attempts) == 3
+
+
+@pytest.mark.skipif(not encoders.LINUX or os.getenv("CLIPFORGE_TEST_VAAPI") != "1",
+                    reason="Opt in on Linux with a VAAPI render node")
+def test_real_vaapi_export(monkeypatch, tmp_path):
+    encoders.reset_cache()
+    supported = []
+    for codec in encoders.CODECS:
+        name = codec + "_vaapi"
+        monkeypatch.setitem(encoders.HARDWARE, codec, (name,))
+        if not encoders.hardware_encoder(codec):
+            continue
+        result = _render(tmp_path, {"codec": codec, "encoderMode": "gpu", "resolution": "480"})
+        assert result["encoder"] == name
+        subprocess.run([encoders.ffbin("ffmpeg"), "-v", "error", "-xerror", "-i",
+                        str(tmp_path / "o.mp4"), "-f", "null", "-"], check=True)
+        supported.append((name, encoders.vaapi_device(name)))
+    assert supported, "No accessible VAAPI encoder passed the probe"
+    print(supported)

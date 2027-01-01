@@ -46,7 +46,7 @@ test('a fresh install on 1.0.30 shows only the welcome tour and does not repeat 
   assert.deepEqual(firstRun.steps, WELCOME);
   const seen = doneState('1.0.30');
   assert.equal(tourFor(seen, true, '1.0.30'), null);
-  assert.equal(tourFor(seen, true, '1.0.31'), null);
+  assert.equal(tourFor(seen, true, '1.0.31').kind, 'new');
 });
 
 test('someone who used the app before the tour existed sees only the news, not the welcome', () => {
@@ -65,4 +65,13 @@ test('every step has a title, a short text and a target that exists in the page'
     if (id) assert.ok(html.includes(`id="${id[1]}"`), s.target);
     if (tab) assert.ok(lib.includes(`['${tab[1]}',`), s.target);
   }
+});
+
+test('1.0.31 shows the encoding selector notice once without replaying the tutorial', () => {
+  const update = tourFor(doneState('1.0.30'), true, '1.0.31');
+  assert.equal(update.kind, 'new');
+  assert.deepEqual(update.steps.map(step => step.target), ['#btn-export']);
+  assert.match(update.steps[0].text, /Codificación.*Automático.*GPU.*CPU/);
+  assert.equal(tourFor(doneState('1.0.31'), true, '1.0.31'), null);
+  assert.equal(tourFor(null, false, '1.0.31').kind, 'welcome');
 });

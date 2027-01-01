@@ -71,6 +71,10 @@ def check(browser):
         assert "Sonidos renovados" in page.inner_text("#tour")
     with launch(browser, "1.0.30") as page:
         assert not page.locator("#tour").count(), "1.0.30 notice repeated"
+    with launch(browser, "1.0.31") as page:
+        assert "Exportar → Codificación" in page.inner_text("#tour")
+    with launch(browser, "1.0.31") as page:
+        assert not page.locator("#tour").count(), "1.0.31 notice repeated"
     with launch(browser, "1.0.99") as page:
         assert "Fixture summary" in page.inner_text("#tour")
         spot = page.locator("#tour .tour-spot").bounding_box()

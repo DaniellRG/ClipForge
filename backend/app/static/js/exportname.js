@@ -12,3 +12,8 @@ export function defaultExportName(project, assets) {
 export function useHardware(codec, saved) {
   return !!(codec && codec.hardware) && saved !== false;
 }
+
+export function encoderMode(settings) {
+  if (['auto', 'gpu', 'cpu'].includes(settings.encoderMode)) return settings.encoderMode;
+  return typeof settings.hw === 'boolean' ? (settings.hw ? 'gpu' : 'cpu') : 'auto';
+}

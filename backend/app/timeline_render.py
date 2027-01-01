@@ -1230,7 +1230,10 @@ def render_project(proj, assets, opts, upd, out_path):
     W, H = out_size(proj.get("aspect", "9:16"), res)
     fps = int(opts.get("fps") or proj.get("fps") or 30)
     quality = opts.get("quality", "alta")
-    video_args = encoders.video_args(opts.get("codec") or "h264", quality, bool(opts.get("hardware")))
+    codec = opts.get("codec") or "h264"
+    mode = opts.get("encoderMode")
+    video_args = encoders.export_args(codec, quality, opts)
+    using_gpu = video_args[1] in encoders.HARDWARE[codec]
     inputs, maps, graph, warns, D, has_ass = build_command(proj, assets, W, H, fps, opts.get("window"))
     work = TEMP / f"render_{abs(hash(str(out_path))) % 10**8}"
     shutil.rmtree(work, ignore_errors=True)
@@ -1238,24 +1241,50 @@ def render_project(proj, assets, opts, upd, out_path):
     try:
         if has_ass:
             (work / "subs.ass").write_text(build_ass(proj, W, H, D), encoding="utf-8")
-        (work / "graph.txt").write_text(graph, encoding="utf-8")
         win, out_len = window_args(opts.get("window"), D)
-        tail = (win or ["-t", f"{D:.3f}"]) + ["-r", str(fps)] + video_args + ["-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart", str(out_path)]
-        upd(5, "Renderizando…")
-        # FFmpeg >= 7 usa "-/filter_complex archivo"; las versiones viejas, "-filter_complex_script". Probamos ambas.
-        last = None
-        for opt in (["-/filter_complex", "graph.txt"], ["-filter_complex_script", "graph.txt"]):
-            try:
-                run_ffmpeg(inputs + opt + maps + tail, out_len, lambda f: upd(5 + f * 94, "Renderizando…"), cwd=str(work))
-                last = None
-                break
-            except RuntimeError as e:
-                last = e
-                if "Unrecognized option" not in str(e) and "Option not found" not in str(e):
-                    raise
-        if last:
-            raise last
+
+        def encode(args, fallback=False):
+            prefix, filters, streams = inputs, graph, maps
+            if args[1].endswith("_vaapi"):
+                device = encoders.vaapi_device(args[1])
+                if not device:
+                    raise RuntimeError("VAAPI device creation failed")
+                prefix = ["-vaapi_device", device, *inputs]
+                # Composite in software first. Only upload the final video stream.
+                filters += f";\n[vout]{encoders.VAAPI_UPLOAD}[uploaded]"
+                streams = ["[uploaded]" if item == "[vout]" else item for item in maps]
+            (work / "graph.txt").write_text(filters, encoding="utf-8")
+            tail = (win or ["-t", f"{D:.3f}"]) + ["-r", str(fps)] + args + [
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)]
+            message = ("GPU no disponible. Usando CPU" if fallback else "Renderizando") + f" ({args[1]})…"
+            upd(5, message)
+            # Older FFmpeg versions use -filter_complex_script.
+            for flag in ("-/filter_complex", "-filter_complex_script"):
+                try:
+                    run_ffmpeg(prefix + [flag, "graph.txt"] + streams + tail, out_len,
+                               lambda f: upd(5 + f * 94, message), cwd=str(work))
+                    return
+                except RuntimeError as exc:
+                    if flag == "-filter_complex_script" or not any(
+                            msg in str(exc) for msg in ("Unrecognized option", "Option not found")):
+                        raise
+
+        fallback = mode == "auto" and not using_gpu
+        try:
+            encode(video_args, fallback)
+        except RuntimeError as exc:
+            # Never rerun input, filter, disk or cancellation failures on the CPU.
+            if not using_gpu or not encoders.hardware_failure(video_args[1], exc):
+                raise
+            if mode == "gpu":
+                raise RuntimeError(f"{encoders.gpu_error(codec)} {exc}") from exc
+            if mode != "auto" or not encoders.software_encoder(codec):
+                raise
+            video_args = encoders.video_args(codec, quality)
+            fallback = True
+            encode(video_args, fallback)
+        if fallback:
+            warns.append(f"GPU no disponible para este video. Se usó CPU ({video_args[1]}).")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return {"width": W, "height": H, "fps": fps, "duration_ms": int(out_len * 1000), "warning": " ".join(warns) or None}
+    return {"encoder": video_args[1], "width": W, "height": H, "fps": fps, "duration_ms": int(out_len * 1000), "warning": " ".join(warns) or None}
